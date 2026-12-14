@@ -61,6 +61,14 @@ above 0 up to 4; the default is 1. It sizes the X11 dock too.
 board-scale 1.5
 ```
 
+`board-font` names the font, as `fc-match` takes it; the default is `sans-serif`.
+Add a weight after a colon. A font that is not installed gets fontconfig's
+nearest match.
+
+```
+board-font JetBrains Mono:medium
+```
+
 `board-font-size` sets the label, card and menu text in points, from 8 to 32;
 the default is 12. The bar grows to fit it, and `board-scale` multiplies on top.
 

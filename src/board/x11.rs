@@ -376,7 +376,7 @@ impl Bar {
 pub fn run() -> io::Result<()> {
     let settings = config::board()?;
     let palette = super::wayland::palette(&settings.colors)?;
-    let font = Rc::new(load_font()?);
+    let font = Rc::new(load_font(&settings.font)?);
     let commands = keys::spawn_dispatch("switchboard ui")?;
     let size = settings.font_size;
     let measure = {

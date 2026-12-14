@@ -1615,7 +1615,7 @@ impl Dispatch2<WpFractionalScaleV1, Bar> for Global {
 pub fn run() -> io::Result<()> {
     let settings = config::board()?;
     let palette = palette(&settings.colors)?;
-    let font = Rc::new(load_font()?);
+    let font = Rc::new(load_font(&settings.font)?);
     let commands = keys::spawn_dispatch("switchboard ui")?;
     let font_size = settings.font_size;
     let measure = {
@@ -1652,7 +1652,7 @@ pub fn run() -> io::Result<()> {
         pointer: None,
         seat: None,
         font,
-        bold: load_bold_font().map(Rc::new),
+        bold: load_bold_font(&settings.font).map(Rc::new),
         palette,
         poll: poll_board,
         act,
@@ -2204,7 +2204,7 @@ mod tests {
     #[test]
     #[ignore = "writes PNGs to ~/.cache/board-shots for a person to look at"]
     fn should_write_board_shots_when_asked() {
-        let font = load_font().unwrap();
+        let font = load_font("sans-serif").unwrap();
         let model = Model {
             up: true,
             sessions: vec![
@@ -2252,7 +2252,7 @@ mod tests {
         let shown = shot_strip(&five, Mode::Chips, 1.5, 1920, CHIP_FONT, &font);
         std::fs::write(dir.join("five-1920-1.5.png"), png(&shown.image)).unwrap();
         // the card of the focused chip, above it as on a bottom bar
-        let bold = load_bold_font();
+        let bold = load_bold_font("sans-serif");
         let mut hovered = five.clone();
         hovered.sessions[0].card = sample_card();
         let strip = shot_strip(&hovered, Mode::Chips, 1.5, 1000, CHIP_FONT, &font);
@@ -2418,7 +2418,7 @@ mod tests {
 
     #[test]
     fn should_measure_labels_at_the_font_size_when_fontconfig_has_a_font() {
-        let font = match load_font() {
+        let font = match load_font("sans-serif") {
             Ok(font) => font,
             Err(error) => {
                 eprintln!("skipped: {error}");
@@ -2889,7 +2889,7 @@ mod tests {
 
     #[test]
     fn should_draw_card_text_inside_the_card_when_fontconfig_has_a_font() {
-        let font = match load_font() {
+        let font = match load_font("sans-serif") {
             Ok(font) => font,
             Err(error) => {
                 eprintln!("skipped: {error}");

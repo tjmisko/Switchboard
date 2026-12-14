@@ -2,17 +2,18 @@ use super::{Image, Label};
 use fontdue::{Font, FontSettings};
 use std::{io, process::Command};
 
-// The sans-serif font fontconfig picks, from one `fc-match` call.
-pub(super) fn load_font() -> io::Result<Font> {
-    load_matching("sans-serif")
+// A semibold face of the same family, or the nearest heavier one fontconfig has.
+pub(super) fn load_bold_font(pattern: &str) -> Option<Font> {
+    load_font(&bold_pattern(pattern)).ok()
 }
 
-// A semibold sans-serif face, or the nearest heavier one fontconfig has.
-pub(super) fn load_bold_font() -> Option<Font> {
-    load_matching("sans-serif:weight=semibold").ok()
+fn bold_pattern(pattern: &str) -> String {
+    let family = pattern.split(':').next().unwrap_or_default();
+    format!("{family}:weight=semibold")
 }
 
-fn load_matching(pattern: &str) -> io::Result<Font> {
+// The font fontconfig picks for `pattern`, from one `fc-match` call.
+pub(super) fn load_font(pattern: &str) -> io::Result<Font> {
     let output = Command::new("fc-match")
         .args(["--format", "%{file}\n%{index}", pattern])
         .output()
@@ -105,6 +106,17 @@ mod tests {
     }
 
     #[test]
+    fn should_keep_the_family_and_replace_the_weight_when_matching_the_bold_face() {
+        for (pattern, bold) in [
+            ("sans-serif", "sans-serif:weight=semibold"),
+            ("JetBrains Mono", "JetBrains Mono:weight=semibold"),
+            ("JetBrains Mono:medium", "JetBrains Mono:weight=semibold"),
+        ] {
+            assert_eq!(bold_pattern(pattern), bold);
+        }
+    }
+
+    #[test]
     fn should_clip_when_a_glyph_hangs_off_the_image() {
         let mut image = Image::new(2, 2);
         blend(&mut image, -1, -1, 2, &[255; 4], [255, 255, 255, 255]);
@@ -119,7 +131,7 @@ mod tests {
 
     #[test]
     fn should_measure_and_draw_labels_when_fontconfig_has_a_font() {
-        let font = match load_font() {
+        let font = match load_font("sans-serif") {
             Ok(font) => font,
             Err(error) => {
                 eprintln!("skipped: {error}");
