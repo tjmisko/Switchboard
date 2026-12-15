@@ -97,9 +97,8 @@ const STRIP_CHIP_DIM: f64 = 0.4;
 const STRIP_CHIP_GLOW_INNER: f64 = 6.;
 const STRIP_CHIP_GLOW_OUTER: f64 = 3.;
 // Idle and attention chips: a resting edge of the border color this far over the
-// fill, and a wider edge in the focus color.
+// fill.
 const STRIP_CHIP_REST_EDGE: f64 = 0.35;
-const STRIP_CHIP_FOCUS_EDGE: f64 = 2.;
 const STRIP_LAMP: f64 = 10.;
 const STRIP_LAMP_TEXT: [u8; 3] = [0xcd, 0xd6, 0xf4];
 const STRIP_LAMP_GAP: f64 = 6.;
@@ -827,10 +826,7 @@ pub fn render_strip(
                 image.shade(rect, radius, 0., shades.fill, |d| {
                     opacity * rest * cover(d, edge)
                 });
-                let line = match focus && quiet && !cell.remote {
-                    true => STRIP_CHIP_FOCUS_EDGE,
-                    false => STRIP_CHIP_EDGE,
-                } * scale;
+                let line = STRIP_CHIP_EDGE * scale;
                 image.shade(rect, radius, 0., edge_color, |d| {
                     let ring = cover(d, 0.) - cover(d, line);
                     let second = if cell.remote {
