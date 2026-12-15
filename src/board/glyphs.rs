@@ -1,16 +1,11 @@
 use super::{Image, Label};
-use std::{cell::RefCell, io, process::Command};
-use swash::{
-    CacheKey, FontRef,
-    scale::{Render, ScaleContext, Source, image::Content},
-    zeno::{Format, Vector},
-};
+use freetype::{Face, Library, RenderMode, face::LoadFlag};
+use std::{cell::RefCell, io, process::Command, rc::Rc};
 
+// A FreeType face, hinted lightly as fontconfig's hintstyle slight does.
 pub struct Font {
-    data: Vec<u8>,
-    offset: u32,
-    key: CacheKey,
-    context: RefCell<ScaleContext>,
+    face: RefCell<Face>,
+    bold: Option<Box<Font>>,
 }
 
 // A rendered glyph: its coverage, `width` pixels a row, and where its top left goes.
@@ -23,60 +18,85 @@ pub(super) struct Glyph {
 
 impl Font {
     fn from_bytes(data: Vec<u8>, index: usize) -> Option<Font> {
-        let face = FontRef::from_index(&data, index)?;
-        let (offset, key) = (face.offset, face.key);
+        let library = Library::init().ok()?;
+        let face = library
+            .new_memory_face(Rc::new(data), index as isize)
+            .ok()?;
         Some(Font {
-            data,
-            offset,
-            key,
-            context: RefCell::new(ScaleContext::new()),
+            face: RefCell::new(face),
+            bold: None,
         })
     }
 
-    fn face(&self) -> FontRef<'_> {
-        FontRef {
-            data: &self.data,
-            offset: self.offset,
-            key: self.key,
+    // This face, with `bold` for the leading characters a label marks bold.
+    pub(super) fn with_bold(self, bold: Option<Font>) -> Font {
+        Font {
+            bold: bold.map(Box::new),
+            ..self
         }
     }
 
-    pub(super) fn has_glyph(&self, character: char) -> bool {
-        self.face().charmap().map(character) != 0
+    fn sized(&self, px: f64) -> std::cell::RefMut<'_, Face> {
+        let face = self.face.borrow_mut();
+        let _ = face.set_char_size((px * 64.).round() as isize, 0, 72, 72);
+        face
     }
 
-    pub(super) fn advance(&self, character: char, px: f32) -> f32 {
-        let face = self.face();
-        face.glyph_metrics(&[])
-            .scale(px)
-            .advance_width(face.charmap().map(character))
+    pub(super) fn has_glyph(&self, character: char) -> bool {
+        self.face
+            .borrow()
+            .get_char_index(character as usize)
+            .is_some_and(|index| index != 0)
+    }
+
+    // The advance at `size` points, rounded to a whole point so glyphs land on
+    // whole pixels at whole scales, as Pango does when it hints.
+    pub(super) fn advance(&self, character: char, size: f64) -> f64 {
+        let face = self.sized(size);
+        if face
+            .load_char(character as usize, LoadFlag::NO_HINTING)
+            .is_err()
+        {
+            return 0.;
+        }
+        (face.glyph().linear_hori_advance() as f64 / 65536.).round()
     }
 
     // Ascent and descent at `px`, both positive.
     pub(super) fn line(&self, px: f32) -> (f32, f32) {
-        let metrics = self.face().metrics(&[]).scale(px);
-        (metrics.ascent, metrics.descent)
+        let face = self.sized(f64::from(px));
+        match face.size_metrics() {
+            Some(metrics) => (
+                metrics.ascender as f32 / 64.,
+                -(metrics.descender as f32) / 64.,
+            ),
+            None => (px * 0.8, px * 0.2),
+        }
     }
 
-    // `character` hinted at `px`, with its origin at `pen` on the `baseline` row.
-    pub(super) fn glyph(&self, character: char, px: f32, pen: f64, baseline: i64) -> Option<Glyph> {
-        let face = self.face();
-        let id = face.charmap().map(character);
-        let mut context = self.context.borrow_mut();
-        let mut scaler = context.builder(face).size(px).hint(true).build();
-        let whole = pen.floor();
-        let image = Render::new(&[Source::Outline])
-            .format(Format::Alpha)
-            .offset(Vector::new((pen - whole) as f32, 0.))
-            .render(&mut scaler, id)?;
-        if image.content != Content::Mask {
-            return None;
+    // `character` hinted at `px`, with its origin at pixel `pen` on the `baseline` row.
+    pub(super) fn glyph(&self, character: char, px: f32, pen: i64, baseline: i64) -> Option<Glyph> {
+        let face = self.sized(f64::from(px));
+        face.load_char(character as usize, LoadFlag::TARGET_LIGHT)
+            .ok()?;
+        let slot = face.glyph();
+        slot.render_glyph(RenderMode::Light).ok()?;
+        let bitmap = slot.bitmap();
+        let (width, rows, pitch) = (
+            bitmap.width().max(0) as usize,
+            bitmap.rows().max(0) as usize,
+            bitmap.pitch().unsigned_abs() as usize,
+        );
+        let buffer = bitmap.buffer();
+        let mut coverage = Vec::with_capacity(width * rows);
+        for row in 0..rows {
+            coverage.extend_from_slice(&buffer[row * pitch..row * pitch + width]);
         }
         Some(Glyph {
-            left: whole as i64 + i64::from(image.placement.left),
-            top: baseline - i64::from(image.placement.top),
-            width: image.placement.width as usize,
-            coverage: image.data,
+            left: pen + i64::from(slot.bitmap_left()),
+            top: baseline - i64::from(slot.bitmap_top()),
+            width,
+            coverage,
         })
     }
 }
@@ -84,6 +104,12 @@ impl Font {
 // A semibold face of the same family, or the nearest heavier one fontconfig has.
 pub(super) fn load_bold_font(pattern: &str) -> Option<Font> {
     load_font(&bold_pattern(pattern)).ok()
+}
+
+// The bold face of the same family, for the project name at the start of a label.
+pub(super) fn load_label_bold_font(pattern: &str) -> Option<Font> {
+    let family = pattern.split(':').next().unwrap_or_default();
+    load_font(&format!("{family}:weight=bold")).ok()
 }
 
 fn bold_pattern(pattern: &str) -> String {
@@ -104,14 +130,12 @@ pub(super) fn load_font(pattern: &str) -> io::Result<Font> {
     // The high bits of a fontconfig index name a variable font instance.
     let index = index.trim().parse::<u32>().unwrap_or(0) & 0xffff;
     Font::from_bytes(bytes, index as usize)
-        .ok_or_else(|| io::Error::other(format!("font {file:?}: not a font swash reads")))
+        .ok_or_else(|| io::Error::other(format!("font {file:?}: not a font FreeType reads")))
 }
 
 // Width in points of `text` at `size` points. No shaping: one glyph per character.
 pub(super) fn text_width(font: &Font, text: &str, size: f64) -> f64 {
-    text.chars()
-        .map(|c| f64::from(font.advance(c, size as f32)))
-        .sum()
+    text.chars().map(|c| font.advance(c, size)).sum()
 }
 
 // Blend glyph `coverage`, `width` pixels a row, over the image in `color`.
@@ -150,8 +174,12 @@ pub(super) fn draw_labels(image: &mut Image, labels: &[Label], scale: f64, size:
     let baseline = ((image.height as f32 + ascent - descent) / 2.).round() as i64;
     for label in labels {
         let mut pen = label.x * scale;
-        for character in label.text.chars() {
-            if let Some(glyph) = font.glyph(character, px, pen, baseline) {
+        for (index, character) in label.text.chars().enumerate() {
+            let face = match &font.bold {
+                Some(bold) if index < label.bold => bold,
+                _ => font,
+            };
+            if let Some(glyph) = face.glyph(character, px, pen.round() as i64, baseline) {
                 blend(
                     image,
                     glyph.left,
@@ -161,7 +189,7 @@ pub(super) fn draw_labels(image: &mut Image, labels: &[Label], scale: f64, size:
                     label.color,
                 );
             }
-            pen += f64::from(font.advance(character, px));
+            pen += font.advance(character, size) * scale;
         }
     }
 }

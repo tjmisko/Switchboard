@@ -100,6 +100,9 @@ const STRIP_CHIP_GLOW_OUTER: f64 = 3.;
 // fill, and a wider edge in the focus color.
 const STRIP_CHIP_REST_EDGE: f64 = 0.35;
 const STRIP_CHIP_FOCUS_EDGE: f64 = 2.;
+const STRIP_LAMP: f64 = 10.;
+const STRIP_LAMP_TEXT: [u8; 3] = [0xcd, 0xd6, 0xf4];
+const STRIP_LAMP_GAP: f64 = 6.;
 const STRIP_DOT: f64 = 10.;
 const STRIP_DOT_MARGIN: f64 = 7.;
 const STRIP_DOT_RING: f64 = 2.;
@@ -112,6 +115,7 @@ const STRIP_DOT_GLOW_SPREAD: f64 = 1.;
 pub enum Mode {
     Circles,
     Chips,
+    Lamps,
 }
 
 impl Mode {
@@ -119,6 +123,7 @@ impl Mode {
         match text {
             "circles" => Some(Mode::Circles),
             "chips" => Some(Mode::Chips),
+            "lamps" => Some(Mode::Lamps),
             _ => None,
         }
     }
@@ -146,6 +151,8 @@ pub struct Session {
     pub remote: bool,
     pub tooltip: String,
     pub card: Card,
+    // Characters of the label that name the project, drawn bold.
+    pub project: usize,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -181,6 +188,7 @@ pub fn model(cells: &[Cell], up: bool) -> Model {
             remote: cell.remote,
             tooltip: cell.tooltip.clone(),
             card: Card::of(cell, Missing::Drop),
+            project: cell.project.chars().count(),
         })
         .collect();
     Model { up, sessions }
@@ -435,6 +443,7 @@ pub struct Label {
     pub x: f64,
     pub text: String,
     pub color: [u8; 4],
+    pub bold: usize,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -503,7 +512,7 @@ pub fn render_in(
         .iter()
         .map(|cell| match mode {
             Mode::Circles => CIRCLE,
-            Mode::Chips => measure(&cell.text) + 2. * CHIP_PAD,
+            Mode::Chips | Mode::Lamps => measure(&cell.text) + 2. * CHIP_PAD,
         })
         .collect();
     let (segments, total) = layout(&widths, GAP);
@@ -515,7 +524,7 @@ pub fn render_in(
     for (cell, segment) in cells.iter().zip(&segments) {
         let (side, border, radius) = match mode {
             Mode::Circles => (CIRCLE, CIRCLE_BORDER, CIRCLE / 2.),
-            Mode::Chips => (HEIGHT, CHIP_BORDER, CHIP_RADIUS),
+            Mode::Chips | Mode::Lamps => (HEIGHT, CHIP_BORDER, CHIP_RADIUS),
         };
         image.draw(&Shape {
             x: segment.x * scale,
@@ -527,12 +536,13 @@ pub fn render_in(
             style: cell.style,
             opacity: cell.opacity,
         });
-        if mode == Mode::Chips {
+        if mode != Mode::Circles {
             let [r, g, b] = palette.text;
             labels.push(Label {
                 x: segment.x + CHIP_PAD,
                 text: cell.text.clone(),
                 color: [r, g, b, (cell.opacity * 255.).round() as u8],
+                bold: 0,
             });
         }
     }
@@ -595,7 +605,7 @@ fn center_offset(width: f64, row: f64, scale: f64) -> f64 {
 pub fn strip_box(mode: Mode, segment: Segment) -> Segment {
     let margin = match mode {
         Mode::Circles => STRIP_DOT_MARGIN,
-        Mode::Chips => STRIP_CHIP_MARGIN,
+        Mode::Chips | Mode::Lamps => STRIP_CHIP_MARGIN,
     };
     Segment {
         x: segment.x + margin,
@@ -619,6 +629,7 @@ pub fn render_strip(
         focused: bool,
         dim: bool,
         remote: bool,
+        project: usize,
     }
     let placeholder = (!model.up)
         .then_some("Switchboard down")
@@ -630,6 +641,7 @@ pub fn render_strip(
             focused: false,
             dim: true,
             remote: false,
+            project: 0,
         }],
         None => model
             .sessions
@@ -641,17 +653,22 @@ pub fn render_strip(
                 focused: s.focused,
                 dim: s.dim,
                 remote: s.remote,
+                project: s.project,
             })
             .collect(),
     };
-    if mode == Mode::Chips && placeholder.is_none() {
+    let lamp = match mode {
+        Mode::Lamps => STRIP_LAMP + STRIP_LAMP_GAP,
+        _ => 0.,
+    };
+    if mode != Mode::Circles && placeholder.is_none() {
         let labels: Vec<String> = model
             .sessions
             .iter()
             .take(MAX_SEGMENTS)
             .map(|s| s.label.clone())
             .collect();
-        let overhead = 2. * (STRIP_CHIP_PAD + STRIP_CHIP_EDGE + STRIP_CHIP_MARGIN);
+        let overhead = 2. * (STRIP_CHIP_PAD + STRIP_CHIP_EDGE + STRIP_CHIP_MARGIN) + lamp;
         let fitted = fit_measured(&labels, label_budget(strip.width), overhead, measure);
         for (cell, text) in cells.iter_mut().zip(fitted) {
             cell.text = text;
@@ -664,6 +681,7 @@ pub fn render_strip(
         .map(|cell| match mode {
             Mode::Circles => STRIP_DOT + 2. * STRIP_DOT_MARGIN,
             Mode::Chips => chip_box(&cell.text) + 2. * STRIP_CHIP_MARGIN,
+            Mode::Lamps => chip_box(&cell.text) + lamp + 2. * STRIP_CHIP_MARGIN,
         })
         .collect();
     let (mut segments, row) = layout(&widths, 0.);
@@ -726,6 +744,51 @@ pub fn render_strip(
                         cover(d, 0.)
                     };
                     opacity * body
+                });
+            }
+            Mode::Lamps => {
+                let opacity = if cell.dim { STRIP_CHIP_DIM } else { 1. };
+                let chip = chip_height(strip.font);
+                if focus {
+                    let rect = [
+                        (segment.x + STRIP_CHIP_MARGIN) * scale,
+                        ((strip.height - chip) / 2. * scale).round(),
+                        (segment.width - 2. * STRIP_CHIP_MARGIN) * scale,
+                        chip * scale,
+                    ];
+                    let line = STRIP_CHIP_EDGE * scale;
+                    image.shade(rect, STRIP_CHIP_RADIUS * scale, 0., shades.focus, |d| {
+                        cover(d, 0.) - cover(d, line)
+                    });
+                }
+                let side = STRIP_LAMP * scale;
+                let left = segment.x + STRIP_CHIP_MARGIN + STRIP_CHIP_EDGE + STRIP_CHIP_PAD;
+                let rect = [
+                    (left * scale).round(),
+                    ((image.height as f64 - side) / 2.).round(),
+                    side,
+                    side,
+                ];
+                let ring = 1.5 * scale;
+                image.shade(rect, side / 2., 0., shades.focus, |d| {
+                    let body = if cell.remote {
+                        cover(d, 0.) - cover(d, ring)
+                    } else {
+                        cover(d, 0.)
+                    };
+                    opacity * body
+                });
+                let ink = match (cell.dim, focus) {
+                    (true, _) => palette.muted.border,
+                    (false, true) => STRIP_LAMP_TEXT,
+                    (false, false) => palette.muted.focus,
+                };
+                let [r, g, b] = ink;
+                labels.push(Label {
+                    x: left + lamp,
+                    text: cell.text.clone(),
+                    color: [r, g, b, (opacity * 255.).round() as u8],
+                    bold: cell.project,
                 });
             }
             Mode::Chips => {
@@ -793,6 +856,7 @@ pub fn render_strip(
                     x: segment.x + STRIP_CHIP_MARGIN + STRIP_CHIP_EDGE + STRIP_CHIP_PAD,
                     text: cell.text.clone(),
                     color: [r, g, b, (opacity * 255.).round() as u8],
+                    bold: cell.project,
                 });
             }
         }
@@ -916,7 +980,8 @@ pub fn menu_in(
     entries.push(item(
         match mode {
             Mode::Circles => "Show chips",
-            Mode::Chips => "Show circles",
+            Mode::Chips => "Show lamps",
+            Mode::Lamps => "Show circles",
         },
         Some(Action::ToggleMode),
     ));
@@ -1070,6 +1135,7 @@ mod tests {
             remote: false,
             tooltip: format!("{label}\n{status}"),
             card: Card::default(),
+            project: 0,
         }
     }
 

@@ -4,7 +4,9 @@
 use super::{
     Act, Action, Board, CHIP_FONT, Entry, Frame, Image, Item, Label, Model, Poll, SCALE, Shape,
     Strip, bar_height, cover,
-    glyphs::{Font, blend, draw_labels, load_bold_font, load_font, text_width},
+    glyphs::{
+        Font, blend, draw_labels, load_bold_font, load_font, load_label_bold_font, text_width,
+    },
     hit, render_strip, strip_box, wire,
 };
 use crate::bar::{
@@ -134,7 +136,7 @@ fn draw_text(
         // Many sans fonts lack the status dot; draw one in its place.
         if character == '●' && !font.has_glyph(character) {
             let [r, g, b, a] = label.color;
-            let advance = f64::from(font.advance(character, px));
+            let advance = font.advance(character, size) * scale;
             let side = (f64::from(px) * 0.6).min(advance * 0.8);
             let rect = [pen + (advance - side) / 2., center - side / 2., side, side];
             let alpha = f64::from(a) / 255.;
@@ -142,7 +144,7 @@ fn draw_text(
             pen += advance + spacing;
             continue;
         }
-        if let Some(glyph) = font.glyph(character, px, pen, baseline) {
+        if let Some(glyph) = font.glyph(character, px, pen.round() as i64, baseline) {
             blend(
                 image,
                 glyph.left,
@@ -152,7 +154,7 @@ fn draw_text(
                 label.color,
             );
         }
-        pen += f64::from(font.advance(character, px)) + spacing;
+        pen += font.advance(character, size) * scale + spacing;
     }
 }
 
@@ -530,6 +532,7 @@ fn card_sheet(
                     x,
                     text,
                     color: [r, g, b, 255],
+                    bold: 0,
                 }),
                 dot: None,
                 action: None,
@@ -591,6 +594,7 @@ fn menu_sheet(
                         x: text_x,
                         text: title,
                         color: [r, g, b, alpha],
+                        bold: 0,
                     }),
                     dot: item.dot,
                     action: item.action.clone(),
@@ -1618,7 +1622,7 @@ impl Dispatch2<WpFractionalScaleV1, Bar> for Global {
 pub fn run() -> io::Result<()> {
     let settings = config::board()?;
     let palette = palette(&settings.colors)?;
-    let font = Rc::new(load_font(&settings.font)?);
+    let font = Rc::new(load_font(&settings.font)?.with_bold(load_label_bold_font(&settings.font)));
     let commands = keys::spawn_dispatch("switchboard ui")?;
     let font_size = settings.font_size;
     let measure = {
@@ -1739,6 +1743,7 @@ mod tests {
                 remote: false,
                 tooltip: String::new(),
                 card: crate::bar::card::Card::default(),
+                project: 0,
             })
             .collect();
         render(&Model { up: true, sessions }, mode, 2., &|text| {
@@ -2171,6 +2176,7 @@ mod tests {
             remote,
             tooltip: format!("{label}\n{}", status.name()),
             card: Card::default(),
+            project: 0,
         }
     }
 

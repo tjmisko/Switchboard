@@ -361,10 +361,12 @@ pub fn mode() -> io::Result<String> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => DEFAULT_MODE.into(),
         Err(error) => return Err(error),
     };
-    if matches!(text.trim(), "chips" | "circles") {
+    if matches!(text.trim(), "chips" | "lamps" | "circles") {
         Ok(text.trim().into())
     } else {
-        Err(io::Error::other("display mode must be chips or circles"))
+        Err(io::Error::other(
+            "display mode must be chips, lamps or circles",
+        ))
     }
 }
 
@@ -377,16 +379,16 @@ pub fn set_mode(requested: &str) -> io::Result<String> {
     let next = match requested {
         "chips" => "chips",
         "circles" => "circles",
-        "toggle" => {
-            if mode()? == "chips" {
-                "circles"
-            } else {
-                "chips"
-            }
-        }
+        "lamps" => "lamps",
+        "toggle" => match mode()?.as_str() {
+            "chips" if cfg!(not(target_os = "macos")) => "lamps",
+            "chips" => "circles",
+            "lamps" => "circles",
+            _ => "chips",
+        },
         _ => {
             return Err(io::Error::other(
-                "display mode must be chips, circles, or toggle",
+                "display mode must be chips, lamps, circles, or toggle",
             ));
         }
     };

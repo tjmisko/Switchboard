@@ -12,7 +12,7 @@ default = ["history", "dashboard"]
 history = ["dep:rusqlite"]
 dashboard = ["history", "dep:flate2"]
 attention = ["history", "dep:wayland-client", "dep:wayland-protocols"]
-bar = ["dep:smithay-client-toolkit", "dep:swash"]
+bar = ["dep:smithay-client-toolkit", "dep:freetype-rs"]
 
 [dependencies]
 flate2 = { version = "1", optional = true }
@@ -30,7 +30,7 @@ x11rb = "0.13"
 wayland-client = { version = "0.31.15", optional = true }
 wayland-protocols = { version = "0.32.13", features = ["client", "staging"], optional = true }
 smithay-client-toolkit = { version = "0.21", default-features = false, optional = true }
-swash = { version = "0.2.11", optional = true }
+freetype-rs = { version = "0.38", optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"
