@@ -4,7 +4,7 @@
 use super::{
     Act, Action, Board, CHIP_FONT, Entry, Frame, Image, Item, Label, Model, Poll, SCALE, Shape,
     Strip, bar_height, cover,
-    glyphs::{blend, draw_labels, load_bold_font, load_font, text_width},
+    glyphs::{Font, blend, draw_labels, load_bold_font, load_font, text_width},
     hit, render_strip, strip_box, wire,
 };
 use crate::bar::{
@@ -12,7 +12,6 @@ use crate::bar::{
     palette::{self as colors, Palette, Style},
 };
 use crate::{config, keys, model::status::Status};
-use fontdue::Font;
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use smithay_client_toolkit::{
     compositor::{CompositorHandler, CompositorState},
@@ -127,17 +126,15 @@ fn draw_text(
 ) {
     let px = (size * scale) as f32;
     let spacing = spacing * scale;
-    let Some(line) = font.horizontal_line_metrics(px) else {
-        return;
-    };
+    let (ascent, descent) = font.line(px);
     let center = (band.0 + band.1 / 2.) * scale;
-    let baseline = (center + f64::from(line.ascent + line.descent) / 2.).round() as i64;
+    let baseline = (center + f64::from(ascent - descent) / 2.).round() as i64;
     let mut pen = label.x * scale;
     for character in label.text.chars() {
         // Many sans fonts lack the status dot; draw one in its place.
-        if character == '●' && font.lookup_glyph_index(character) == 0 {
+        if character == '●' && !font.has_glyph(character) {
             let [r, g, b, a] = label.color;
-            let advance = f64::from(font.metrics(character, px).advance_width);
+            let advance = f64::from(font.advance(character, px));
             let side = (f64::from(px) * 0.6).min(advance * 0.8);
             let rect = [pen + (advance - side) / 2., center - side / 2., side, side];
             let alpha = f64::from(a) / 255.;
@@ -145,11 +142,17 @@ fn draw_text(
             pen += advance + spacing;
             continue;
         }
-        let (metrics, coverage) = font.rasterize(character, px);
-        let left = pen.round() as i64 + i64::from(metrics.xmin);
-        let top = baseline - i64::from(metrics.ymin) - metrics.height as i64;
-        blend(image, left, top, metrics.width, &coverage, label.color);
-        pen += f64::from(metrics.advance_width) + spacing;
+        if let Some(glyph) = font.glyph(character, px, pen, baseline) {
+            blend(
+                image,
+                glyph.left,
+                glyph.top,
+                glyph.width,
+                &glyph.coverage,
+                label.color,
+            );
+        }
+        pen += f64::from(font.advance(character, px)) + spacing;
     }
 }
 

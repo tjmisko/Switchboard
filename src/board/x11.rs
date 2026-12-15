@@ -3,12 +3,11 @@
 
 use super::{
     Act, Action, Board, Frame, Image, Poll, Strip, bar_height,
-    glyphs::{draw_labels, load_font, text_width},
+    glyphs::{Font, draw_labels, load_font, text_width},
     hit, render_strip, wire,
 };
 use crate::bar::palette::Palette;
 use crate::{config, keys};
-use fontdue::Font;
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use std::{io, rc::Rc, sync::mpsc};
 use x11rb::{

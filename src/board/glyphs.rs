@@ -1,6 +1,85 @@
 use super::{Image, Label};
-use fontdue::{Font, FontSettings};
-use std::{io, process::Command};
+use std::{cell::RefCell, io, process::Command};
+use swash::{
+    CacheKey, FontRef,
+    scale::{Render, ScaleContext, Source, image::Content},
+    zeno::{Format, Vector},
+};
+
+pub struct Font {
+    data: Vec<u8>,
+    offset: u32,
+    key: CacheKey,
+    context: RefCell<ScaleContext>,
+}
+
+// A rendered glyph: its coverage, `width` pixels a row, and where its top left goes.
+pub(super) struct Glyph {
+    pub left: i64,
+    pub top: i64,
+    pub width: usize,
+    pub coverage: Vec<u8>,
+}
+
+impl Font {
+    fn from_bytes(data: Vec<u8>, index: usize) -> Option<Font> {
+        let face = FontRef::from_index(&data, index)?;
+        let (offset, key) = (face.offset, face.key);
+        Some(Font {
+            data,
+            offset,
+            key,
+            context: RefCell::new(ScaleContext::new()),
+        })
+    }
+
+    fn face(&self) -> FontRef<'_> {
+        FontRef {
+            data: &self.data,
+            offset: self.offset,
+            key: self.key,
+        }
+    }
+
+    pub(super) fn has_glyph(&self, character: char) -> bool {
+        self.face().charmap().map(character) != 0
+    }
+
+    pub(super) fn advance(&self, character: char, px: f32) -> f32 {
+        let face = self.face();
+        face.glyph_metrics(&[])
+            .scale(px)
+            .advance_width(face.charmap().map(character))
+    }
+
+    // Ascent and descent at `px`, both positive.
+    pub(super) fn line(&self, px: f32) -> (f32, f32) {
+        let metrics = self.face().metrics(&[]).scale(px);
+        (metrics.ascent, metrics.descent)
+    }
+
+    // `character` hinted at `px`, with its origin at `pen` on the `baseline` row.
+    pub(super) fn glyph(&self, character: char, px: f32, pen: f64, baseline: i64) -> Option<Glyph> {
+        let face = self.face();
+        let id = face.charmap().map(character);
+        let mut context = self.context.borrow_mut();
+        let mut scaler = context.builder(face).size(px).hint(true).build();
+        let whole = pen.floor();
+        let image = Render::new(&[Source::Outline])
+            .format(Format::Alpha)
+            .offset(Vector::new((pen - whole) as f32, 0.))
+            .render(&mut scaler, id)?;
+        if image.content != Content::Mask {
+            return None;
+        }
+        Some(Glyph {
+            left: whole as i64 + i64::from(image.placement.left),
+            top: baseline - i64::from(image.placement.top),
+            width: image.placement.width as usize,
+            coverage: image.data,
+        })
+    }
+}
 
 // A semibold face of the same family, or the nearest heavier one fontconfig has.
 pub(super) fn load_bold_font(pattern: &str) -> Option<Font> {
@@ -23,18 +102,15 @@ pub(super) fn load_font(pattern: &str) -> io::Result<Font> {
     let bytes =
         std::fs::read(file).map_err(|error| io::Error::other(format!("font {file:?}: {error}")))?;
     // The high bits of a fontconfig index name a variable font instance.
-    let settings = FontSettings {
-        collection_index: index.trim().parse::<u32>().unwrap_or(0) & 0xffff,
-        ..FontSettings::default()
-    };
-    Font::from_bytes(bytes, settings)
-        .map_err(|error| io::Error::other(format!("font {file:?}: {error}")))
+    let index = index.trim().parse::<u32>().unwrap_or(0) & 0xffff;
+    Font::from_bytes(bytes, index as usize)
+        .ok_or_else(|| io::Error::other(format!("font {file:?}: not a font swash reads")))
 }
 
 // Width in points of `text` at `size` points. No shaping: one glyph per character.
 pub(super) fn text_width(font: &Font, text: &str, size: f64) -> f64 {
     text.chars()
-        .map(|c| f64::from(font.metrics(c, size as f32).advance_width))
+        .map(|c| f64::from(font.advance(c, size as f32)))
         .sum()
 }
 
@@ -70,18 +146,22 @@ pub(super) fn blend(
 // Draw the labels over the image, vertically centered.
 pub(super) fn draw_labels(image: &mut Image, labels: &[Label], scale: f64, size: f64, font: &Font) {
     let px = (size * scale) as f32;
-    let Some(line) = font.horizontal_line_metrics(px) else {
-        return;
-    };
-    let baseline = ((image.height as f32 + line.ascent + line.descent) / 2.).round() as i64;
+    let (ascent, descent) = font.line(px);
+    let baseline = ((image.height as f32 + ascent - descent) / 2.).round() as i64;
     for label in labels {
         let mut pen = label.x * scale;
         for character in label.text.chars() {
-            let (metrics, coverage) = font.rasterize(character, px);
-            let left = pen.round() as i64 + i64::from(metrics.xmin);
-            let top = baseline - i64::from(metrics.ymin) - metrics.height as i64;
-            blend(image, left, top, metrics.width, &coverage, label.color);
-            pen += f64::from(metrics.advance_width);
+            if let Some(glyph) = font.glyph(character, px, pen, baseline) {
+                blend(
+                    image,
+                    glyph.left,
+                    glyph.top,
+                    glyph.width,
+                    &glyph.coverage,
+                    label.color,
+                );
+            }
+            pen += f64::from(font.advance(character, px));
         }
     }
 }
