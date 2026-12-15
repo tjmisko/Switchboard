@@ -87,7 +87,7 @@ pub const STRIP_HEIGHT: f64 = 30.;
 const STRIP_RULE: [u8; 3] = [0x45, 0x47, 0x5a];
 const STRIP_RULE_ALPHA: f64 = 0.45;
 const STRIP_CHIP_MARGIN: f64 = 3.;
-const STRIP_CHIP_PAD: f64 = 8.;
+const STRIP_CHIP_PAD: f64 = 12.;
 const STRIP_CHIP_PAD_Y: f64 = 4.;
 const STRIP_CHIP_EDGE: f64 = 1.;
 const STRIP_CHIP_REMOTE_EDGE: f64 = 3.;
@@ -2100,25 +2100,25 @@ mod tests {
             strip(1920.),
             &chars,
         );
-        // 36 and 60 points of chips, centered in 1920
+        // 44 and 68 points of chips, centered in 1920
         let row: f64 = frame.segments.iter().map(|s| s.width).sum();
-        assert_eq!(row, 96.);
-        assert_eq!(frame.segments[0].x, 912.);
+        assert_eq!(row, 112.);
+        assert_eq!(frame.segments[0].x, 904.);
         assert_eq!(frame.segments[1].x, 948.);
         assert_eq!(
             frame.labels[0].x,
-            912. + STRIP_CHIP_MARGIN + STRIP_CHIP_EDGE + STRIP_CHIP_PAD
+            904. + STRIP_CHIP_MARGIN + STRIP_CHIP_EDGE + STRIP_CHIP_PAD
         );
         let second = frame.segments[1];
         assert_eq!(hit(&frame.segments, second.x + second.width / 2.), Some(1));
-        for x in [0., 10., 911.] {
+        for x in [0., 10., 903.] {
             assert_eq!(hit(&frame.segments, x), None, "{x}");
         }
         // the left margin is bare strip, the chip starts at the offset
         let background = opaque(Palette::DEFAULT.background);
         assert_eq!(frame.image.pixel(10, 15), background);
         assert_eq!(
-            frame.image.pixel(915, 15)[..3],
+            frame.image.pixel(907, 15)[..3],
             resting(Palette::DEFAULT.idle)
         );
         let dots = render_strip(
@@ -2188,8 +2188,8 @@ mod tests {
         );
     }
 
-    // What `unchanged_tones` drew at 25dbf46, before idle and attention edges changed.
-    const FINGERPRINT_25DBF46: u64 = 0xa155_bae7_1096_2dcc;
+    // What `unchanged_tones` draws with 12 pt chip padding.
+    const FINGERPRINT_CHIP_PAD_12: u64 = 0xc532_cb89_b6cc_42f4;
 
     // FNV-1a over the frames' pixels.
     fn fingerprint(frames: &[Frame]) -> u64 {
@@ -2228,9 +2228,9 @@ mod tests {
     }
 
     #[test]
-    fn should_draw_working_and_muted_chips_pixel_for_pixel_as_at_25dbf46() {
+    fn should_draw_working_and_muted_chips_pixel_for_pixel_when_chips_have_12_point_padding() {
         let frames = unchanged_tones();
-        assert_eq!(fingerprint(&frames), FINGERPRINT_25DBF46);
+        assert_eq!(fingerprint(&frames), FINGERPRINT_CHIP_PAD_12);
     }
 
     #[test]
