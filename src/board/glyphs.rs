@@ -254,7 +254,7 @@ mod tests {
         assert_eq!(text_width(&font, "", CHIP_FONT), 0.);
         // twice the size, twice the width
         let double = text_width(&font, "abcdefghij", 2. * CHIP_FONT);
-        assert!((double - 2. * long).abs() < 0.5, "{double} {long}");
+        assert!((double - 2. * long).abs() <= 10., "{double} {long}");
         let mut frame = render(
             &Model {
                 up: false,

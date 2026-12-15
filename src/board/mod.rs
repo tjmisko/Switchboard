@@ -1486,7 +1486,8 @@ mod tests {
     #[test]
     fn should_offer_the_other_mode_when_building_the_menu() {
         let model = up(vec![]);
-        assert!(titles(&menu(&model, Mode::Chips, None, false)).contains(&"Show circles".into()));
+        assert!(titles(&menu(&model, Mode::Chips, None, false)).contains(&"Show lamps".into()));
+        assert!(titles(&menu(&model, Mode::Lamps, None, false)).contains(&"Show circles".into()));
         let plain = titles(&menu(&model, Mode::Circles, None, false));
         assert!(plain.contains(&"Attention".into()));
         assert!(!plain.contains(&"Open dashboard".into()));
@@ -1840,7 +1841,7 @@ mod tests {
     }
 
     #[test]
-    fn should_draw_a_two_point_focus_edge_inside_the_box_when_idle_is_focused() {
+    fn should_draw_a_one_point_focus_edge_inside_the_box_when_idle_is_focused() {
         let plain = on_strip(&up(vec![session("abc", "idle", false)]), Mode::Chips);
         let focused = on_strip(&up(vec![session("abc", "idle", true)]), Mode::Chips);
         assert_eq!(plain.segments, focused.segments);
@@ -1849,8 +1850,7 @@ mod tests {
         let x = segment.x + segment.width / 2.;
         let focus = Palette::DEFAULT.idle.focus;
         assert_eq!(at(&focused, x, STRIP_CHIP_MARGIN + 0.25)[..3], focus);
-        assert_eq!(at(&focused, x, STRIP_CHIP_MARGIN + 1.25)[..3], focus);
-        assert_ne!(at(&focused, x, STRIP_CHIP_MARGIN + 2.25)[..3], focus);
+        assert_ne!(at(&focused, x, STRIP_CHIP_MARGIN + 1.25)[..3], focus);
     }
 
     #[test]
