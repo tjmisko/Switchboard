@@ -22,6 +22,8 @@ mod niri;
 mod session;
 #[cfg(windows)]
 mod win32;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod winlogic;
 #[cfg(target_os = "linux")]
 pub mod x11;
 

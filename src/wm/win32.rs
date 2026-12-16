@@ -1,40 +1,133 @@
-//! Windows as a window manager: top-level windows through Win32. A stub for now:
-//! no desktop is detected, so `setup --check` and navigation report "no desktop
-//! backend" as on a Linux box with no session. Querying the stub directly fails
-//! with `Unsupported`; it never answers like a working, empty desktop.
+//! Windows as a window manager: top-level windows through Win32.
 //!
-//! WINDOWS-TODO(W3): EnumWindows for the list (address = the HWND in hex,
-//! `0x...`), GetForegroundWindow for the active window, SetForegroundWindow
-//! (with the AttachThreadInput/ALT dance) for focus, and SetWinEventHook
-//! (EVENT_SYSTEM_FOREGROUND, EVENT_OBJECT_CREATE/DESTROY/NAMECHANGE) for
-//! `watch_layout`. WezTerm windows join panes by the `[sbw:GUI:WINDOW]` title
-//! marker, as on macOS.
+//! - The list is `EnumWindows`; an address is the HWND in hex (`0x...`).
+//! - Focus restores a minimized window and calls `SetForegroundWindow`.
+//! - A thread with `SetWinEventHook` reports the foreground window and layout changes.
+//!
+//! The parts that need no Windows API are in `winlogic`.
 
-use super::Window;
+use super::{
+    Window,
+    winlogic::{self, Raw},
+};
 use crate::nav::focus::FocusStrategy;
-use std::io;
+use std::{io, ptr::null_mut, sync::Arc};
+use windows_sys::Win32::{
+    Foundation::{HWND, LPARAM, RECT},
+    Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute},
+    UI::{
+        Accessibility::{HWINEVENTHOOK, SetWinEventHook},
+        Input::KeyboardAndMouse::{INPUT, INPUT_MOUSE, SendInput},
+        WindowsAndMessaging::{
+            DispatchMessageW, EVENT_OBJECT_CLOAKED, EVENT_OBJECT_HIDE, EVENT_OBJECT_SHOW,
+            EVENT_OBJECT_UNCLOAKED, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND,
+            EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MOVESIZEEND, EnumWindows, GA_ROOT, GW_OWNER,
+            GWL_EXSTYLE, GetAncestor, GetClassNameW, GetForegroundWindow, GetMessageW, GetWindow,
+            GetWindowLongW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsIconic,
+            IsWindow, IsWindowVisible, MSG, OBJID_WINDOW, SW_RESTORE, SetForegroundWindow,
+            ShowWindow, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WS_EX_TOOLWINDOW,
+        },
+    },
+};
+
+const TEXT_MAX: usize = 512;
 
 /// Desktop: the program that owns windows and keyboard focus.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Wm {
-    /// The Windows shell: every top-level window, addressed by HWND. Not
-    /// constructed until W3 lands.
-    #[allow(dead_code)]
+    /// The Windows shell: every top-level window, addressed by HWND.
     Win32,
 }
 
-fn unsupported() -> io::Error {
-    io::Error::new(
-        io::ErrorKind::Unsupported,
-        "window focus is not implemented on Windows yet",
-    )
+fn text(read: impl Fn(*mut u16, i32) -> i32) -> String {
+    let mut units = [0u16; TEXT_MAX];
+    let len = read(units.as_mut_ptr(), units.len() as i32).clamp(0, units.len() as i32);
+    String::from_utf16_lossy(&units[..len as usize])
+}
+
+fn describe(window: HWND) -> Raw {
+    let mut pid = 0u32;
+    let mut cloaked = 0u32;
+    let mut rect = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    unsafe {
+        GetWindowThreadProcessId(window, &mut pid);
+        // Fails where the compositor is off; the window then counts as not cloaked.
+        DwmGetWindowAttribute(
+            window,
+            DWMWA_CLOAKED as u32,
+            (&raw mut cloaked).cast(),
+            size_of::<u32>() as u32,
+        );
+        GetWindowRect(window, &mut rect);
+        Raw {
+            handle: window as isize,
+            pid: pid as i32,
+            class: text(|out, max| GetClassNameW(window, out, max)),
+            title: text(|out, max| GetWindowTextW(window, out, max)),
+            visible: IsWindowVisible(window) != 0,
+            cloaked,
+            owned: !GetWindow(window, GW_OWNER).is_null(),
+            tool: GetWindowLongW(window, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW != 0,
+            at: (i64::from(rect.left), i64::from(rect.top)),
+        }
+    }
+}
+
+unsafe extern "system" fn collect(window: HWND, raws: LPARAM) -> i32 {
+    let raws = unsafe { &mut *(raws as *mut Vec<Raw>) };
+    raws.push(describe(window));
+    1
+}
+
+fn foreground() -> Option<isize> {
+    let window = unsafe { GetForegroundWindow() };
+    (!window.is_null()).then_some(window as isize)
+}
+
+fn enumerate() -> io::Result<Vec<Window>> {
+    let mut raws: Vec<Raw> = Vec::new();
+    if unsafe { EnumWindows(Some(collect), &raw mut raws as LPARAM) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(winlogic::windows(raws, foreground()))
+}
+
+fn focus_window(address: &str) -> io::Result<()> {
+    let handle = winlogic::parse_address(address)
+        .ok_or_else(|| io::Error::other("invalid window address"))?;
+    let window = handle as HWND;
+    unsafe {
+        if IsWindow(window) == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "the window is gone",
+            ));
+        }
+        if IsIconic(window) != 0 {
+            ShowWindow(window, SW_RESTORE);
+        }
+        // Windows lets only the process that got the last input take the
+        // foreground. An empty mouse input makes this process that one.
+        let input = INPUT {
+            r#type: INPUT_MOUSE,
+            ..std::mem::zeroed()
+        };
+        SendInput(1, &input, size_of::<INPUT>() as i32);
+        if SetForegroundWindow(window) == 0 {
+            return Err(io::Error::other("Windows refused the focus change"));
+        }
+    }
+    Ok(())
 }
 
 impl Wm {
-    // WINDOWS-TODO(W3): `Some(Wm::Win32)` once the backend works. Until then no
-    // desktop is reported, so callers take their "no desktop" path.
     pub fn detect() -> Option<Wm> {
-        None
+        Some(Wm::Win32)
     }
 
     pub fn name(self) -> &'static str {
@@ -48,41 +141,108 @@ impl Wm {
 
     pub fn expect_focus_change(self) {}
 
-    // WINDOWS-TODO(W3): GetForegroundWindow, then GetWindowThreadProcessId.
     pub fn frontmost_pid(self) -> Option<i32> {
-        None
+        let mut pid = 0u32;
+        unsafe { GetWindowThreadProcessId(foreground()? as HWND, &mut pid) };
+        (pid != 0).then_some(pid as i32)
     }
 
     pub fn request_accessibility(self) {}
 
-    // WINDOWS-TODO(W3): true once the backend works.
     pub fn available(self) -> bool {
-        false
+        true
     }
 
-    // WINDOWS-TODO(W3): EnumWindows over visible, unowned top-level windows.
     pub async fn windows(self) -> io::Result<Vec<Window>> {
-        Err(unsupported())
+        tokio::task::spawn_blocking(enumerate)
+            .await
+            .map_err(io::Error::other)?
     }
 
-    // WINDOWS-TODO(W3): GetForegroundWindow as `0x...`.
     pub async fn active_address(self) -> io::Result<Option<String>> {
-        Err(unsupported())
+        Ok(foreground().map(winlogic::address))
     }
 
-    // WINDOWS-TODO(W3): SetForegroundWindow on the parsed HWND.
-    pub async fn focus(self, _address: &str) -> io::Result<()> {
-        Err(unsupported())
+    pub async fn focus(self, address: &str) -> io::Result<()> {
+        let address = address.to_owned();
+        tokio::task::spawn_blocking(move || focus_window(&address))
+            .await
+            .map_err(io::Error::other)?
     }
 }
 
-// WINDOWS-TODO(W3): a SetWinEventHook thread that notifies `changed` and sends the
-// foreground window to `active`. Until then no desktop is reported.
+struct Watch {
+    changed: Arc<tokio::sync::Notify>,
+    active: tokio::sync::watch::Sender<Option<String>>,
+}
+
+// A WinEvent callback takes no context, so the one watcher lives here.
+static WATCH: std::sync::OnceLock<Watch> = std::sync::OnceLock::new();
+
+unsafe extern "system" fn on_event(
+    _hook: HWINEVENTHOOK,
+    event: u32,
+    window: HWND,
+    object: i32,
+    child: i32,
+    _thread: u32,
+    _time: u32,
+) {
+    let Some(watch) = WATCH.get() else {
+        return;
+    };
+    if event == EVENT_SYSTEM_FOREGROUND {
+        watch
+            .active
+            .send_replace(foreground().map(winlogic::address));
+        return;
+    }
+    // Only a top-level window changes the layout; controls show and hide all the time.
+    let top_level = object == OBJID_WINDOW
+        && child == 0
+        && !window.is_null()
+        && unsafe { GetAncestor(window, GA_ROOT) } == window;
+    if top_level {
+        watch.changed.notify_one();
+    }
+}
+
+// Hooks deliver to the thread that set them, through its message loop.
+fn pump_events() {
+    let ranges = [
+        (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
+        (EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZEEND),
+        (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND),
+        (EVENT_OBJECT_SHOW, EVENT_OBJECT_HIDE),
+        (EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED),
+    ];
+    for (first, last) in ranges {
+        let flags = WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS;
+        let hook = unsafe { SetWinEventHook(first, last, null_mut(), Some(on_event), 0, 0, flags) };
+        if hook.is_null() {
+            eprintln!("switchboard: window events {first:#x}..{last:#x} are not watched");
+        }
+    }
+    let mut message: MSG = unsafe { std::mem::zeroed() };
+    while unsafe { GetMessageW(&mut message, null_mut(), 0, 0) } > 0 {
+        unsafe { DispatchMessageW(&message) };
+    }
+}
+
 pub async fn watch_layout(
-    _changed: std::sync::Arc<tokio::sync::Notify>,
-    _active: tokio::sync::watch::Sender<Option<String>>,
+    changed: Arc<tokio::sync::Notify>,
+    active: tokio::sync::watch::Sender<Option<String>>,
     desktop: tokio::sync::watch::Sender<Option<Wm>>,
 ) {
     desktop.send_replace(Wm::detect());
+    active.send_replace(foreground().map(winlogic::address));
+    if WATCH.set(Watch { changed, active }).is_ok() {
+        let spawned = std::thread::Builder::new()
+            .name("window-events".into())
+            .spawn(pump_events);
+        if let Err(error) = spawned {
+            eprintln!("switchboard: window events are not watched: {error}");
+        }
+    }
     std::future::pending::<()>().await;
 }
