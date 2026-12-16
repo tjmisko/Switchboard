@@ -113,6 +113,14 @@ fn creation_time(process: HANDLE) -> Option<u64> {
     (ok != 0).then(|| u64::from(created.dwHighDateTime) << 32 | u64::from(created.dwLowDateTime))
 }
 
+// A process this user may not open has no creation time here.
+fn start_of(pid: i32) -> u64 {
+    open_process(pid, PROCESS_QUERY_LIMITED_INFORMATION)
+        .and_then(|process| creation_time(process.0))
+        .unwrap_or(0)
+}
+
+// The process table without creation times, which cost one open per process.
 fn rows() -> Vec<winlogic::Row> {
     let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
     if snapshot == INVALID_HANDLE_VALUE {
@@ -126,47 +134,52 @@ fn rows() -> Vec<winlogic::Row> {
     while more != 0 {
         let name = &entry.szExeFile;
         let len = name.iter().position(|u| *u == 0).unwrap_or(name.len());
-        let pid = entry.th32ProcessID as i32;
-        // A process this user may not open has no creation time here.
-        let starttime = open_process(pid, PROCESS_QUERY_LIMITED_INFORMATION)
-            .and_then(|process| creation_time(process.0))
-            .unwrap_or(0);
         rows.push(winlogic::Row {
-            pid,
+            pid: entry.th32ProcessID as i32,
             ppid: entry.th32ParentProcessID as i32,
-            starttime,
+            starttime: 0,
             comm: winlogic::comm(&String::from_utf16_lossy(&name[..len])),
         });
         more = unsafe { Process32NextW(snapshot.0, &mut entry) };
     }
-    winlogic::drop_reused_parents(&mut rows);
     rows
+}
+
+fn stats(mut rows: Vec<winlogic::Row>) -> impl Iterator<Item = Stat> {
+    winlogic::drop_reused_parents(&mut rows);
+    let roots = winlogic::pane_roots(&rows);
+    rows.into_iter().map(move |row| Stat {
+        tty: roots.get(&row.pid).copied().unwrap_or(0),
+        pid: row.pid,
+        ppid: row.ppid,
+        starttime: row.starttime,
+        state: ProcState::Running,
+        comm: row.comm,
+    })
 }
 
 /// Every process. `starttime` is the creation time as a FILETIME, 0 for a
 /// process this user may not open. `tty` is the pid of the pane's root process.
 pub fn processes() -> Vec<Stat> {
     let start = std::time::Instant::now();
-    let rows = rows();
-    let roots = winlogic::pane_roots(&rows);
+    let mut rows = rows();
+    for row in &mut rows {
+        row.starttime = start_of(row.pid);
+    }
     crate::counters::add(&crate::counters::PROC_WALKS, 1);
     crate::counters::add(&crate::counters::PROC_WALK_PIDS, rows.len() as u64);
     crate::counters::since(&crate::counters::PROC_WALK_US, start);
-    rows.into_iter()
-        .map(|row| Stat {
-            tty: roots.get(&row.pid).copied().unwrap_or(0),
-            pid: row.pid,
-            ppid: row.ppid,
-            starttime: row.starttime,
-            state: ProcState::Running,
-            comm: row.comm,
-        })
-        .collect()
+    stats(rows).collect()
 }
 
-/// One process, from a fresh snapshot: the pane root needs its ancestors.
+/// One process, from a fresh snapshot. The pane root needs its ancestors, so
+/// the creation time is read for them and for no other process.
 pub fn stat(pid: i32) -> io::Result<Option<Stat>> {
-    Ok(processes().into_iter().find(|stat| stat.pid == pid))
+    let mut rows = rows();
+    for at in winlogic::lineage(&rows, pid) {
+        rows[at].starttime = start_of(rows[at].pid);
+    }
+    Ok(stats(rows).find(|stat| stat.pid == pid))
 }
 
 /// Windows has no uid; ownership is `same_user`.

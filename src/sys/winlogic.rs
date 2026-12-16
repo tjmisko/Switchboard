@@ -140,6 +140,21 @@ pub fn drop_reused_parents(rows: &mut [Row]) {
     }
 }
 
+/// Where `pid` and its ancestors sit in `rows`, nearest first.
+pub fn lineage(rows: &[Row], pid: i32) -> Vec<usize> {
+    let at: HashMap<i32, usize> = rows.iter().enumerate().map(|(i, r)| (r.pid, i)).collect();
+    let mut out = Vec::new();
+    let mut next = pid;
+    while let Some(index) = at.get(&next)
+        && out.len() <= ANCESTOR_DEPTH
+        && !out.contains(index)
+    {
+        out.push(*index);
+        next = rows[*index].ppid;
+    }
+    out
+}
+
 /// The pane root of every process that has one: the process itself or its
 /// nearest ancestor whose parent is a terminal. It stands in for the tty.
 pub fn pane_roots(rows: &[Row]) -> HashMap<i32, i32> {
@@ -389,6 +404,23 @@ mod tests {
         let mut rows = [row(7, 7, 5, "odd")];
         drop_reused_parents(&mut rows);
         assert_eq!(rows[0].ppid, 0);
+    }
+
+    #[test]
+    fn should_list_the_process_then_its_ancestors_when_asked_for_a_lineage() {
+        let rows = [
+            row(10, 1, 1, "explorer"),
+            row(20, 10, 2, "wezterm-gui"),
+            row(30, 20, 3, "pwsh"),
+            row(99, 10, 3, "other"),
+        ];
+        assert_eq!(lineage(&rows, 30), [2, 1, 0]);
+        assert_eq!(lineage(&rows, 10), [0]);
+        assert!(lineage(&rows, 7).is_empty());
+        let looped = [row(10, 11, 1, "a"), row(11, 10, 1, "b")];
+        assert_eq!(lineage(&looped, 10), [0, 1]);
+        let own_parent = [row(0, 0, 0, "idle")];
+        assert_eq!(lineage(&own_parent, 0), [0]);
     }
 
     #[test]

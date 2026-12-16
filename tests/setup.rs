@@ -437,3 +437,37 @@ fn should_name_no_release_when_the_binary_runs_from_a_build_tree() {
         None
     );
 }
+
+fn stat(pid: i32, comm: &str) -> switchboard::sys::Stat {
+    switchboard::sys::Stat {
+        pid,
+        ppid: 1,
+        tty: 0,
+        starttime: 1,
+        state: switchboard::sys::ProcState::Running,
+        comm: comm.into(),
+    }
+}
+
+#[test]
+fn should_count_only_this_users_bare_daemons_when_reading_the_process_table() {
+    let stats = [
+        stat(10, "switchboard"),
+        stat(11, "switchboard"),
+        stat(12, "switchboard"),
+        stat(13, "switchboard-hook"),
+        stat(14, "switchboard"),
+        stat(-5, "switchboard"),
+        stat(15, "claude"),
+    ];
+    let cmdline = |pid: i32| match pid {
+        10 | -5 | 15 => Some(vec![r"C:\Users\a b\.local\bin\switchboard.exe".to_owned()]),
+        11 => Some(vec!["switchboard".to_owned(), "list".to_owned()]),
+        12 => Some(vec!["switchboard.exe".to_owned()]),
+        13 => Some(vec!["switchboard-hook".to_owned()]),
+        _ => None,
+    };
+    let pids = switchboard::setup::daemons_among(&stats, |pid| pid != 12, cmdline);
+    assert_eq!(pids, [10]);
+    assert!(switchboard::setup::daemons_among(&[], |_| true, cmdline).is_empty());
+}

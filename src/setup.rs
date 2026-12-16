@@ -387,7 +387,7 @@ async fn gather() -> io::Result<Facts> {
     Ok(Facts {
         installed,
         health: ask_health().await,
-        daemon_pids: daemon_pids(&ps()?),
+        daemon_pids: running_daemons()?,
         agents: launch_agents(&home.join("Library/LaunchAgents")),
         shadows: shadows(&exe, std::env::var_os("PATH").unwrap_or_default()),
         harnesses: harnesses(&home),
@@ -419,10 +419,34 @@ pub async fn desktop_missing() -> Option<String> {
     None
 }
 
-fn ps() -> io::Result<String> {
-    let uid = crate::sys::own_uid()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::Unsupported, "no user id"))?
-        .to_string();
+/// This user's daemons among `stats`: a `switchboard` program with no arguments.
+pub fn daemons_among(
+    stats: &[crate::sys::Stat],
+    ours: impl Fn(i32) -> bool,
+    cmdline: impl Fn(i32) -> Option<Vec<String>>,
+) -> Vec<u32> {
+    stats
+        .iter()
+        .filter(|stat| stat.comm == config::NAME && ours(stat.pid))
+        .filter(|stat| cmdline(stat.pid).is_some_and(|args| args.len() == 1))
+        .filter_map(|stat| u32::try_from(stat.pid).ok())
+        .collect()
+}
+
+// `ps` lists by user id; a system without user ids is asked through `sys`.
+fn running_daemons() -> io::Result<Vec<u32>> {
+    let Some(uid) = crate::sys::own_uid() else {
+        return Ok(daemons_among(
+            &crate::sys::processes(),
+            |pid| crate::sys::same_user(pid) == Some(true),
+            crate::sys::cmdline,
+        ));
+    };
+    Ok(daemon_pids(&ps(uid)?))
+}
+
+fn ps(uid: u32) -> io::Result<String> {
+    let uid = uid.to_string();
     let output = std::process::Command::new("ps")
         .args(["-U", &uid, "-o", "pid=,args="])
         .output()?;
@@ -445,7 +469,7 @@ fn launch_agents(dir: &Path) -> Vec<Agent> {
 
 fn shadows(exe: &Path, path: std::ffi::OsString) -> Vec<PathBuf> {
     std::env::split_paths(&path)
-        .map(|dir| dir.join("switchboard"))
+        .map(|dir| dir.join(format!("switchboard{}", std::env::consts::EXE_SUFFIX)))
         .filter(|candidate| candidate.is_file())
         .filter(|candidate| std::fs::canonicalize(candidate).ok().as_deref() != Some(exe))
         .collect()
