@@ -23,7 +23,8 @@ use std::{
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, ReadBuf},
     net::windows::named_pipe::{ClientOptions, NamedPipeClient, NamedPipeServer, ServerOptions},
-    sync::mpsc,
+    sync::mpsc::{self, OwnedPermit},
+    task::JoinSet,
 };
 use windows_sys::Win32::{
     Foundation::{ERROR_ACCESS_DENIED, ERROR_PIPE_BUSY},
@@ -35,13 +36,17 @@ use windows_sys::Win32::{
 // the reader.
 const RECORD_BUFFER: u32 = (crate::wire::MAX_RECORD + 1024) as u32;
 const STREAM_BUFFER: u32 = 64 * 1024;
-// Records the daemon has read but not yet taken. Past it, senders find the pipe
-// busy and give up after their patience, as with a full socket queue.
+// Records the daemon has read but not yet taken. The acceptor takes a slot
+// before it accepts, so when the queue is full only the one waiting instance
+// takes a sender; the rest find the pipe busy and give up after their patience,
+// as with a full socket queue.
 const QUEUE: usize = 1024;
 // How long a connected sender may take over one frame.
 const FRAME_PATIENCE: Duration = Duration::from_secs(2);
 const BUSY_RETRY: Duration = Duration::from_millis(2);
 const CONNECT_PATIENCE: Duration = Duration::from_secs(2);
+// How long a bind waits for the instances of an endpoint just dropped to close.
+const REBIND_PATIENCE: Duration = Duration::from_millis(500);
 
 fn busy(error: &io::Error) -> bool {
     error.raw_os_error() == Some(ERROR_PIPE_BUSY as i32)
@@ -67,18 +72,36 @@ fn instance(name: &str, first: bool, buffer: u32) -> io::Result<NamedPipeServer>
     unsafe { options.create_with_security_attributes_raw(name, (&raw mut attributes).cast()) }
 }
 
+// An endpoint dropped a moment ago may still have instances closing, so a name
+// in use is tried again for a short while.
 fn claim(path: &Path, buffer: u32) -> io::Result<(String, NamedPipeServer)> {
     let name = super::pipe_name(path);
-    match instance(&name, true, buffer) {
-        Ok(server) => Ok((name, server)),
-        Err(error) if error.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32) => {
-            Err(io::Error::new(
-                io::ErrorKind::AddrInUse,
-                format!("{} is served by a running daemon", path.display()),
-            ))
+    let deadline = std::time::Instant::now() + REBIND_PATIENCE;
+    loop {
+        let error = match instance(&name, true, buffer) {
+            Ok(server) => return Ok((name, server)),
+            Err(error) => error,
+        };
+        if error.raw_os_error() != Some(ERROR_ACCESS_DENIED as i32) {
+            return Err(error);
         }
-        Err(error) => Err(error),
+        if std::time::Instant::now() >= deadline {
+            return Err(name_in_use(path));
+        }
+        std::thread::sleep(Duration::from_millis(10));
     }
+}
+
+// Pipe names are shared by every user on the machine, so the name may be held
+// by another user's program as well as by a running daemon.
+fn name_in_use(path: &Path) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::AddrInUse,
+        format!(
+            "the pipe for {} is in use, by a running daemon or by another program",
+            path.display()
+        ),
+    )
 }
 
 // Wait for a client on `listening`, then put a fresh instance in its place and
@@ -207,41 +230,71 @@ fn client_pid(server: &NamedPipeServer) -> Option<i32> {
     (ok != 0).then_some(pid as i32)
 }
 
-// One frame from a sender. None at the end of the connection, or when the frame
-// is cut short. A record longer than MAX_RECORD keeps only enough bytes to show
-// that it is too long.
-async fn read_frame(server: &mut NamedPipeServer) -> Option<(Vec<u8>, bool)> {
+// The length of the next frame. None at the end of the connection.
+async fn read_len(server: &mut NamedPipeServer) -> Option<usize> {
     let mut len = [0; 4];
     server.read_exact(&mut len).await.ok()?;
-    let len = u32::from_le_bytes(len) as usize;
+    Some(u32::from_le_bytes(len) as usize)
+}
+
+// The bytes of a frame and whether they are all of it. None when the frame is
+// cut short. A record longer than MAX_RECORD keeps only enough bytes to show
+// that it is too long.
+async fn read_body(server: &mut NamedPipeServer, len: usize) -> Option<(Vec<u8>, bool)> {
     let kept = len.min(crate::wire::MAX_RECORD + 1);
     let mut bytes = vec![0; kept];
     server.read_exact(&mut bytes).await.ok()?;
     Some((bytes, kept == len))
 }
 
-async fn read_records(mut server: NamedPipeServer, records: mpsc::Sender<Record>) {
+// Each record needs a slot in the queue. The first comes from the acceptor; a
+// later one is taken once its frame has begun, so a sender that is done does
+// not wait for a slot.
+async fn read_records(
+    mut server: NamedPipeServer,
+    first: OwnedPermit<Record>,
+    queue: mpsc::Sender<Record>,
+) {
     let sender = client_pid(&server);
+    let mut first = Some(first);
     loop {
-        let frame = tokio::time::timeout(FRAME_PATIENCE, read_frame(&mut server)).await;
-        let Ok(Some((bytes, whole))) = frame else {
+        let len = tokio::time::timeout(FRAME_PATIENCE, read_len(&mut server)).await;
+        let Ok(Some(len)) = len else {
             return;
         };
-        if records.send(Record { bytes, sender }).await.is_err() || !whole {
+        let slot = match first.take() {
+            Some(slot) => slot,
+            None => match queue.clone().reserve_owned().await {
+                Ok(slot) => slot,
+                Err(_) => return,
+            },
+        };
+        let body = tokio::time::timeout(FRAME_PATIENCE, read_body(&mut server, len)).await;
+        let Ok(Some((bytes, whole))) = body else {
+            return;
+        };
+        slot.send(Record { bytes, sender });
+        if !whole {
             return;
         }
     }
 }
 
 /// Bind a record endpoint. Needs a Tokio runtime: a task accepts senders and
-/// each connection gets a reader.
+/// each connection gets a reader. Dropping the endpoint stops them all.
 pub fn bind_datagram(path: &Path) -> io::Result<Datagram> {
     let (name, mut listening) = claim(path, RECORD_BUFFER)?;
     let (queue, records) = mpsc::channel(QUEUE);
     let acceptor = tokio::spawn(async move {
+        // Owned here, so aborting the acceptor aborts the readers too.
+        let mut readers = JoinSet::new();
         loop {
+            while readers.try_join_next().is_some() {}
+            let Ok(slot) = queue.clone().reserve_owned().await else {
+                return;
+            };
             match accept(&name, &mut listening, RECORD_BUFFER).await {
-                Ok(server) => drop(tokio::spawn(read_records(server, queue.clone()))),
+                Ok(server) => drop(readers.spawn(read_records(server, slot, queue.clone()))),
                 // No new instance could be made; the listening one is still there.
                 Err(_) => tokio::time::sleep(Duration::from_millis(50)).await,
             }

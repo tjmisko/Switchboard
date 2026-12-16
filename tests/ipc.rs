@@ -340,6 +340,70 @@ mod windows {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn should_bind_again_at_once_when_the_first_endpoint_is_dropped_with_senders_connected() {
+        let path = dir("rebind").join("hooks.sock");
+        let socket = ipc::bind_datagram(&path).unwrap();
+        let _silent = raw_client(&path);
+        let mut unfinished = raw_client(&path);
+        unfinished.write_all(&frame(&[1u8; 64])[..10]).unwrap();
+        send(b"queued", &path).unwrap();
+        assert_eq!(next(&socket).await, b"queued");
+        drop(socket);
+        let again = ipc::bind_datagram(&path).unwrap();
+        send(b"after", &path).unwrap();
+        assert_eq!(next(&again).await, b"after");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn should_turn_senders_away_when_the_queue_is_full() {
+        // The daemon's queue holds 1024 records; one more sender may wait in
+        // the listening instance.
+        const QUEUE: usize = 1024;
+        let path = dir("full").join("hooks.sock");
+        let socket = ipc::bind_datagram(&path).unwrap();
+        let sending = {
+            let path = path.clone();
+            std::thread::spawn(move || {
+                let sender = ipc::record_sender().unwrap();
+                let mut sent = 0;
+                let mut busy = Vec::new();
+                for n in 0..QUEUE + 40 {
+                    let record = (n as u32).to_le_bytes();
+                    match ipc::send_record(&sender, &record, &path, Duration::from_millis(20)) {
+                        Ok(()) => sent += 1,
+                        Err(error) => busy.push(error),
+                    }
+                }
+                (sent, busy)
+            })
+        };
+        let (sent, busy) = tokio::task::spawn_blocking(move || sending.join().unwrap())
+            .await
+            .unwrap();
+        assert!((QUEUE..=QUEUE + 2).contains(&sent), "{sent} sent");
+        assert!(!busy.is_empty());
+        for error in &busy {
+            assert_eq!(error.raw_os_error(), Some(231), "{error}");
+        }
+        for _ in 0..sent {
+            next(&socket).await;
+        }
+        send(b"room again", &path).unwrap();
+        assert_eq!(next(&socket).await, b"room again");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn should_name_the_pipe_and_say_who_may_hold_it_when_the_name_is_taken() {
+        let path = dir("taken").join("events.sock");
+        let _first = ipc::bind_datagram(&path).unwrap();
+        let error = ipc::bind_live(&path).err().unwrap();
+        assert_eq!(error.kind(), std::io::ErrorKind::AddrInUse, "{error}");
+        let message = error.to_string();
+        assert!(message.contains("events.sock"), "{message}");
+        assert!(message.contains("another program"), "{message}");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn should_refuse_a_record_when_it_cannot_fit_the_pipe() {
         let path = dir("huge").join("hooks.sock");
         let _socket = ipc::bind_datagram(&path).unwrap();
