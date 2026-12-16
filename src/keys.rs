@@ -1,4 +1,5 @@
-//! Global hotkey bindings: parsing is portable, registration is `sys::macos::run_hotkeys`.
+//! Global hotkey bindings: parsing is portable, registration is `sys::macos::run_hotkeys`
+//! or `wm::run_hotkeys` on Windows.
 
 use crate::{config, nav};
 use std::{io, sync::mpsc};
@@ -144,7 +145,24 @@ pub fn load() -> io::Result<Vec<Binding>> {
         .map_err(|error| io::Error::other(format!("{}: {error}", config::keys_path().display())))
 }
 
-// WINDOWS-TODO(W3): RegisterHotKey on a message-loop thread, and a `keys` arm in main.rs.
+/// Register every binding and serve presses on the main thread until killed.
+#[cfg(windows)]
+pub fn run() -> io::Result<()> {
+    let bindings = load()?;
+    let presses = spawn_dispatch("switchboard keys")?;
+    let mut hotkeys = Vec::new();
+    for binding in &bindings {
+        let hotkey = crate::wm::hotkey(&binding.key, binding.modifiers)
+            .ok_or_else(|| io::Error::other(format!("{}: no such key here", binding.combo())))?;
+        hotkeys.push(hotkey);
+    }
+    crate::wm::run_hotkeys(&hotkeys, move |index| {
+        if let Some(binding) = bindings.get(index) {
+            let _ = presses.try_send(binding.command.clone());
+        }
+    })
+}
+
 /// Register every binding and serve presses on the main thread until killed.
 #[cfg(target_os = "macos")]
 pub fn run() -> io::Result<()> {

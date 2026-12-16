@@ -33,6 +33,8 @@ pub use aerospace::*;
 pub use ax::*;
 #[cfg(windows)]
 pub use win32::*;
+#[cfg(windows)]
+pub use winlogic::hotkey;
 #[cfg(target_os = "linux")]
 pub use {hyprland::*, i3::*, kwin::*, niri::*, session::*};
 #[cfg(not(target_os = "linux"))]

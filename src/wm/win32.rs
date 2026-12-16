@@ -17,7 +17,7 @@ use windows_sys::Win32::{
     Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute},
     UI::{
         Accessibility::{HWINEVENTHOOK, SetWinEventHook},
-        Input::KeyboardAndMouse::{INPUT, INPUT_MOUSE, SendInput},
+        Input::KeyboardAndMouse::{INPUT, INPUT_MOUSE, RegisterHotKey, SendInput},
         WindowsAndMessaging::{
             DispatchMessageW, EVENT_OBJECT_CLOAKED, EVENT_OBJECT_HIDE, EVENT_OBJECT_SHOW,
             EVENT_OBJECT_UNCLOAKED, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND,
@@ -25,7 +25,8 @@ use windows_sys::Win32::{
             GWL_EXSTYLE, GetAncestor, GetClassNameW, GetForegroundWindow, GetMessageW, GetWindow,
             GetWindowLongW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsIconic,
             IsWindow, IsWindowVisible, MSG, OBJID_WINDOW, SW_RESTORE, SetForegroundWindow,
-            ShowWindow, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WS_EX_TOOLWINDOW,
+            ShowWindow, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_HOTKEY,
+            WS_EX_TOOLWINDOW,
         },
     },
 };
@@ -245,4 +246,32 @@ pub async fn watch_layout(
         }
     }
     std::future::pending::<()>().await;
+}
+
+/// Register each `(modifiers, virtual key)` and call `pressed` with its index on
+/// every press, on this thread, until the process is killed. A combination
+/// another program holds is reported and skipped; with none registered this fails.
+pub fn run_hotkeys(hotkeys: &[(u32, u32)], pressed: impl Fn(usize)) -> io::Result<()> {
+    let mut registered = 0;
+    for (index, (modifiers, key)) in hotkeys.iter().enumerate() {
+        if unsafe { RegisterHotKey(null_mut(), index as i32, *modifiers, *key) } != 0 {
+            registered += 1;
+            continue;
+        }
+        let error = io::Error::last_os_error();
+        eprintln!(
+            "switchboard keys: binding {} not registered: {error}",
+            index + 1
+        );
+    }
+    if registered == 0 {
+        return Err(io::Error::other("no hotkey could be registered"));
+    }
+    let mut message: MSG = unsafe { std::mem::zeroed() };
+    while unsafe { GetMessageW(&mut message, null_mut(), 0, 0) } > 0 {
+        if message.message == WM_HOTKEY {
+            pressed(message.wParam);
+        }
+    }
+    Ok(())
 }

@@ -16,6 +16,7 @@
 # -NoTask          leave the logon task alone: do not register, start, stop or remove it
 # -NoStart         register the task but do not start the daemon now
 # -NoPath          do not change the user's PATH
+# -NoKeys          do not start `switchboard keys`, which registers the global hotkeys
 # -DryRun          print what would be done and change nothing
 [CmdletBinding()]
 param(
@@ -28,6 +29,7 @@ param(
     [switch]$NoTask,
     [switch]$NoStart,
     [switch]$NoPath,
+    [switch]$NoKeys,
     [switch]$Uninstall,
     [switch]$DryRun
 )
@@ -164,10 +166,15 @@ function Remove-From-Path {
 
 # The daemon is a console program. PowerShell starts it with no window and
 # appends what it prints to a log, as the systemd journal keeps it on Linux.
+# `switchboard keys` runs beside it and sends each hotkey press to the daemon.
 function Get-Task-Arguments {
     $state = Join-Path $env:USERPROFILE '.local\state\switchboard'
     $log = Join-Path $state 'daemon.log'
-    $script = "`$null = New-Item -ItemType Directory -Force -Path '$state'; & '$Daemon' *>> '$log'"
+    $keys = ''
+    if (-not $NoKeys) {
+        $keys = "Start-Process -WindowStyle Hidden -FilePath '$Daemon' -ArgumentList 'keys'; "
+    }
+    $script = "`$null = New-Item -ItemType Directory -Force -Path '$state'; $keys& '$Daemon' *>> '$log'"
     return "-NoProfile -NonInteractive -WindowStyle Hidden -Command `"$script`""
 }
 

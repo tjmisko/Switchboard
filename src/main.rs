@@ -40,7 +40,7 @@ fn main() -> ExitCode {
     }
     // The hotkey and menu-bar run loops need the real main thread, so it starts before the runtime.
     let result = match args.as_slice() {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", windows))]
         [keys] if keys == "keys" => switchboard::keys::run(),
         #[cfg(target_os = "macos")]
         [ui] if ui == "ui" => switchboard::board::run(),
