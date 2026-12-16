@@ -15,11 +15,15 @@ mod kitty;
 #[cfg(target_os = "linux")]
 mod pty_owner;
 mod wezterm;
+#[cfg(windows)]
+mod windows_terminal;
 pub use crate::mux::tmux::*;
 pub use kitty::*;
 #[cfg(target_os = "linux")]
 pub use pty_owner::*;
 pub use wezterm::*;
+#[cfg(windows)]
+pub use windows_terminal::*;
 
 pub async fn command(program: &str, args: &[&str]) -> io::Result<Vec<u8>> {
     let mut cmd = tokio::process::Command::new(program);
@@ -71,6 +75,9 @@ pub enum Terminal {
     Ghostty,
     #[cfg(target_os = "macos")]
     ITerm2,
+    /// Windows Terminal: its window is raised whole; it has no way to pick a tab.
+    #[cfg(windows)]
+    WindowsTerminal,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -275,6 +282,8 @@ impl Terminal {
         Terminal::Ghostty,
         #[cfg(target_os = "macos")]
         Terminal::ITerm2,
+        #[cfg(windows)]
+        Terminal::WindowsTerminal,
     ];
 
     fn spec(self) -> &'static Spec {
@@ -297,6 +306,8 @@ impl Terminal {
             Terminal::Ghostty => &ghostty::SPEC,
             #[cfg(target_os = "macos")]
             Terminal::ITerm2 => &iterm2::SPEC,
+            #[cfg(windows)]
+            Terminal::WindowsTerminal => &windows_terminal::SPEC,
         }
     }
 
@@ -353,6 +364,8 @@ impl Terminal {
             Terminal::Ghostty => ghostty::running().is_some(),
             #[cfg(target_os = "macos")]
             Terminal::ITerm2 => iterm2::running().is_some(),
+            #[cfg(windows)]
+            Terminal::WindowsTerminal => found("wt"),
         }
     }
 
@@ -425,6 +438,11 @@ impl Terminal {
             Terminal::Ghostty => ghostty::panes().await,
             #[cfg(target_os = "macos")]
             Terminal::ITerm2 => iterm2::panes().await,
+            #[cfg(windows)]
+            Terminal::WindowsTerminal => {
+                let stats = crate::sys::recent(crate::sys::RECENT);
+                Ok(windows_terminal_panes(windows, &stats))
+            }
         }
     }
 
@@ -590,7 +608,8 @@ impl Terminal {
 
 fn on_path(program: &str) -> bool {
     std::env::var_os("PATH").is_some_and(|paths| {
-        std::env::split_paths(&paths).any(|dir| crate::sys::is_executable(&dir.join(program)))
+        let file = format!("{program}{}", std::env::consts::EXE_SUFFIX);
+        std::env::split_paths(&paths).any(|dir| crate::sys::is_executable(&dir.join(&file)))
     })
 }
 

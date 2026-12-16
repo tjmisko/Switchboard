@@ -117,6 +117,64 @@ pub fn parse_wezterm_panes(
     socket: Option<&std::path::Path>,
     focused_pane: Option<u64>,
 ) -> Vec<Pane> {
+    parse_wezterm_panes_with(list, gui, socket, focused_pane, &HashMap::new())
+}
+
+/// Each pane's root process by pane id, for a WezTerm that reports no tty (on
+/// Windows). A pane root is a child of the GUI whose `tty` is its own pid, and
+/// WezTerm puts the pane id in its `WEZTERM_PANE`.
+pub fn wezterm_pane_roots(
+    stats: &[crate::sys::Stat],
+    gui: i32,
+    environ: impl Fn(i32) -> Option<Vec<u8>>,
+) -> HashMap<u64, i32> {
+    let mut roots = HashMap::new();
+    for stat in stats {
+        if stat.ppid != gui || stat.tty != stat.pid || stat.pid <= 0 {
+            continue;
+        }
+        let Some(environ) = environ(stat.pid) else {
+            continue;
+        };
+        let pane = environ.split(|b| *b == 0).find_map(|entry| {
+            let id = entry.strip_prefix(b"WEZTERM_PANE=")?;
+            std::str::from_utf8(id).ok()?.parse::<u64>().ok()
+        });
+        if let Some(pane) = pane {
+            roots.insert(pane, stat.tty);
+        }
+    }
+    roots
+}
+
+// Whether any pane in the list lacks a tty that this OS can name.
+fn lacks_tty(list: &Value) -> bool {
+    list.as_array()
+        .into_iter()
+        .flatten()
+        .any(|pane| pane["tty_name"].as_str().and_then(tty_number).is_none())
+}
+
+fn roots_for(list: &Value, gui: i64) -> HashMap<u64, i32> {
+    let Ok(gui) = i32::try_from(gui) else {
+        return HashMap::new();
+    };
+    if !lacks_tty(list) {
+        return HashMap::new();
+    }
+    let stats = crate::sys::recent(crate::sys::RECENT);
+    wezterm_pane_roots(&stats, gui, crate::sys::environ)
+}
+
+/// As [`parse_wezterm_panes`], with `roots` naming the tty of a pane that
+/// reports none.
+pub fn parse_wezterm_panes_with(
+    list: &Value,
+    gui: Option<i64>,
+    socket: Option<&std::path::Path>,
+    focused_pane: Option<u64>,
+    roots: &HashMap<u64, i32>,
+) -> Vec<Pane> {
     let mut out = Vec::new();
     // `wezterm cli list` and the Lua integration list a window's tabs in their bar
     // order, so a tab's position is the order its id first appears in its window.
@@ -133,10 +191,11 @@ pub fn parse_wezterm_panes(
             *count += 1;
             *count
         });
-        let (Some(tty), Some(id)) = (pane["tty_name"].as_str(), pane["pane_id"].as_u64()) else {
+        let Some(id) = pane["pane_id"].as_u64() else {
             continue;
         };
-        let Some(tty) = tty_number(tty) else {
+        let named = pane["tty_name"].as_str().and_then(tty_number);
+        let Some(tty) = named.or_else(|| roots.get(&id).copied()) else {
             continue;
         };
         let marker = Marker {
@@ -192,7 +251,6 @@ fn default_socket_dir() -> Option<std::path::PathBuf> {
     #[cfg(target_os = "linux")]
     return Some(std::path::PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?).join("wezterm"));
     // macOS and Windows keep them under the home directory.
-    // WINDOWS-TODO(W4): confirm the directory against a WezTerm GUI on Windows.
     #[cfg(not(target_os = "linux"))]
     return Some(crate::sys::home_dir()?.join(".local/share/wezterm"));
 }
@@ -238,9 +296,6 @@ fn published_panes(gui: i64) -> Option<(Value, Option<u64>)> {
     panes.is_array().then_some((panes, focused))
 }
 
-// WINDOWS-TODO(W4): a pane's tty is a pty name WezTerm reports; on Windows key the
-// pane by its root process instead (see `Stat::tty`), and join its window by the
-// `[sbw:GUI:WINDOW]` title marker on the HWND's title.
 pub(super) async fn wezterm_panes(windows: &[crate::wm::Window]) -> io::Result<Vec<Pane>> {
     let base = wezterm_socket_dir();
     let mut tasks = tokio::task::JoinSet::new();
@@ -259,7 +314,14 @@ pub(super) async fn wezterm_panes(windows: &[crate::wm::Window]) -> io::Result<V
         tasks.spawn(async move {
             if let Some((list, focused_pane)) = published_panes(pid) {
                 crate::counters::add(&crate::counters::WEZTERM_PUSHED, 1);
-                let panes = parse_wezterm_panes(&list, Some(pid), socket.as_deref(), focused_pane);
+                let roots = roots_for(&list, pid);
+                let panes = parse_wezterm_panes_with(
+                    &list,
+                    Some(pid),
+                    socket.as_deref(),
+                    focused_pane,
+                    &roots,
+                );
                 return last_good_panes(&format!("wezterm:{pid}"), Ok(panes));
             }
             let (list, focused_pane) = tokio::join!(
@@ -267,8 +329,10 @@ pub(super) async fn wezterm_panes(windows: &[crate::wm::Window]) -> io::Result<V
                 gui_focused_pane(socket.as_deref(), pid)
             );
             let focused_pane = focused_pane.ok().flatten();
-            let panes = list
-                .map(|list| parse_wezterm_panes(&list, Some(pid), socket.as_deref(), focused_pane));
+            let panes = list.map(|list| {
+                let roots = roots_for(&list, pid);
+                parse_wezterm_panes_with(&list, Some(pid), socket.as_deref(), focused_pane, &roots)
+            });
             last_good_panes(&format!("wezterm:{pid}"), panes)
         });
     }

@@ -25,11 +25,21 @@ function M.format_window_title(base_title, tab)
   return title .. ' ' .. marker
 end
 
+-- Windows has no tty names; the daemon finds a pane there by its WEZTERM_PANE.
+local WINDOWS = tostring(wezterm.target_triple or ''):find('windows', 1, true) ~= nil
+
 local function runtime_dir()
   local dir = os.getenv('SWITCHBOARD_RUNTIME_DIR')
   if not dir or dir == '' then
     local xdg = os.getenv('XDG_RUNTIME_DIR')
-    dir = (xdg and xdg ~= '') and (xdg .. '/switchboard') or ((os.getenv('HOME') or '') .. '/Library/Caches/switchboard')
+    local base = os.getenv('LOCALAPPDATA')
+    if xdg and xdg ~= '' then
+      dir = xdg .. '/switchboard'
+    elseif WINDOWS and base and base ~= '' then
+      dir = base .. '\\switchboard'
+    else
+      dir = (os.getenv('HOME') or '') .. '/Library/Caches/switchboard'
+    end
   end
   return dir
 end
@@ -62,7 +72,7 @@ function M.publish_panes(focused)
       for _, info in ipairs(tab:panes_with_info()) do
         local pane = info.pane
         local tty = pane:get_tty_name()
-        if tty then
+        if tty or WINDOWS then
           table.insert(panes, {
             window_id = window_id,
             tab_id = tab_id,
