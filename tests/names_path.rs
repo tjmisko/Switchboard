@@ -35,7 +35,10 @@ fn should_create_nothing_when_neither_file_exists() {
     assert!(out.status.success());
     assert_eq!(
         String::from_utf8_lossy(&out.stdout).trim(),
-        cfg.join("switchboard/projects.json").to_str().unwrap()
+        cfg.join("switchboard")
+            .join("projects.json")
+            .to_str()
+            .unwrap()
     );
     assert!(!cfg.join("switchboard").exists());
 }

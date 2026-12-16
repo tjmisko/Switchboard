@@ -985,6 +985,7 @@ fn should_not_bind_when_starttime_mismatches_the_pid_is_dead_foreign_or_invalid(
     }
 }
 
+#[cfg_attr(windows, ignore = "Windows has no zombie processes")]
 #[test]
 fn should_not_bind_when_the_process_is_a_zombie() {
     let mut child = spawn_sleep();

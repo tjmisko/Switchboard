@@ -15,6 +15,7 @@ fn resolve(cwd: &str) -> Option<Name> {
     fixture().resolve(Path::new(cwd)).cloned()
 }
 
+#[cfg_attr(windows, ignore = "the fixture paths are Unix absolute paths")]
 #[test]
 fn should_return_short_and_full_when_cwd_matches_exactly() {
     let name = resolve("/home/user/Projects/switchboard").unwrap();
@@ -22,12 +23,14 @@ fn should_return_short_and_full_when_cwd_matches_exactly() {
     assert_eq!(name.full.as_deref(), Some("switchboard daemon"));
 }
 
+#[cfg_attr(windows, ignore = "the fixture paths are Unix absolute paths")]
 #[test]
 fn should_match_a_subdirectory_when_a_parent_is_listed() {
     let name = resolve("/home/user/Projects/switchboard/src").unwrap();
     assert_eq!(name.short.as_deref(), Some("sb"));
 }
 
+#[cfg_attr(windows, ignore = "the fixture paths are Unix absolute paths")]
 #[test]
 fn should_prefer_the_longest_path_when_rules_nest() {
     let name = resolve("/home/user/Projects/switchboard/.worktrees/feat/x").unwrap();
@@ -40,6 +43,7 @@ fn should_not_match_a_sibling_when_only_the_prefix_text_agrees() {
     assert_eq!(resolve("/home/user/Projects/switchboard-other"), None);
 }
 
+#[cfg_attr(windows, ignore = "the fixture paths are Unix absolute paths")]
 #[test]
 fn should_keep_only_the_given_name_when_one_is_missing() {
     let name = resolve("/home/user/Projects/acme").unwrap();
@@ -61,6 +65,7 @@ fn should_resolve_nothing_when_the_file_is_not_an_object() {
     }
 }
 
+#[cfg_attr(windows, ignore = "the fixture paths are Unix absolute paths")]
 #[test]
 fn should_strip_control_characters_and_cap_length_when_names_are_long() {
     let long = "x".repeat(500);
@@ -73,6 +78,7 @@ fn should_strip_control_characters_and_cap_length_when_names_are_long() {
     assert_eq!(name.full.unwrap().chars().count(), 128);
 }
 
+#[cfg_attr(windows, ignore = "the fixture paths are Unix absolute paths")]
 #[test]
 fn should_tolerate_a_trailing_slash_when_a_key_ends_with_one() {
     let names = Names::parse(br#"{"/a/b/": {"short": "ab"}}"#);
@@ -80,6 +86,7 @@ fn should_tolerate_a_trailing_slash_when_a_key_ends_with_one() {
     assert!(names.resolve(Path::new("/a/b/c")).is_some());
 }
 
+#[cfg_attr(windows, ignore = "the fixture paths are Unix absolute paths")]
 #[test]
 fn should_reload_when_the_file_changes_and_resolve_nothing_when_it_is_missing() {
     let file = common::scratch(format!("switchboard-names-{}.json", std::process::id()));
@@ -113,6 +120,7 @@ fn short_of(names: &Names, cwd: &str) -> Option<String> {
     names.resolve(Path::new(cwd)).and_then(|n| n.short.clone())
 }
 
+#[cfg_attr(windows, ignore = "the fixture paths are Unix absolute paths")]
 #[test]
 fn should_resolve_canonical_and_full_from_the_projects_wrapper_when_the_file_is_wrapped() {
     let names = Names::parse(include_bytes!("fixtures/names/switchboard-projects.json"));
@@ -124,6 +132,7 @@ fn should_resolve_canonical_and_full_from_the_projects_wrapper_when_the_file_is_
     assert_eq!(names.resolve(Path::new("/bare-name")), None);
 }
 
+#[cfg_attr(windows, ignore = "the fixture paths are Unix absolute paths")]
 #[test]
 fn should_resolve_flat_and_wrapped_entries_together_when_a_file_mixes_them() {
     let names = parse(
@@ -134,6 +143,7 @@ fn should_resolve_flat_and_wrapped_entries_together_when_a_file_mixes_them() {
     assert_eq!(short_of(&names, "/a/x").as_deref(), Some("flat"));
 }
 
+#[cfg_attr(windows, ignore = "the fixture paths are Unix absolute paths")]
 #[test]
 fn should_prefer_the_wrapped_entry_when_flat_and_wrapped_name_the_same_directory() {
     let names = parse(
@@ -143,6 +153,7 @@ fn should_prefer_the_wrapped_entry_when_flat_and_wrapped_name_the_same_directory
     assert_eq!(short_of(&names, "/a").as_deref(), Some("wrapped"));
 }
 
+#[cfg_attr(windows, ignore = "the fixture paths are Unix absolute paths")]
 #[test]
 fn should_skip_wrapped_entries_when_the_key_is_relative_or_the_value_is_malformed() {
     let names = parse(
@@ -156,6 +167,7 @@ fn should_skip_wrapped_entries_when_the_key_is_relative_or_the_value_is_malforme
     assert_eq!(short_of(&names, "/ok").as_deref(), Some("ok"));
 }
 
+#[cfg_attr(windows, ignore = "the fixture paths are Unix absolute paths")]
 #[test]
 fn should_still_parse_flat_entries_when_projects_is_not_an_object() {
     for junk in [r#""x""#, "[1]", "null", "5"] {

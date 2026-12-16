@@ -9,9 +9,10 @@ fn os(text: &str) -> Option<OsString> {
 
 #[test]
 fn should_use_xdg_config_home_when_it_is_an_absolute_path() {
+    let absolute = if cfg!(windows) { "C:/x/cfg" } else { "/x/cfg" };
     assert_eq!(
-        config::config_home_from(os("/x/cfg"), os("/h")),
-        PathBuf::from("/x/cfg")
+        config::config_home_from(os(absolute), os("/h")),
+        PathBuf::from(absolute)
     );
 }
 

@@ -376,33 +376,47 @@ fn should_not_match_a_custom_comm_when_the_customs_are_empty() {
     assert!(hook::emit::pick_root(chain.into_iter(), custom_harness(&customs), &[]).is_none());
 }
 
-#[cfg(unix)]
 struct Rig {
     root: std::path::PathBuf,
-    socket: std::os::unix::net::UnixDatagram,
+    runtime: tokio::runtime::Runtime,
+    socket: switchboard::ipc::Datagram,
 }
 
-#[cfg(unix)]
 impl Rig {
     fn new(name: &str, harnesses: &str) -> Rig {
         let root = temp(name);
         std::fs::create_dir_all(root.join("run")).unwrap();
         std::fs::write(root.join("harnesses"), harnesses).unwrap();
-        let socket = std::os::unix::net::UnixDatagram::bind(root.join("run/hooks.sock")).unwrap();
-        socket
-            .set_read_timeout(Some(std::time::Duration::from_millis(400)))
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
             .unwrap();
-        Rig { root, socket }
+        let socket = {
+            let _guard = runtime.enter();
+            switchboard::ipc::bind_datagram(&root.join("run").join("hooks.sock")).unwrap()
+        };
+        Rig {
+            root,
+            runtime,
+            socket,
+        }
     }
 
     fn env(&self) -> Vec<(&'static str, std::path::PathBuf)> {
-        vec![
+        let mut env = vec![
             ("SWITCHBOARD_RUNTIME_DIR", self.root.join("run")),
             ("XDG_RUNTIME_DIR", self.root.join("run")),
             ("SWITCHBOARD_HARNESSES", self.root.join("harnesses")),
             ("HOME", self.root.clone()),
+            ("USERPROFILE", self.root.clone()),
             ("XDG_CONFIG_HOME", self.root.clone()),
-        ]
+        ];
+        // Windows programs do not start without it.
+        if let Some(system) = std::env::var_os("SystemRoot") {
+            env.push(("SystemRoot", system.into()));
+        }
+        env
     }
 
     fn run(&self, name: &str, payload: &str) -> std::process::Output {
@@ -432,7 +446,12 @@ impl Rig {
 
     fn receive(&self) -> Option<switchboard::model::events::Hook> {
         let mut bytes = vec![0; 70000];
-        let n = self.socket.recv(&mut bytes).ok()?;
+        let wait = std::time::Duration::from_millis(400);
+        let n = self
+            .runtime
+            .block_on(async { tokio::time::timeout(wait, self.socket.recv(&mut bytes)).await })
+            .ok()?
+            .ok()?;
         match switchboard::wire::decode(&bytes[..n]).unwrap().kind {
             EventKind::Hook(hook) => Some(hook),
             other => panic!("{other:?}"),
@@ -440,17 +459,14 @@ impl Rig {
     }
 }
 
-#[cfg(unix)]
 impl Drop for Rig {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.root);
     }
 }
 
-#[cfg(unix)]
 const PAYLOAD: &str = r#"{"session_id":"abc","cwd":"/nonexistent-switchboard-cwd"}"#;
 
-#[cfg(unix)]
 #[test]
 fn should_exit_silently_without_sending_when_the_name_is_unconfigured_miscased_or_malformed() {
     let rig = Rig::new("hook-silent", "pbtool pbcomm\n");
@@ -473,7 +489,6 @@ fn should_exit_silently_without_sending_when_the_name_is_unconfigured_miscased_o
     }
 }
 
-#[cfg(unix)]
 #[test]
 fn should_send_a_prefixed_session_without_a_key_when_no_custom_ancestor_or_cwd_match_exists() {
     let rig = Rig::new("hook-nokey", "pbtool pbcomm\n");
@@ -483,7 +498,6 @@ fn should_send_a_prefixed_session_without_a_key_when_no_custom_ancestor_or_cwd_m
     assert!(hook.key.is_none());
 }
 
-#[cfg(unix)]
 #[test]
 fn should_keep_the_session_unprefixed_when_the_name_is_built_in() {
     let rig = Rig::new("hook-builtin", "pbtool pbcomm\n");
@@ -491,7 +505,6 @@ fn should_keep_the_session_unprefixed_when_the_name_is_built_in() {
     assert_eq!(rig.receive().unwrap().session, "abc");
 }
 
-#[cfg(unix)]
 #[test]
 fn should_route_a_claude_session_as_metered_when_the_hook_sees_a_backend_flag() {
     let rig = Rig::new("hook-backend", "");
@@ -531,7 +544,6 @@ fn should_route_a_claude_session_as_metered_when_the_hook_sees_a_backend_flag() 
     assert_eq!(route(&[("CLAUDE_CODE_USE_OTHER", "1")]), Route::Plan);
 }
 
-#[cfg(unix)]
 #[test]
 fn should_send_an_unprefixed_session_when_the_name_is_opencode_and_no_harness_is_listed() {
     let rig = Rig::new("hook-opencode", "");
@@ -551,7 +563,6 @@ fn should_pick_the_opencode_tui_when_its_plugin_spawned_the_hook() {
     assert_eq!(key.pid, 30);
 }
 
-#[cfg(unix)]
 #[test]
 fn should_drop_the_event_when_the_prefixed_session_id_exceeds_256_bytes() {
     let rig = Rig::new("hook-long", "pbtool pbcomm\n");
@@ -563,7 +574,6 @@ fn should_drop_the_event_when_the_prefixed_session_id_exceeds_256_bytes() {
     assert!(rig.receive().is_none());
 }
 
-#[cfg(unix)]
 #[test]
 fn should_send_nothing_when_the_payload_is_hostile_for_a_custom_name() {
     let rig = Rig::new("hook-hostile", "pbtool pbcomm\n");

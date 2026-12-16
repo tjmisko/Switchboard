@@ -137,6 +137,7 @@ fn should_route_by_the_harness_line_when_it_has_no_directory() {
     assert_eq!(routed(&lines, Harness::Claude, None), Route::Plan);
 }
 
+#[cfg_attr(windows, ignore = "the fixture paths are Unix absolute paths")]
 #[test]
 fn should_pick_the_longest_matching_directory_when_directories_are_nested() {
     let lines = billing(
@@ -153,6 +154,7 @@ fn should_pick_the_longest_matching_directory_when_directories_are_nested() {
     assert_eq!(routed(&lines, Harness::Claude, None), Route::Plan);
 }
 
+#[cfg_attr(windows, ignore = "the fixture paths are Unix absolute paths")]
 #[test]
 fn should_not_match_a_sibling_directory_that_shares_a_prefix() {
     let lines = billing("billing metered claude /home/user/work\n");
@@ -162,6 +164,7 @@ fn should_not_match_a_sibling_directory_that_shares_a_prefix() {
     assert_eq!(at("/home/user/work/x"), Route::Metered);
 }
 
+#[cfg_attr(windows, ignore = "the fixture paths are Unix absolute paths")]
 #[test]
 fn should_match_a_directory_written_with_a_trailing_slash() {
     let lines = billing("billing metered codex /home/user/work/\n");
@@ -172,6 +175,7 @@ fn should_match_a_directory_written_with_a_trailing_slash() {
     assert_eq!(at("/home/user/workx"), Route::Plan);
 }
 
+#[cfg_attr(windows, ignore = "the fixture paths are Unix absolute paths")]
 #[test]
 fn should_match_directories_only_for_their_own_harness() {
     let lines = billing("billing metered codex /home/user/work\n");
@@ -181,6 +185,7 @@ fn should_match_directories_only_for_their_own_harness() {
     );
 }
 
+#[cfg_attr(windows, ignore = "the fixture paths are Unix absolute paths")]
 #[test]
 fn should_let_a_billing_line_override_the_backend_flag_and_model_id() {
     let lines = billing("billing plan claude /home/user/personal\n");
@@ -198,6 +203,7 @@ fn should_let_a_billing_line_override_the_backend_flag_and_model_id() {
     assert_eq!(route(&lines, &elsewhere, &report), Route::Metered);
 }
 
+#[cfg_attr(windows, ignore = "the fixture paths are Unix absolute paths")]
 #[test]
 fn should_parse_billing_lines_with_comments_and_an_external_harness() {
     let lines = billing(
@@ -276,6 +282,7 @@ fn should_reject_a_billing_line_when_the_shape_or_directory_is_bad() {
     }
 }
 
+#[cfg_attr(windows, ignore = "the fixture paths are Unix absolute paths")]
 #[test]
 fn should_reject_a_second_billing_line_for_the_same_harness_and_directory() {
     let error = rejection("billing metered claude\nbilling plan claude\n");

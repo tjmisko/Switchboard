@@ -71,6 +71,7 @@ fn should_refuse_a_tty_path_when_the_device_is_not_a_pts() {
     assert_eq!(announce::tty_path(1024 + 1), None);
 }
 
+#[cfg_attr(windows, ignore = "Windows has no terminal device to write to")]
 #[test]
 fn should_write_the_sequence_when_the_target_is_our_own_file() {
     let dir = common::scratch(format!("switchboard-announce-{}", std::process::id()));

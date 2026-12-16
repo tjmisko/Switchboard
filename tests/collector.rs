@@ -64,10 +64,6 @@ fn usage(message: &str) -> EventKind {
     })
 }
 
-#[cfg_attr(
-    windows,
-    ignore = "WINDOWS-TODO(W2): ipc::datagram_pair is unsupported"
-)]
 #[tokio::test]
 async fn should_count_a_process_detection_as_malformed_when_it_arrives_on_the_hooks_socket() {
     let (client, mut rx) = start(4);
@@ -89,10 +85,6 @@ async fn should_count_a_process_detection_as_malformed_when_it_arrives_on_the_ho
     assert_eq!(MALFORMED.load(Relaxed) - before, 1);
 }
 
-#[cfg_attr(
-    windows,
-    ignore = "WINDOWS-TODO(W2): ipc::datagram_pair is unsupported"
-)]
 #[tokio::test]
 async fn should_drop_a_hook_when_the_queue_is_full() {
     let (client, mut rx) = start(1);
@@ -112,10 +104,6 @@ async fn should_drop_a_hook_when_the_queue_is_full() {
     assert!(matches!(receive(&mut rx).await, EventKind::Hook(h) if h.session == "next"));
 }
 
-#[cfg_attr(
-    windows,
-    ignore = "WINDOWS-TODO(W2): ipc::datagram_pair is unsupported"
-)]
 #[tokio::test]
 async fn should_wait_for_room_when_a_usage_record_arrives_and_the_queue_is_full() {
     let (client, mut rx) = start(1);
