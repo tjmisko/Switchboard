@@ -78,7 +78,7 @@ pub fn open_own_tty(path: &Path) -> io::Result<File> {
 }
 
 /// The file's identity on its filesystem: the inode.
-pub fn file_identity(meta: &std::fs::Metadata) -> u64 {
+pub fn file_identity(_path: &Path, meta: &std::fs::Metadata) -> u64 {
     use std::os::unix::fs::MetadataExt;
     meta.ino()
 }
@@ -99,6 +99,11 @@ pub fn tty_number(path: &str) -> Option<i32> {
     use std::os::unix::fs::MetadataExt;
     let dev = std::fs::metadata(path).ok()?.rdev();
     Some(dev as i32)
+}
+
+/// The program a command's first argument names: its last path component.
+pub fn program_name(arg0: &str) -> &str {
+    arg0.rsplit('/').next().unwrap_or(arg0)
 }
 
 pub fn home_dir() -> Option<PathBuf> {

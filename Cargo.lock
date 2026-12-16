@@ -742,6 +742,7 @@ dependencies = [
  "tokio-tungstenite",
  "wayland-client",
  "wayland-protocols",
+ "windows-sys",
  "x11rb",
 ]
 
