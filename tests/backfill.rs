@@ -497,3 +497,146 @@ fn should_emit_nothing_when_the_harness_has_no_backfill() {
     emit(&tree.request(None), &mut |event| claude.push(event));
     assert!(!claude.is_empty());
 }
+
+const COPIED_PROMPT: &str = "{\"type\":\"attachment\",\"isSidechain\":true,\"timestamp\":\"2026-11-05T09:00:00Z\",\"attachment\":{\"type\":\"queued_command\",\"prompt\":\"start the run\",\"forwardedIntent\":{\"source\":\"unattributed\"}}}\n";
+
+const COPIED_NOTIFICATION: &str = "{\"type\":\"attachment\",\"isSidechain\":true,\"timestamp\":\"2026-11-05T09:00:00Z\",\"attachment\":{\"type\":\"queued_command\",\"prompt\":\"<task-notification>\\n<task-id>bt1</task-id>\\n<status>completed</status>\\n</task-notification>\",\"forwardedIntent\":{\"source\":\"unattributed\"}}}\n";
+
+fn worker_spans(events: &[Event], id: &str) -> Vec<(i64, Option<i64>)> {
+    events
+        .iter()
+        .filter_map(|e| match &e.kind {
+            EventKind::WorkerObserved { child, .. } if child.id == id => {
+                Some((child.start, child.end))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn epoch_ms(time: &str) -> i64 {
+    switchboard::transcript::epoch(&serde_json::Value::String(time.into())).unwrap()
+}
+
+#[test]
+fn should_start_a_worker_at_its_task_when_its_transcript_begins_with_copied_coordinator_prompts() {
+    let tree = Tree::new("worker-copied");
+    let body = COPIED_PROMPT.to_owned()
+        + &typed("user", "2026-11-05T12:00:00Z", "{\"content\":\"go\"}")
+        + &typed(
+            "assistant",
+            "2026-11-05T12:03:00Z",
+            "{\"stop_reason\":\"end_turn\",\"content\":[]}",
+        );
+    write(
+        &tree.session.join("subagents/workflows/wf_1/agent-b.jsonl"),
+        &body,
+    );
+    let events = collect(&tree.request(Some("wf_1")));
+    assert_eq!(
+        worker_spans(&events, "b"),
+        [(
+            epoch_ms("2026-11-05T12:00:00Z"),
+            Some(epoch_ms("2026-11-05T12:03:00Z"))
+        )]
+    );
+    let run = events
+        .iter()
+        .find_map(|e| match &e.kind {
+            EventKind::WorkflowObserved { run, .. } => Some(run.clone()),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(run.start, epoch_ms("2026-11-05T12:00:00Z"));
+}
+
+#[test]
+fn should_emit_a_near_zero_worker_span_when_its_only_reply_is_a_rate_limit_error() {
+    let tree = Tree::new("worker-limit");
+    let body = COPIED_PROMPT.to_owned()
+        + &typed("user", "2026-11-05T12:00:00.000Z", "{\"content\":\"go\"}")
+        + "{\"type\":\"assistant\",\"timestamp\":\"2026-11-05T12:00:00.300Z\",\"isApiErrorMessage\":true,\"error\":\"rate_limit\",\"message\":{\"stop_reason\":\"stop_sequence\",\"content\":[{\"type\":\"text\",\"text\":\"You've hit your limit\"}]}}\n";
+    write(
+        &tree.session.join("subagents/workflows/wf_1/agent-b.jsonl"),
+        &body,
+    );
+    let spans = worker_spans(&collect(&tree.request(Some("wf_1"))), "b");
+    assert_eq!(spans.len(), 1);
+    assert_eq!(spans[0].1.unwrap() - spans[0].0, 300);
+}
+
+#[test]
+fn should_emit_one_worker_span_per_burst_when_a_worker_waited_more_than_ten_minutes() {
+    let tree = Tree::new("worker-gap");
+    let body = typed("user", "2026-11-05T12:00:00Z", "{\"content\":\"go\"}")
+        + &typed(
+            "assistant",
+            "2026-11-05T12:05:00Z",
+            "{\"stop_reason\":\"end_turn\",\"content\":[]}",
+        )
+        + &typed("user", "2026-11-05T14:00:00Z", "{\"content\":\"again\"}")
+        + &typed(
+            "assistant",
+            "2026-11-05T14:04:00Z",
+            "{\"stop_reason\":\"end_turn\",\"content\":[]}",
+        );
+    write(
+        &tree.session.join("subagents/workflows/wf_1/agent-b.jsonl"),
+        &body,
+    );
+    let minutes: Vec<_> = worker_spans(&collect(&tree.request(Some("wf_1"))), "b")
+        .into_iter()
+        .map(|(start, end)| (end.unwrap() - start) / 60_000)
+        .collect();
+    assert_eq!(minutes, [5, 4]);
+}
+
+#[test]
+fn should_not_open_a_subagent_burst_when_a_copied_coordinator_prompt_holds_a_task_notification() {
+    let tree = Tree::new("copied-notification");
+    let body = COPIED_NOTIFICATION.to_owned()
+        + &typed("user", "2026-11-05T12:00:00Z", "{\"content\":\"go\"}")
+        + &typed(
+            "assistant",
+            "2026-11-05T12:03:00Z",
+            "{\"stop_reason\":\"end_turn\",\"content\":[]}",
+        );
+    write(&tree.session.join("subagents/agent-a.jsonl"), &body);
+    let starts: Vec<_> = children(&collect(&tree.request(None)))
+        .into_iter()
+        .filter(|c| c.id == "a")
+        .map(|c| c.start)
+        .collect();
+    assert_eq!(starts, [epoch_ms("2026-11-05T12:00:00Z")]);
+}
+
+#[test]
+fn should_still_open_a_subagent_burst_when_its_own_task_notification_arrives() {
+    let tree = Tree::new("own-notification");
+    let own = "{\"type\":\"attachment\",\"isSidechain\":true,\"timestamp\":\"2026-11-05T12:30:00Z\",\"attachment\":{\"type\":\"queued_command\",\"prompt\":\"<task-notification>\\n<task-id>bt1</task-id>\\n<status>completed</status>\\n</task-notification>\"}}\n";
+    let body = typed("user", "2026-11-05T12:00:00Z", "{\"content\":\"go\"}")
+        + &typed(
+            "assistant",
+            "2026-11-05T12:03:00Z",
+            "{\"stop_reason\":\"end_turn\",\"content\":[]}",
+        )
+        + own
+        + &typed(
+            "assistant",
+            "2026-11-05T12:31:00Z",
+            "{\"stop_reason\":\"end_turn\",\"content\":[]}",
+        );
+    write(&tree.session.join("subagents/agent-a.jsonl"), &body);
+    let starts: Vec<_> = children(&collect(&tree.request(None)))
+        .into_iter()
+        .filter(|c| c.id == "a")
+        .map(|c| c.start)
+        .collect();
+    assert_eq!(
+        starts,
+        [
+            epoch_ms("2026-11-05T12:00:00Z"),
+            epoch_ms("2026-11-05T12:30:00Z")
+        ]
+    );
+}

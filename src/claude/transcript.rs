@@ -28,8 +28,17 @@ pub(crate) fn slim(value: Value) -> Value {
     }})
 }
 
+fn inherited(value: &Value) -> bool {
+    value["type"] == "attachment"
+        && value["attachment"]["type"] == "queued_command"
+        && value["attachment"]["forwardedIntent"].is_object()
+}
+
 fn marks(value: &Value) -> Vec<Value> {
     use serde_json::json;
+    if inherited(value) {
+        return Vec::new();
+    }
     let content = &value["message"]["content"];
     let blocks = content.as_array().map(Vec::as_slice).unwrap_or_default();
     let mut out = Vec::new();

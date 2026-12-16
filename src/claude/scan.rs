@@ -7,12 +7,13 @@ use crate::{
         agent_label, agent_transcripts, call_details, entries, lines, task_events, tool_results,
         usage,
     },
+    claude::workflows::worker_metadata,
     harness::Harness,
     model::agents::AgentKey,
     model::events::{ChildKind, ChildObservation, Event, EventKind},
     model::live::Target,
     scan::Scanner,
-    transcript::{Segmented, Writer, epoch, safe_id},
+    transcript::{Segmented, Writer, safe_id},
 };
 use serde_json::Value;
 use std::{
@@ -30,7 +31,7 @@ pub struct State {
     sessions: HashMap<AgentKey, String>,
     titles: HashMap<AgentKey, String>,
     runs: HashMap<(AgentKey, String), Run>,
-    workers: HashMap<(AgentKey, String, String), (i64, i64, bool)>,
+    workers: HashMap<(AgentKey, String, String), bool>,
     dead: HashMap<(AgentKey, String), (Option<SystemTime>, Option<SystemTime>)>,
     links: HashMap<AgentKey, (String, i64)>,
     segmented: HashMap<(AgentKey, PathBuf), Segmented>,
@@ -492,51 +493,61 @@ impl Scanner {
                 let journal = crate::claude::workflows::journal(&dir);
                 for (id, data) in agent_transcripts(&dir) {
                     let values = self.read_new(root.key, &data, first, &mut tracked);
-                    let times: Vec<_> = values
-                        .iter()
-                        .filter_map(|v| epoch(&v["timestamp"]))
-                        .collect();
-                    let worker_key = (root.key, run.clone(), id.clone());
-                    let previous = self.claude.workers.get(&worker_key).copied();
-                    let span = match (times.iter().min(), times.iter().max(), previous) {
-                        (Some(start), Some(last), old) => Some((
-                            old.map_or(*start, |s| s.0.min(*start)),
-                            old.map_or(*last, |s| s.1.max(*last)),
-                        )),
-                        (_, _, Some((start, last, _))) => Some((start, last)),
-                        _ => None,
+                    let fresh: Vec<_> = values.iter().flat_map(entries).collect();
+                    let fresh_details: Vec<_> = values.iter().flat_map(call_details).collect();
+                    let label = agent_label(&dir, &id);
+                    let writer = Writer {
+                        key: root.key,
+                        session,
+                        id: &id,
+                        label: Some(&label),
                     };
-                    if let Some((start, last)) = span {
-                        let ended = journal.get(&id).is_some_and(|entry| entry.ended);
-                        let current = (start, last, ended);
-                        if previous != Some(current) {
-                            self.claude.workers.insert(worker_key, current);
-                            let mut worker =
-                                crate::claude::workflows::metadata(&dir, session, &run, &id);
-                            if let Some(entry) = journal.get(&id) {
-                                if worker.description.is_empty() {
-                                    worker.description = entry.label.clone();
-                                }
-                                if worker.phase.is_empty() {
-                                    worker.phase = entry.phase.clone();
-                                }
+                    let ended = journal.get(&id).is_some_and(|entry| entry.ended);
+                    let newly_ended = ended
+                        && !self
+                            .claude
+                            .workers
+                            .insert((root.key, run.clone(), id.clone()), ended)
+                            .unwrap_or(false);
+                    let mut bursts = Vec::new();
+                    for event in self.resegment(&data, fresh, fresh_details, &writer, at) {
+                        if let EventKind::ChildObserved(child) = event.kind {
+                            bursts.push(child);
+                        }
+                    }
+                    if newly_ended
+                        && bursts.is_empty()
+                        && let Some((start, last)) = self
+                            .claude
+                            .segmented
+                            .get(&(root.key, data.clone()))
+                            .and_then(|s| s.open_burst())
+                    {
+                        bursts.push(ChildObservation {
+                            key: root.key,
+                            session: session.clone(),
+                            id: id.clone(),
+                            label: label.clone(),
+                            start,
+                            last_activity: last,
+                            end: None,
+                            blocking: false,
+                            in_flight: false,
+                            kind: ChildKind::Plain,
+                        });
+                    }
+                    if !bursts.is_empty() {
+                        let worker = worker_metadata(&dir, session, &run, &id, &journal);
+                        for mut child in bursts {
+                            if ended && child.end.is_none() {
+                                child.end = Some(child.last_activity);
+                                child.in_flight = false;
                             }
                             out.push(Event {
                                 at,
                                 kind: EventKind::WorkerObserved {
-                                    child: ChildObservation {
-                                        key: root.key,
-                                        session: session.clone(),
-                                        id: id.clone(),
-                                        label: agent_label(&dir, &id),
-                                        start,
-                                        last_activity: last,
-                                        end: ended.then_some(last),
-                                        blocking: false,
-                                        in_flight: false,
-                                        kind: ChildKind::Plain,
-                                    },
-                                    worker,
+                                    child,
+                                    worker: worker.clone(),
                                 },
                             });
                         }

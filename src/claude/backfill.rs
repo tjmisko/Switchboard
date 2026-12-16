@@ -2,8 +2,8 @@ use crate::{
     backfill::{BackfillRequest, now},
     claude::transcript::{agent_label, agent_transcripts, call_details, entries, lines, usage},
     model::bursts::Segments,
-    model::events::{ChildKind, ChildObservation, Event, EventKind},
-    transcript::{Writer, call_events, epoch, safe_id, segment_events},
+    model::events::{ChildObservation, Event, EventKind},
+    transcript::{Writer, call_events, safe_id, segment_events},
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -78,64 +78,16 @@ fn agents(request: &BackfillRequest, dir: &Path, send: &mut impl FnMut(Event)) {
     let mut bounds: Option<(i64, i64)> = None;
     for (id, path) in agent_transcripts(dir) {
         let at = now();
-        let mut span: Option<(i64, i64)> = None;
         let mut found = Vec::new();
         let mut details = HashMap::new();
         lines(&path, 0, |value| {
-            if let Some(time) = epoch(&value["timestamp"]) {
-                span = Some(span.map_or((time, time), |(a, b)| (a.min(time), b.max(time))));
-            }
             if let Some(event) = usage(&value, request.key, &request.session, Some(&id), at) {
                 send(event);
             }
-            if run_id.is_none() {
-                found.extend(entries(&value));
-                details.extend(call_details(&value));
-            }
+            found.extend(entries(&value));
+            details.extend(call_details(&value));
         });
-        let Some((start, last_activity)) = span else {
-            continue;
-        };
-        bounds = Some(bounds.map_or((start, last_activity), |(a, b)| {
-            (a.min(start), b.max(last_activity))
-        }));
-        let child = ChildObservation {
-            key: request.key.into(),
-            session: request.session.clone(),
-            label: agent_label(dir, &id),
-            id: id.clone(),
-            start,
-            last_activity,
-            end: Some(last_activity),
-            blocking: false,
-            in_flight: false,
-            kind: ChildKind::Plain,
-        };
-        if let Some(run) = run_id {
-            let mut worker = crate::claude::workflows::metadata(dir, &request.session, run, &id);
-            let entry = journal.get(&id);
-            if let Some(entry) = entry {
-                if worker.description.is_empty() {
-                    worker.description = entry.label.clone();
-                }
-                if worker.phase.is_empty() {
-                    worker.phase = entry.phase.clone();
-                }
-            }
-            let live = !terminal
-                && !entry.is_some_and(|entry| entry.ended)
-                && at - last_activity <= 30 * 60_000;
-            let child = ChildObservation {
-                end: if live { None } else { Some(last_activity) },
-                ..child
-            };
-            send(Event {
-                at,
-                kind: EventKind::WorkerObserved { child, worker },
-            });
-            continue;
-        }
-        let label = child.label.clone();
+        let label = agent_label(dir, &id);
         let writer = Writer {
             key: request.key.into(),
             session: &request.session,
@@ -143,18 +95,47 @@ fn agents(request: &BackfillRequest, dir: &Path, send: &mut impl FnMut(Event)) {
             label: Some(&label),
         };
         let (next, events) = segment_events(&found, &Segments::default(), &writer, at);
-        call_events(&next, &details, &HashSet::new(), &writer, at)
-            .into_iter()
-            .for_each(&mut *send);
+        let worker = run_id.map(|run| {
+            crate::claude::workflows::worker_metadata(dir, &request.session, run, &id, &journal)
+        });
+        if worker.is_none() {
+            call_events(&next, &details, &HashSet::new(), &writer, at)
+                .into_iter()
+                .for_each(&mut *send);
+        }
+        let live = worker.is_some()
+            && !terminal
+            && !journal.get(&id).is_some_and(|entry| entry.ended)
+            && next.last.is_some_and(|last| at - last <= 30 * 60_000);
         for event in events {
             let EventKind::ChildObserved(burst) = event.kind else {
-                send(event);
+                if worker.is_none() {
+                    send(event);
+                }
                 continue;
             };
-            let end = Some(burst.end.unwrap_or(burst.last_activity));
+            let end = if live {
+                burst.end
+            } else {
+                Some(burst.end.unwrap_or(burst.last_activity))
+            };
+            let child = ChildObservation { end, ..burst };
+            let Some(worker) = &worker else {
+                send(Event {
+                    at,
+                    kind: EventKind::ChildObserved(child),
+                });
+                continue;
+            };
+            bounds = Some(bounds.map_or((child.start, child.last_activity), |(a, b)| {
+                (a.min(child.start), b.max(child.last_activity))
+            }));
             send(Event {
                 at,
-                kind: EventKind::ChildObserved(ChildObservation { end, ..burst }),
+                kind: EventKind::WorkerObserved {
+                    child,
+                    worker: worker.clone(),
+                },
             });
         }
     }
