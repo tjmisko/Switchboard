@@ -521,7 +521,7 @@ async fn should_kill_the_command_and_what_it_started_when_killing_the_group() {
     let started = |pid: i32| {
         sys::processes()
             .iter()
-            .filter(|stat| stat.ppid == pid && stat.comm == SLEEPER[0])
+            .filter(|stat| stat.ppid == pid)
             .map(|stat| stat.pid)
             .collect::<Vec<_>>()
     };

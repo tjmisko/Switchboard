@@ -109,10 +109,11 @@ async fn should_fail_at_once_when_no_daemon_serves_the_endpoint() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn should_pass_records_through_a_pair_when_no_endpoint_is_bound() {
     let (sender, receiver) = ipc::datagram_pair().unwrap();
+    // macOS caps a datagram on a socket pair near 2 KiB.
     sender.send(b"one").await.unwrap();
-    sender.send(&vec![5u8; MAX_RECORD]).await.unwrap();
+    sender.send(&[5u8; 1500]).await.unwrap();
     assert_eq!(next(&receiver).await, b"one");
-    assert_eq!(next(&receiver).await.len(), MAX_RECORD);
+    assert_eq!(next(&receiver).await.len(), 1500);
 }
 
 async fn serve_one_line(listener: &ipc::CommandListener) {
