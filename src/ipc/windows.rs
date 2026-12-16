@@ -1,139 +1,414 @@
-//! Windows transport: a stub that compiles and refuses. Every call answers
-//! `Unsupported`, so the daemon stops at bind and the hook gives up quietly.
+//! Named pipes. The path `config::*_socket()` returns only names the endpoint:
+//! [`super::pipe_name`] turns it into `\\.\pipe\switchboard-<hash>-<stem>`.
 //!
-//! WINDOWS-TODO(W2): named pipes, `\\.\pipe\switchboard-<hash(runtime_dir)>-{hooks,events,commands}`.
-//! Message-mode pipes for hooks and events keep one record per message, so the
-//! framing and the wire format stay unchanged; a byte-mode pipe serves commands.
-//! The pipe's default DACL limits it to the owner; senders still give up after
-//! their patience. `config::*_socket()` keeps returning a `PathBuf`, which only
-//! names the endpoint here.
+//! Every pipe is a byte pipe that admits only its owner, and a client refuses a
+//! pipe another user owns. The first instance of a name is exclusive, so a
+//! second daemon fails with `AddrInUse`.
+//!
+//! Hooks and events carry records, each framed as a 4-byte little-endian length
+//! and then the bytes, sent in one write. Tokio reads a pipe in 4 KiB pieces and
+//! does not report where a message ends, so a message-mode pipe could not keep a
+//! 64 KiB record whole. The frame also shows a record cut short by a sender
+//! that died, which is dropped.
 
-use std::{io, path::Path, time::Duration};
+use crate::sys::{OwnerOnly, owned_by_this_user};
+use std::{
+    io,
+    os::windows::io::AsRawHandle,
+    path::Path,
+    pin::Pin,
+    task::{Context, Poll},
+    time::Duration,
+};
+use tokio::{
+    io::{AsyncRead, AsyncReadExt, AsyncWrite, ReadBuf},
+    net::windows::named_pipe::{ClientOptions, NamedPipeClient, NamedPipeServer, ServerOptions},
+    sync::mpsc,
+};
+use windows_sys::Win32::{
+    Foundation::{ERROR_ACCESS_DENIED, ERROR_PIPE_BUSY},
+    Storage::FileSystem::SECURITY_IDENTIFICATION,
+    System::Pipes::GetNamedPipeClientProcessId,
+};
 
-fn unsupported() -> io::Error {
+// One frame always fits the pipe's buffer, so a sender's write never waits for
+// the reader.
+const RECORD_BUFFER: u32 = (crate::wire::MAX_RECORD + 1024) as u32;
+const STREAM_BUFFER: u32 = 64 * 1024;
+// Records the daemon has read but not yet taken. Past it, senders find the pipe
+// busy and give up after their patience, as with a full socket queue.
+const QUEUE: usize = 1024;
+// How long a connected sender may take over one frame.
+const FRAME_PATIENCE: Duration = Duration::from_secs(2);
+const BUSY_RETRY: Duration = Duration::from_millis(2);
+const CONNECT_PATIENCE: Duration = Duration::from_secs(2);
+
+fn busy(error: &io::Error) -> bool {
+    error.raw_os_error() == Some(ERROR_PIPE_BUSY as i32)
+}
+
+fn not_ours(path: &Path) -> io::Error {
     io::Error::new(
-        io::ErrorKind::Unsupported,
-        "switchboard IPC is not implemented on Windows yet",
+        io::ErrorKind::PermissionDenied,
+        format!("the pipe for {} belongs to another user", path.display()),
     )
+}
+
+// One pipe instance. `first` claims the name: it fails if any instance exists.
+fn instance(name: &str, first: bool, buffer: u32) -> io::Result<NamedPipeServer> {
+    let descriptor = OwnerOnly::new(false)?;
+    let mut attributes = descriptor.attributes();
+    let mut options = ServerOptions::new();
+    options
+        .first_pipe_instance(first)
+        .reject_remote_clients(true)
+        .in_buffer_size(buffer)
+        .out_buffer_size(buffer);
+    unsafe { options.create_with_security_attributes_raw(name, (&raw mut attributes).cast()) }
+}
+
+fn claim(path: &Path, buffer: u32) -> io::Result<(String, NamedPipeServer)> {
+    let name = super::pipe_name(path);
+    match instance(&name, true, buffer) {
+        Ok(server) => Ok((name, server)),
+        Err(error) if error.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32) => {
+            Err(io::Error::new(
+                io::ErrorKind::AddrInUse,
+                format!("{} is served by a running daemon", path.display()),
+            ))
+        }
+        Err(error) => Err(error),
+    }
+}
+
+// Wait for a client on `listening`, then put a fresh instance in its place and
+// return the connected one. A client that left before it was accepted is skipped.
+async fn accept(
+    name: &str,
+    listening: &mut NamedPipeServer,
+    buffer: u32,
+) -> io::Result<NamedPipeServer> {
+    loop {
+        let connected = listening.connect().await;
+        let next = instance(name, false, buffer)?;
+        let server = std::mem::replace(listening, next);
+        if connected.is_ok() {
+            return Ok(server);
+        }
+    }
 }
 
 pub struct RecordSender(());
 
-// WINDOWS-TODO(W2): `record_sender()` takes no endpoint, so it opens nothing: it returns a
-// handle that opens the pipe lazily, on each `send(bytes, target)` / `send_record(..)`, as a
-// message-mode client of the pipe `target` names.
+/// Nothing is opened here: each send connects to the pipe its target names.
 pub fn record_sender() -> io::Result<RecordSender> {
-    Err(unsupported())
+    Ok(RecordSender(()))
 }
 
 impl RecordSender {
+    /// A send never waits for the reader, so there is nothing to switch.
     pub fn set_nonblocking(&self, _nonblocking: bool) -> io::Result<()> {
-        Err(unsupported())
+        Ok(())
     }
 
-    pub fn send(&self, _bytes: &[u8], _target: &Path) -> io::Result<()> {
-        Err(unsupported())
+    /// Send one record once, with no retry.
+    pub fn send(&self, bytes: &[u8], target: &Path) -> io::Result<()> {
+        use std::{io::Write, os::windows::fs::OpenOptionsExt};
+        let frame_len = bytes.len() + 4;
+        if frame_len > RECORD_BUFFER as usize {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "the record is too large for the pipe",
+            ));
+        }
+        let mut pipe = std::fs::OpenOptions::new()
+            .write(true)
+            .security_qos_flags(SECURITY_IDENTIFICATION)
+            .open(super::pipe_name(target))?;
+        if !owned_by_this_user(&pipe) {
+            return Err(not_ours(target));
+        }
+        let mut frame = Vec::with_capacity(frame_len);
+        frame.extend((bytes.len() as u32).to_le_bytes());
+        frame.extend(bytes);
+        pipe.write_all(&frame)
     }
 }
 
-// WINDOWS-TODO(W2): one message per record, retried while the pipe is busy until `patience`.
+/// Send one record, retrying for up to `patience` while every pipe instance is busy.
 pub fn send_record(
-    _sender: &RecordSender,
-    _bytes: &[u8],
-    _target: &Path,
-    _patience: Duration,
+    sender: &RecordSender,
+    bytes: &[u8],
+    target: &Path,
+    patience: Duration,
 ) -> io::Result<()> {
-    Err(unsupported())
+    let deadline = std::time::Instant::now() + patience;
+    loop {
+        let error = match sender.send(bytes, target) {
+            Ok(()) => return Ok(()),
+            Err(error) => error,
+        };
+        if !busy(&error) || std::time::Instant::now() >= deadline {
+            return Err(error);
+        }
+        std::thread::sleep(BUSY_RETRY);
+    }
 }
 
-pub struct Datagram(());
+struct Record {
+    bytes: Vec<u8>,
+    sender: Option<i32>,
+}
+
+/// The receiving end of a record endpoint: the records its pipe readers queued.
+pub struct Datagram {
+    records: tokio::sync::Mutex<mpsc::Receiver<Record>>,
+    acceptor: Option<tokio::task::JoinHandle<()>>,
+}
+
+impl Drop for Datagram {
+    fn drop(&mut self) {
+        if let Some(acceptor) = &self.acceptor {
+            acceptor.abort();
+        }
+    }
+}
 
 /// The sending end of [`datagram_pair`].
-pub struct DatagramSender(());
+pub struct DatagramSender(mpsc::Sender<Record>);
 
 impl DatagramSender {
-    pub async fn send(&self, _bytes: &[u8]) -> io::Result<()> {
-        Err(unsupported())
+    /// Send one datagram to the paired receiver.
+    pub async fn send(&self, bytes: &[u8]) -> io::Result<()> {
+        let record = Record {
+            bytes: bytes.to_vec(),
+            sender: None,
+        };
+        self.0
+            .send(record)
+            .await
+            .map_err(|_| io::Error::from(io::ErrorKind::BrokenPipe))
     }
 }
 
-// WINDOWS-TODO(W2): a connected sender and receiver that need no pipe name (an in-memory
-// channel, or an anonymous message-mode pipe pair).
+/// A connected, unnamed sender and receiver for tests: a channel, no pipe.
 pub fn datagram_pair() -> io::Result<(DatagramSender, Datagram)> {
-    Err(unsupported())
+    let (sender, records) = mpsc::channel(QUEUE);
+    let receiver = Datagram {
+        records: tokio::sync::Mutex::new(records),
+        acceptor: None,
+    };
+    Ok((DatagramSender(sender), receiver))
 }
 
-// WINDOWS-TODO(W2): a message-mode pipe server with a 4 MiB in-buffer, one instance per sender.
-pub fn bind_datagram(_path: &Path) -> io::Result<Datagram> {
-    Err(unsupported())
+fn client_pid(server: &NamedPipeServer) -> Option<i32> {
+    let mut pid = 0;
+    let ok = unsafe { GetNamedPipeClientProcessId(server.as_raw_handle(), &mut pid) };
+    (ok != 0).then_some(pid as i32)
+}
+
+// One frame from a sender. None at the end of the connection, or when the frame
+// is cut short. A record longer than MAX_RECORD keeps only enough bytes to show
+// that it is too long.
+async fn read_frame(server: &mut NamedPipeServer) -> Option<(Vec<u8>, bool)> {
+    let mut len = [0; 4];
+    server.read_exact(&mut len).await.ok()?;
+    let len = u32::from_le_bytes(len) as usize;
+    let kept = len.min(crate::wire::MAX_RECORD + 1);
+    let mut bytes = vec![0; kept];
+    server.read_exact(&mut bytes).await.ok()?;
+    Some((bytes, kept == len))
+}
+
+async fn read_records(mut server: NamedPipeServer, records: mpsc::Sender<Record>) {
+    let sender = client_pid(&server);
+    loop {
+        let frame = tokio::time::timeout(FRAME_PATIENCE, read_frame(&mut server)).await;
+        let Ok(Some((bytes, whole))) = frame else {
+            return;
+        };
+        if records.send(Record { bytes, sender }).await.is_err() || !whole {
+            return;
+        }
+    }
+}
+
+/// Bind a record endpoint. Needs a Tokio runtime: a task accepts senders and
+/// each connection gets a reader.
+pub fn bind_datagram(path: &Path) -> io::Result<Datagram> {
+    let (name, mut listening) = claim(path, RECORD_BUFFER)?;
+    let (queue, records) = mpsc::channel(QUEUE);
+    let acceptor = tokio::spawn(async move {
+        loop {
+            match accept(&name, &mut listening, RECORD_BUFFER).await {
+                Ok(server) => drop(tokio::spawn(read_records(server, queue.clone()))),
+                // No new instance could be made; the listening one is still there.
+                Err(_) => tokio::time::sleep(Duration::from_millis(50)).await,
+            }
+        }
+    });
+    Ok(Datagram {
+        records: tokio::sync::Mutex::new(records),
+        acceptor: Some(acceptor),
+    })
 }
 
 impl Datagram {
-    // WINDOWS-TODO(W2): a message-mode ReadFile into a too-small buffer fails with
-    // ERROR_MORE_DATA. `recv` must surface that as a length greater than
-    // `wire::MAX_RECORD` (the collector reads into a `MAX_RECORD + 1` buffer), not as an
-    // error, so the collector's oversize detection keeps working as on Unix.
-    pub async fn recv(&self, _bytes: &mut [u8]) -> io::Result<usize> {
-        Err(unsupported())
+    /// One record, cut to the buffer as a datagram is. A closed pair reads as 0.
+    pub async fn recv(&self, bytes: &mut [u8]) -> io::Result<usize> {
+        Ok(self.recv_with_sender(bytes).await?.0)
     }
 
-    // WINDOWS-TODO(W2): GetNamedPipeClientProcessId gives the sender's pid.
+    /// The pipe always knows its client, so there is nothing to ask for.
     pub fn pass_credentials(&self) -> io::Result<()> {
-        Err(unsupported())
+        Ok(())
     }
 
-    pub async fn recv_with_sender(&self, _bytes: &mut [u8]) -> io::Result<(usize, Option<i32>)> {
-        Err(unsupported())
+    /// One record and the pid of the process that sent it.
+    pub async fn recv_with_sender(&self, bytes: &mut [u8]) -> io::Result<(usize, Option<i32>)> {
+        let Some(record) = self.records.lock().await.recv().await else {
+            return Ok((0, None));
+        };
+        let n = record.bytes.len().min(bytes.len());
+        bytes[..n].copy_from_slice(&record.bytes[..n]);
+        Ok((n, record.sender))
     }
 }
 
-pub struct CommandListener(());
+/// Either end of a stream pipe.
+pub enum Pipe {
+    Server(NamedPipeServer),
+    Client(NamedPipeClient),
+}
 
-// WINDOWS-TODO(W2): a byte-mode pipe server, a fresh instance per accepted client.
-pub fn bind_commands(_path: &Path) -> io::Result<CommandListener> {
-    Err(unsupported())
+impl AsyncRead for Pipe {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        match self.get_mut() {
+            Pipe::Server(pipe) => Pin::new(pipe).poll_read(cx, buf),
+            Pipe::Client(pipe) => Pin::new(pipe).poll_read(cx, buf),
+        }
+    }
+}
+
+impl AsyncWrite for Pipe {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        match self.get_mut() {
+            Pipe::Server(pipe) => Pin::new(pipe).poll_write(cx, buf),
+            Pipe::Client(pipe) => Pin::new(pipe).poll_write(cx, buf),
+        }
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        match self.get_mut() {
+            Pipe::Server(pipe) => Pin::new(pipe).poll_flush(cx),
+            Pipe::Client(pipe) => Pin::new(pipe).poll_flush(cx),
+        }
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        match self.get_mut() {
+            Pipe::Server(pipe) => Pin::new(pipe).poll_shutdown(cx),
+            Pipe::Client(pipe) => Pin::new(pipe).poll_shutdown(cx),
+        }
+    }
+}
+
+// A listening stream pipe: the instance waiting for the next client.
+struct Listener {
+    name: String,
+    listening: tokio::sync::Mutex<NamedPipeServer>,
+}
+
+impl Listener {
+    fn bind(path: &Path) -> io::Result<Self> {
+        let (name, listening) = claim(path, STREAM_BUFFER)?;
+        Ok(Self {
+            name,
+            listening: tokio::sync::Mutex::new(listening),
+        })
+    }
+
+    async fn accept(&self) -> io::Result<Pipe> {
+        let mut listening = self.listening.lock().await;
+        let server = accept(&self.name, &mut listening, STREAM_BUFFER).await?;
+        Ok(Pipe::Server(server))
+    }
+}
+
+// Connect to a stream pipe, waiting a short while when every instance is busy.
+async fn connect(path: &Path) -> io::Result<Pipe> {
+    let name = super::pipe_name(path);
+    let deadline = tokio::time::Instant::now() + CONNECT_PATIENCE;
+    let client = loop {
+        match ClientOptions::new().open(&name) {
+            Ok(client) => break client,
+            Err(error) if busy(&error) && tokio::time::Instant::now() < deadline => {
+                tokio::time::sleep(BUSY_RETRY).await;
+            }
+            Err(error) => return Err(error),
+        }
+    };
+    if !owned_by_this_user(&client) {
+        return Err(not_ours(path));
+    }
+    Ok(Pipe::Client(client))
+}
+
+/// The commands endpoint: a listening stream pipe.
+pub struct CommandListener(Listener);
+
+pub fn bind_commands(path: &Path) -> io::Result<CommandListener> {
+    Ok(CommandListener(Listener::bind(path)?))
 }
 
 impl CommandListener {
     pub async fn accept(&self) -> io::Result<CommandStream> {
-        Err(unsupported())
+        Ok(CommandStream(self.0.accept().await?))
     }
 }
 
-pub struct CommandStream(());
+/// One commands connection, either end.
+pub struct CommandStream(Pipe);
 
-pub type CommandReader = tokio::io::Empty;
-pub type CommandWriter = tokio::io::Sink;
+pub type CommandReader = tokio::io::ReadHalf<Pipe>;
+pub type CommandWriter = tokio::io::WriteHalf<Pipe>;
 
 impl CommandStream {
     pub fn into_split(self) -> (CommandReader, CommandWriter) {
-        (tokio::io::empty(), tokio::io::sink())
+        tokio::io::split(self.0)
     }
 }
 
-// WINDOWS-TODO(W2): connect to the commands pipe, waiting while every instance is busy.
-pub async fn command_client(_path: &Path) -> io::Result<CommandStream> {
-    Err(unsupported())
+/// Connect to the commands endpoint as a client.
+pub async fn command_client(path: &Path) -> io::Result<CommandStream> {
+    Ok(CommandStream(connect(path).await?))
 }
 
-pub struct LiveListener(());
+/// The live endpoint: a stream pipe that admits only this user.
+pub struct LiveListener(Listener);
 
-pub type LiveReader = tokio::io::Empty;
-pub type LiveWriter = tokio::io::Sink;
+pub type LiveReader = tokio::io::ReadHalf<Pipe>;
+pub type LiveWriter = tokio::io::WriteHalf<Pipe>;
 
-// WINDOWS-TODO(W2): a byte-mode pipe server for the live feed, refusing to bind while another
-// daemon serves it, and accepting only this user.
-pub fn bind_live(_path: &Path) -> io::Result<LiveListener> {
-    Err(unsupported())
+/// Bind the live endpoint. A name a running daemon serves is refused with `AddrInUse`.
+pub fn bind_live(path: &Path) -> io::Result<LiveListener> {
+    Ok(LiveListener(Listener::bind(path)?))
 }
 
 impl LiveListener {
     pub async fn accept(&self) -> io::Result<(LiveReader, LiveWriter)> {
-        Err(unsupported())
+        Ok(tokio::io::split(self.0.accept().await?))
     }
 }
 
-// WINDOWS-TODO(W2): connect to the live pipe.
-pub async fn live_client(_path: &Path) -> io::Result<(LiveReader, LiveWriter)> {
-    Err(unsupported())
+pub async fn live_client(path: &Path) -> io::Result<(LiveReader, LiveWriter)> {
+    Ok(tokio::io::split(connect(path).await?))
 }
