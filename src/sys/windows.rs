@@ -68,8 +68,9 @@ const AF_INET: u32 = 2;
 const AF_INET6: u32 = 23;
 
 // Offsets in the 64-bit PEB and RTL_USER_PROCESS_PARAMETERS. A 32-bit process
-// under WOW64 has a 64-bit PEB as well, so these hold for every process a
-// 64-bit daemon reads.
+// under WOW64 has a 64-bit PEB as well, so these can be read for every process
+// a 64-bit daemon reads. But such a process changes only its 32-bit copy, so
+// its cwd and environment read here are the ones it started with.
 const PEB_PARAMETERS: usize = 0x20;
 const PARAMETERS_CURRENT_DIRECTORY: usize = 0x38;
 const PARAMETERS_ENVIRONMENT: usize = 0x80;
