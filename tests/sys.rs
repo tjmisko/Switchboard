@@ -764,16 +764,4 @@ mod windows {
         child.wait().unwrap();
         assert!(early.is_err());
     }
-
-    #[test]
-    fn should_find_no_pane_root_when_the_tests_run_outside_a_terminal() {
-        let stats = sys::processes();
-        let own = stats.iter().find(|stat| stat.pid == me()).unwrap();
-        let terminal = stats.iter().any(|stat| {
-            ["wezterm-gui", "windowsterminal", "alacritty"].contains(&stat.comm.as_str())
-        });
-        if !terminal {
-            assert_eq!(own.tty, 0);
-        }
-    }
 }

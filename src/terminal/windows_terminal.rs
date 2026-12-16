@@ -16,9 +16,6 @@ pub(crate) const SPEC: Spec = Spec {
     raises_own_window: false,
 };
 
-/// The console host Windows Terminal starts beside each shell; not a pane.
-const CONSOLE_HOSTS: [&str; 2] = ["openconsole", "conhost"];
-
 pub fn windows_terminal_panes(
     windows: &[crate::wm::Window],
     stats: &[crate::sys::Stat],
@@ -40,7 +37,6 @@ pub fn windows_terminal_panes(
         let roots: Vec<i32> = stats
             .iter()
             .filter(|stat| stat.ppid == window.pid && stat.tty == stat.pid)
-            .filter(|stat| !CONSOLE_HOSTS.contains(&stat.comm.as_str()))
             .map(|stat| stat.tty)
             .collect();
         // Several roots are tabs or panes of the one window; which is in front is unknown.
@@ -99,7 +95,7 @@ mod tests {
         let stats = [
             stat(100, 1, 0, "windowsterminal"),
             stat(200, 100, 200, "pwsh"),
-            stat(201, 100, 201, "openconsole"),
+            stat(201, 100, 0, "openconsole"),
             stat(210, 100, 210, "cmd"),
             stat(300, 200, 200, "claude"),
         ];
@@ -115,7 +111,7 @@ mod tests {
     #[test]
     fn should_mark_the_pane_focused_when_it_is_the_only_one() {
         let windows = [window("0x1", 100, CLASS)];
-        let stats = [stat(200, 100, 200, "pwsh"), stat(201, 100, 201, "conhost")];
+        let stats = [stat(200, 100, 200, "pwsh"), stat(201, 100, 0, "conhost")];
         let panes = windows_terminal_panes(&windows, &stats);
         assert_eq!(panes.len(), 1);
         assert!(panes[0].focused);

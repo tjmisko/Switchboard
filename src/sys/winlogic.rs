@@ -155,23 +155,38 @@ pub fn lineage(rows: &[Row], pid: i32) -> Vec<usize> {
     out
 }
 
+/// The console host Windows starts for each console, as `comm` names.
+pub const CONSOLE_HOSTS: [&str; 2] = ["conhost", "openconsole"];
+
 /// The pane root of every process that has one: the process itself or its
-/// nearest ancestor whose parent is a terminal. It stands in for the tty.
+/// nearest ancestor whose parent opens panes. It stands in for the tty.
+///
+/// A parent opens panes when it is a known terminal or has a console host among
+/// its children, which is how any program that hosts a pseudo-console looks. In
+/// a classic console window the host belongs to the shell, so each program the
+/// shell starts is its own root.
 pub fn pane_roots(rows: &[Row]) -> HashMap<i32, i32> {
     let by_pid: HashMap<i32, &Row> = rows.iter().map(|r| (r.pid, r)).collect();
-    let is_terminal = |pid: i32| {
-        by_pid
-            .get(&pid)
-            .is_some_and(|r| TERMINALS.contains(&r.comm.as_str()))
+    let console_host = |row: &Row| CONSOLE_HOSTS.contains(&row.comm.as_str());
+    let hosts: std::collections::HashSet<i32> = rows
+        .iter()
+        .filter(|row| console_host(row))
+        .map(|row| row.ppid)
+        .collect();
+    let opens_panes = |pid: i32| {
+        hosts.contains(&pid)
+            || by_pid
+                .get(&pid)
+                .is_some_and(|r| TERMINALS.contains(&r.comm.as_str()))
     };
     let mut roots = HashMap::new();
-    for row in rows {
+    for row in rows.iter().filter(|row| !console_host(row)) {
         let mut at = row;
         for _ in 0..ANCESTOR_DEPTH {
             if at.ppid <= 0 {
                 break;
             }
-            if is_terminal(at.ppid) {
+            if opens_panes(at.ppid) {
                 roots.insert(row.pid, at.pid);
                 break;
             }
@@ -336,7 +351,7 @@ mod tests {
         assert_eq!(roots.get(&30), Some(&30));
         assert_eq!(roots.get(&40), Some(&30));
         assert_eq!(roots.get(&50), Some(&30));
-        assert_eq!(roots.get(&60), Some(&60));
+        assert_eq!(roots.get(&60), None);
         assert_eq!(roots.get(&20), None);
         assert_eq!(roots.get(&10), None);
     }
@@ -353,6 +368,41 @@ mod tests {
         let roots = pane_roots(&rows);
         assert_eq!(roots.get(&40), Some(&30));
         assert_eq!(roots.get(&41), Some(&31));
+    }
+
+    #[test]
+    fn should_name_the_child_of_a_pseudo_console_host_when_the_host_is_not_a_known_terminal() {
+        let rows = [
+            row(10, 1, 1, "explorer"),
+            row(20, 10, 2, "code"),
+            row(21, 20, 3, "conhost"),
+            row(22, 20, 3, "conhost"),
+            row(30, 20, 3, "pwsh"),
+            row(31, 20, 3, "bash"),
+            row(40, 30, 4, "claude"),
+            row(41, 31, 4, "codex"),
+        ];
+        let roots = pane_roots(&rows);
+        assert_eq!(roots.get(&40), Some(&30));
+        assert_eq!(roots.get(&41), Some(&31));
+        assert_eq!(roots.get(&30), Some(&30));
+        assert_eq!(roots.get(&20), None);
+        assert_eq!(roots.get(&21), None);
+    }
+
+    #[test]
+    fn should_make_each_program_its_own_root_when_the_shell_owns_a_classic_console() {
+        let rows = [
+            row(10, 1, 1, "explorer"),
+            row(30, 10, 3, "cmd"),
+            row(31, 30, 3, "conhost"),
+            row(40, 30, 4, "claude"),
+            row(50, 40, 5, "git"),
+        ];
+        let roots = pane_roots(&rows);
+        assert_eq!(roots.get(&40), Some(&40));
+        assert_eq!(roots.get(&50), Some(&40));
+        assert_eq!(roots.get(&30), None);
     }
 
     #[test]
