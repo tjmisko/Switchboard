@@ -110,8 +110,15 @@ reads a pipe in 4 KiB pieces and does not report where a message ends, so a
 by a sender that died; it is dropped. The bytes of a record are unchanged.
 
 The pipe's buffer holds a whole frame, so a sender's write does not wait for
-the reader. A sender that finds every instance busy retries until its patience
-ends (50 ms for a hook) and then gives up, as with a full socket queue.
+the reader. The daemon queues up to 1024 records. The acceptor takes a queue
+slot before it accepts a sender, so when the queue is full one more sender can
+wait in the listening instance and the rest find the pipe busy. A sender that
+finds every instance busy retries until its patience ends (50 ms for a hook)
+and then gives up, as with a full socket queue.
+
+The acceptor owns the readers, so dropping an endpoint stops them all. Their
+pipes close a moment later, so a bind retries a name in use for up to 500 ms
+before it reports it.
 
 ### Desktop
 
@@ -156,7 +163,9 @@ fleet, and GitHub's `windows-latest` runner through the `windows` job in
 - `tests/ipc.rs`: records whole and in order, a 64 KiB record, an oversize
   record, 8 senders at once, a sender that disconnects mid-record, a silent
   sender, long and non-ASCII endpoint paths, the pipe's access rules, commands
-  from 16 clients at once, a client that leaves, the live feed.
+  from 16 clients at once, a client that leaves, the live feed, a full queue
+  turning senders away, a bind again at once after a drop with senders still
+  connected, the message for a name in use.
 - `tests/hook.rs`: the hook binary sending through a pipe.
 - `tests/live_socket.rs`: the live feed and its fall back to the file.
 - `tests/install_ps1.rs`: the installer against a scratch prefix and settings
@@ -273,6 +282,19 @@ Decided in this work:
     cmd and PowerShell.
 22. **`windows-sys` is the only new dependency**, already in the tree through
     Tokio.
+23. **A 32-bit process's cwd and environment are the ones it started with.**
+    Under WOW64 a process changes only its 32-bit PEB; the daemon reads the
+    64-bit one. Reading the 32-bit PEB would need unchecked offsets for a case
+    that does not arise: Claude Code, Codex and the terminals are 64-bit. The
+    comment in `sys/windows.rs` says so.
+24. **Another local user can hold an endpoint's pipe name first.** Pipe names
+    are shared by every user on the machine. That user cannot read our records:
+    a client refuses a pipe another user owns. The cost is that the daemon
+    cannot start, so it is a denial of service only, and is left as is. The
+    error now says the name is in use "by a running daemon or by another
+    program" instead of blaming a daemon.
+25. **A second `watch_layout` takes over the window events** from the first,
+    and says so on stderr. Before, the second call's channels stayed silent.
 
 ## Checking from Linux
 
