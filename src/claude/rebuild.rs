@@ -62,11 +62,15 @@ fn rebuild_workers(
     session: &str,
     subagents: &Path,
     now: i64,
+    tool_waits: &mut Vec<crate::settled::ClosedWait>,
+    calls: &mut Vec<crate::model::events::ToolCall>,
     report: &mut Report,
 ) -> rusqlite::Result<()> {
     let mut runs: HashMap<String, i64> = HashMap::new();
     for (run, id, path) in workers(subagents) {
-        let found = read(&path);
+        let (found, details) = read_with_details(&path);
+        tool_waits.extend(closed_waits(&found, now, session, &id));
+        calls.extend(closed_calls(&found, &details, now, session, &id));
         let out = segment(&found, now);
         let last = out.last.unwrap_or_default();
         let label = agent_label(path.parent().unwrap_or(subagents), &id);
@@ -199,6 +203,15 @@ pub fn rebuild(
             tool_waits.extend(closed_waits(&found, now, &session, &id));
             calls.extend(closed_calls(&found, &details, now, &session, &id));
         }
+        rebuild_workers(
+            conn,
+            &session,
+            &subagents,
+            now,
+            &mut tool_waits,
+            &mut calls,
+            report,
+        )?;
         crate::history::write_calls(conn, &calls)?;
         report.calls += calls.len();
         report.waits += tool_waits.len();
@@ -249,7 +262,6 @@ pub fn rebuild(
                 )?;
             }
         }
-        rebuild_workers(conn, &session, &subagents, now, report)?;
     }
     let left: i64 = conn.query_row(
         "SELECT count(*) FROM subagents WHERE legacy = 1",

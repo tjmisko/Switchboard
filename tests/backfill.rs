@@ -419,8 +419,7 @@ fn bash_rows(id: &str, command: &str) -> String {
 }
 
 #[test]
-fn should_emit_closed_tool_calls_for_root_and_flat_subagents_but_not_workflow_workers_when_backfilling()
- {
+fn should_emit_closed_tool_calls_for_root_flat_subagents_and_workflow_workers_when_backfilling() {
     let tree = Tree::new("calls");
     write(
         &tree.root.join("-tmp-project/session.jsonl"),
@@ -455,8 +454,26 @@ fn should_emit_closed_tool_calls_for_root_and_flat_subagents_but_not_workflow_wo
                 "toolu_a".to_string(),
                 "npm run".to_string()
             ),
+            ("b".to_string(), "toolu_b".to_string(), "make".to_string()),
         ]
     );
+}
+
+#[test]
+fn should_emit_a_worker_tool_wait_when_backfilling_a_long_bash_call_in_a_workflow_worker() {
+    let tree = Tree::new("worker-wait");
+    write(
+        &tree.session.join("subagents/workflows/wf_1/agent-b.jsonl"),
+        &bash_rows("toolu_b", "make"),
+    );
+    let waits: Vec<_> = collect(&tree.request(Some("wf_1")))
+        .into_iter()
+        .filter_map(|e| match e.kind {
+            EventKind::ToolWaitObserved(w) => Some((w.writer, (w.end.unwrap() - w.start) / 60_000)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(waits, [("b".to_string(), 4)]);
 }
 
 #[test]

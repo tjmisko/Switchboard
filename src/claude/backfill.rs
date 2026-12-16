@@ -98,20 +98,16 @@ fn agents(request: &BackfillRequest, dir: &Path, send: &mut impl FnMut(Event)) {
         let worker = run_id.map(|run| {
             crate::claude::workflows::worker_metadata(dir, &request.session, run, &id, &journal)
         });
-        if worker.is_none() {
-            call_events(&next, &details, &HashSet::new(), &writer, at)
-                .into_iter()
-                .for_each(&mut *send);
-        }
+        call_events(&next, &details, &HashSet::new(), &writer, at)
+            .into_iter()
+            .for_each(&mut *send);
         let live = worker.is_some()
             && !terminal
             && !journal.get(&id).is_some_and(|entry| entry.ended)
             && next.last.is_some_and(|last| at - last <= 30 * 60_000);
         for event in events {
             let EventKind::ChildObserved(burst) = event.kind else {
-                if worker.is_none() {
-                    send(event);
-                }
+                send(event);
                 continue;
             };
             let end = if live {

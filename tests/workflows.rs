@@ -620,3 +620,40 @@ fn should_split_a_live_worker_into_two_spans_when_it_was_quiet_for_more_than_ten
     spans.sort();
     assert_eq!(spans, [(ms(20), Some(ms(30))), (ms(1830), None)]);
 }
+
+#[test]
+fn should_emit_a_worker_tool_wait_when_a_live_worker_waits_on_a_long_bash_call() {
+    let mut f = Fixture::new("live-wait");
+    let mut scanner = Scanner::default();
+    scanner.scan(&f.dir, &f.targets, ms(5));
+    scanner.take_backfills();
+    f.journal(
+        RUN,
+        "{\"type\":\"started\",\"agentId\":\"worker\",\"label\":\"rewrite:x\",\"phase\":\"Rewrite\"}\n",
+        10,
+    );
+    let body = line("user", ms(20), "{\"content\":\"go\"}")
+        + &line(
+            "assistant",
+            ms(30),
+            "{\"stop_reason\":\"tool_use\",\"content\":[{\"type\":\"tool_use\",\"id\":\"toolu_w\",\"name\":\"Bash\",\"input\":{\"command\":\"cargo test\"}}]}",
+        )
+        + &line(
+            "user",
+            ms(90),
+            "{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"toolu_w\",\"content\":\"ok\"}]}",
+        );
+    f.write(&f.run_dir(RUN).join("agent-worker.jsonl"), &body, 90);
+    for event in scanner.workflows(&f.dir, &f.targets, ms(90)) {
+        f.board.apply(event);
+    }
+    let waits: Vec<_> = scanner
+        .scan(&f.dir, &f.targets, ms(90))
+        .into_iter()
+        .filter_map(|e| match e.kind {
+            EventKind::ToolWaitObserved(w) => Some((w.writer, w.start, w.end)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(waits, [("worker".to_string(), ms(30), Some(ms(90)))]);
+}

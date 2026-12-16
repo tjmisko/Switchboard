@@ -1374,3 +1374,39 @@ fn rebuild(
     switchboard::claude::rebuild::rebuild(conn, projects, now, &mut report)?;
     Ok(report)
 }
+
+#[test]
+fn should_store_a_workflow_workers_tool_waits_and_calls_when_rebuilding() {
+    let path = db_path("rebuild-worker-waits");
+    let projects = path.parent().unwrap().join("projects");
+    let run = worker_run(&projects);
+    std::fs::write(run.join("agent-worker.jsonl"), jsonl(&[
+        ("user", "2026-11-05T12:00:00Z", "{\"content\":\"go\"}"),
+        ("assistant", "2026-11-05T12:01:00Z", "{\"stop_reason\":\"tool_use\",\"content\":[{\"type\":\"tool_use\",\"id\":\"toolu_w\",\"name\":\"Bash\",\"input\":{\"command\":\"cargo test\"}}]}"),
+        ("user", "2026-11-05T12:09:00Z", "{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"toolu_w\",\"content\":\"ok\"}]}"),
+        ("assistant", "2026-11-05T12:10:00Z", "{\"stop_reason\":\"end_turn\",\"content\":[]}"),
+    ])).unwrap();
+    let mut conn = history::open(&path).unwrap();
+    conn.execute(
+        "INSERT INTO workflows (session, id, name, start, last_activity, end, status) VALUES ('s', 'wf_1', 'run', ?1, ?1, ?1, 'completed')",
+        [NOON],
+    )
+    .unwrap();
+    let report = rebuild(&mut conn, &projects, NOON + DAY).unwrap();
+    assert_eq!((report.waits, report.calls), (1, 1));
+    let waits: Vec<_> = history::read_stored(&conn, 0, i64::MAX)
+        .unwrap()
+        .tool_waits
+        .into_iter()
+        .map(|w| (w.writer, (w.start - NOON) / 60_000, (w.end - NOON) / 60_000))
+        .collect();
+    assert_eq!(waits, [("worker".to_string(), 1, 9)]);
+    let calls: Vec<(String, String)> = conn
+        .prepare("SELECT writer, id FROM tool_calls")
+        .unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(calls, [("worker".to_string(), "toolu_w".to_string())]);
+}

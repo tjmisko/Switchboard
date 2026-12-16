@@ -511,9 +511,11 @@ impl Scanner {
                             .unwrap_or(false);
                     let mut bursts = Vec::new();
                     for event in self.resegment(&data, fresh, fresh_details, &writer, at) {
-                        if let EventKind::ChildObserved(child) = event.kind {
-                            bursts.push(child);
-                        }
+                        let EventKind::ChildObserved(child) = event.kind else {
+                            out.push(event);
+                            continue;
+                        };
+                        bursts.push(child);
                     }
                     if newly_ended
                         && bursts.is_empty()
