@@ -164,7 +164,8 @@ pub const CONSOLE_HOSTS: [&str; 2] = ["conhost", "openconsole"];
 /// A parent opens panes when it is a known terminal or has a console host among
 /// its children, which is how any program that hosts a pseudo-console looks. In
 /// a classic console window the host belongs to the shell, so each program the
-/// shell starts is its own root.
+/// shell starts is its own root. A process with no such ancestor that owns a
+/// console host itself is its own root.
 pub fn pane_roots(rows: &[Row]) -> HashMap<i32, i32> {
     let by_pid: HashMap<i32, &Row> = rows.iter().map(|r| (r.pid, r)).collect();
     let console_host = |row: &Row| CONSOLE_HOSTS.contains(&row.comm.as_str());
@@ -179,21 +180,31 @@ pub fn pane_roots(rows: &[Row]) -> HashMap<i32, i32> {
                 .get(&pid)
                 .is_some_and(|r| TERMINALS.contains(&r.comm.as_str()))
     };
+    let terminal = |row: &Row| TERMINALS.contains(&row.comm.as_str());
     let mut roots = HashMap::new();
     for row in rows.iter().filter(|row| !console_host(row)) {
+        // A program started straight into its own console has no such parent
+        // and is its own root: the nearest ancestor that owns a console host.
+        let mut owner = None;
         let mut at = row;
         for _ in 0..ANCESTOR_DEPTH {
+            if owner.is_none() && hosts.contains(&at.pid) && !terminal(at) {
+                owner = Some(at.pid);
+            }
             if at.ppid <= 0 {
                 break;
             }
             if opens_panes(at.ppid) {
-                roots.insert(row.pid, at.pid);
+                owner = Some(at.pid);
                 break;
             }
             let Some(parent) = by_pid.get(&at.ppid) else {
                 break;
             };
             at = parent;
+        }
+        if let Some(root) = owner {
+            roots.insert(row.pid, root);
         }
     }
     roots
@@ -386,8 +397,41 @@ mod tests {
         assert_eq!(roots.get(&40), Some(&30));
         assert_eq!(roots.get(&41), Some(&31));
         assert_eq!(roots.get(&30), Some(&30));
-        assert_eq!(roots.get(&20), None);
+        assert_eq!(roots.get(&20), Some(&20));
         assert_eq!(roots.get(&21), None);
+        assert_eq!(roots.get(&10), None);
+    }
+
+    #[test]
+    fn should_make_a_program_its_own_root_when_it_was_started_into_its_own_console() {
+        let rows = [
+            row(10, 1, 1, "explorer"),
+            row(40, 10, 4, "claude"),
+            row(41, 40, 4, "conhost"),
+            row(50, 40, 5, "git"),
+            row(60, 10, 4, "notepad"),
+        ];
+        let roots = pane_roots(&rows);
+        assert_eq!(roots.get(&40), Some(&40));
+        assert_eq!(roots.get(&50), Some(&50));
+        assert_eq!(roots.get(&60), None);
+        assert_eq!(roots.get(&41), None);
+    }
+
+    #[test]
+    fn should_stay_in_the_pane_when_a_program_there_opens_a_hidden_console() {
+        let rows = [
+            row(20, 1, 2, "windowsterminal"),
+            row(21, 20, 3, "openconsole"),
+            row(30, 20, 3, "pwsh"),
+            row(40, 30, 4, "claude"),
+            row(50, 40, 5, "bash"),
+            row(51, 50, 5, "conhost"),
+        ];
+        let roots = pane_roots(&rows);
+        assert_eq!(roots.get(&50), Some(&30));
+        assert_eq!(roots.get(&40), Some(&30));
+        assert_eq!(roots.get(&20), None);
     }
 
     #[test]
@@ -402,7 +446,7 @@ mod tests {
         let roots = pane_roots(&rows);
         assert_eq!(roots.get(&40), Some(&40));
         assert_eq!(roots.get(&50), Some(&40));
-        assert_eq!(roots.get(&30), None);
+        assert_eq!(roots.get(&30), Some(&30));
     }
 
     #[test]
