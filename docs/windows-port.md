@@ -1,8 +1,9 @@
 # Windows port
 
 Status: the daemon, the hook and the client run on Windows. Processes, exits,
-the endpoints, the live feed, the dashboard, a Win32 desktop backend, WezTerm
-and Windows Terminal panes, an installer and a CI job are in place. Linux and
+the endpoints, the live feed, the dashboard, a Win32 desktop backend, global
+hotkeys, WezTerm and Windows Terminal panes, an installer and a CI job are in
+place. Linux and
 macOS behave as before. What is not done is listed under "Not done".
 
 This note is the map: which neutral API each OS answers, how Windows answers
@@ -50,6 +51,7 @@ directly. It compiles on Windows and finds nothing there.
 | Signals | `sys::shutdown_signal` | SIGINT, SIGTERM | Ctrl+C, Ctrl+Break, console close, logoff, shutdown |
 | Paths and secrets | `sys::{home_dir, runtime_base, random_bytes, path_bytes, path_from_bytes}` | `HOME`, `/dev/urandom`, exact bytes | `USERPROFILE`, `%LOCALAPPDATA%`, `ProcessPrng`, UTF-8 |
 | Desktop | `wm::Wm`, `wm::watch_layout`, `wm::Desktop` | Hyprland, i3, X11 and others; Accessibility | `Wm::Win32`: `EnumWindows`, `SetForegroundWindow`, a `SetWinEventHook` thread |
+| Hotkeys | `keys::run` (`switchboard keys`) | macOS only | `RegisterHotKey`; `cmd` is the Windows key |
 | Panes | `terminal::Terminal` | tty of each pane | WezTerm by `WEZTERM_PANE`; Windows Terminal by the shells it started |
 | Install and autostart | `install.sh`, `scripts/install*` | systemd user unit, launchd | `install.ps1`: a per-user logon task |
 | CI and smoke | `.github/workflows/ci.yml`, `scripts/smoke.py` | Linux job | a `windows` job; `scripts/smoke-windows.ps1` |
@@ -121,6 +123,10 @@ the shell; it is listed under workspace 2, and the current desktop is 1.
 Focus restores a minimized window, sends an empty mouse input so Windows lets
 this process take the foreground, and calls `SetForegroundWindow`.
 
+`switchboard keys` registers the bindings in the keys file with `RegisterHotKey`
+and sends each press to the daemon. The file and its defaults are the ones
+macOS uses. A combination another program holds is reported and skipped.
+
 ### Panes
 
 WezTerm reports no tty on Windows. The daemon reads `WEZTERM_PANE` from each
@@ -187,7 +193,6 @@ there is `#![cfg(unix)]` or gated to its OS.
 
 ## Not done
 
-- **Hotkeys.** `keys` has no Windows arm (`RegisterHotKey`).
 - **Codex app-server.** The stdio proxy is tried (decision 10); the control
   endpoint and recovery (`codex/recovery.rs`) are not ported.
 - **A release for Windows.** `release.yml` builds no Windows archive, so
@@ -216,7 +221,7 @@ Proposed by the port owner as 1 to 6 and taken as proposed, except where noted:
 5. **Autostart is a per-user logon task** in the interactive session, not a
    service: focus and window events need the user's desktop. PowerShell starts
    the daemon with no window and appends its output to
-   `.local\state\switchboard\daemon.log`.
+   `.local\state\switchboard\daemon.log`, and starts `switchboard keys` beside it.
 6. **Private files get an owner-only DACL.** The earlier rule that refused any
    path outside the profile is gone. A volume that cannot hold a DACL makes the
    daemon fail at start instead of keeping secrets there.
