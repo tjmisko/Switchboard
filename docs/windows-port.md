@@ -142,10 +142,12 @@ cannot be placed and gets no route.
 
 ## Checked on a Windows host
 
-A Windows host, x86_64, MSVC toolchain, through the build fleet, and GitHub's
-`windows-latest` runner.
+Two hosts, both x86_64 with the MSVC toolchain: a Windows host in the build
+fleet, and GitHub's `windows-latest` runner through the `windows` job in
+`.github/workflows/ci.yml`.
 
-- `cargo build --all-targets` and `cargo test --no-fail-fast`.
+- `cargo clippy --all-targets -- -D warnings` and
+  `cargo test --no-fail-fast --all-targets`.
 - `tests/sys.rs`: the process table, own cwd, command line and environment, a
   child with spaces, quotes and non-ASCII in its directory, arguments and
   environment, exit watches, a process that may not be opened (pid 4), a pid
@@ -159,20 +161,26 @@ A Windows host, x86_64, MSVC toolchain, through the build fleet, and GitHub's
 - `tests/live_socket.rs`: the live feed and its fall back to the file.
 - `tests/install_ps1.rs`: the installer against a scratch prefix and settings
   file, and a logon task under a test name.
+- `tests/win32_wm.rs`: the window list, the foreground window and focus errors
+  against the real API.
 - `scripts/smoke-windows.ps1`: daemon start, the lock, a hook from a process
   named `claude`, discovery, the client, the feed file, the bar, the dashboard,
   `setup --check`, replay after a restart, and the session ending when the
   process exits.
 
-Not checked live, because build jobs run in a session with no desktop:
+Not checked live, because neither host has a person at a desktop:
 
-- that `SetForegroundWindow` moves the focus, and that foreground and layout
-  events arrive. The list, the address format and the filter are tested with
-  fakes in `wm/winlogic.rs`.
+- that `SetForegroundWindow` moves the focus, that foreground and layout events
+  arrive, and that a registered hotkey fires. The list, the address format, the
+  filter and the key mapping are tested with fakes in `wm/winlogic.rs`.
 - WezTerm and Windows Terminal against a running GUI. The pane mapping is
   tested with fakes (`tests/wezterm_roots.rs`, `terminal/windows_terminal.rs`).
   That WezTerm sets `WEZTERM_PANE` in a pane's root process on Windows, and
   that the shell is a direct child of `WindowsTerminal.exe`, are assumptions.
+- Claude Code and Codex themselves. The smoke script stands a copy of `cmd.exe`
+  named `claude.exe` in for the harness.
+- The logon task starting the daemon at a real logon. The task is registered
+  and removed in a test; it is not started there.
 
 ## Tests that do not run on Windows
 
