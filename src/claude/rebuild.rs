@@ -37,14 +37,71 @@ fn index(projects: &Path) -> HashMap<String, PathBuf> {
     out
 }
 
-fn workers(subagents: &Path) -> HashSet<String> {
+fn workers(subagents: &Path) -> Vec<(String, String, PathBuf)> {
     let Ok(runs) = std::fs::read_dir(subagents.join("workflows")) else {
-        return HashSet::new();
+        return Vec::new();
     };
-    runs.filter_map(Result::ok)
-        .flat_map(|run| agent_transcripts(&run.path()))
-        .map(|(id, _)| id)
-        .collect()
+    let mut out = Vec::new();
+    for run in runs.filter_map(Result::ok).map(|entry| entry.path()) {
+        let Some(name) = run.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if !name.starts_with("wf_") || !crate::transcript::safe_id(name) {
+            continue;
+        }
+        for (id, path) in agent_transcripts(&run) {
+            out.push((name.to_owned(), id, path));
+        }
+    }
+    out.sort();
+    out
+}
+
+fn rebuild_workers(
+    conn: &mut Connection,
+    session: &str,
+    subagents: &Path,
+    now: i64,
+    report: &mut Report,
+) -> rusqlite::Result<()> {
+    let mut runs: HashMap<String, i64> = HashMap::new();
+    for (run, id, path) in workers(subagents) {
+        let found = read(&path);
+        let out = segment(&found, now);
+        let last = out.last.unwrap_or_default();
+        let label = agent_label(path.parent().unwrap_or(subagents), &id);
+        let bursts: Vec<_> = out
+            .bursts
+            .iter()
+            .map(|burst| Closed {
+                session: session.to_owned(),
+                id: id.clone(),
+                label: label.clone(),
+                start: burst.start,
+                end: burst.end.unwrap_or(last.max(burst.start)),
+                suspect: false,
+                kind: crate::model::events::ChildKind::Plain,
+            })
+            .collect();
+        conn.execute(
+            "DELETE FROM subagents WHERE session = ?1 AND id = ?2",
+            params![session, id],
+        )?;
+        if let Some(first) = bursts.first() {
+            let start = runs.entry(run).or_insert(first.start);
+            *start = (*start).min(first.start);
+        }
+        report.children += 1;
+        report.bursts += bursts.len();
+        crate::history::write(conn, &bursts)?;
+    }
+    for (run, start) in runs {
+        conn.execute(
+            "UPDATE workflows SET start = ?3 WHERE session = ?1 AND id = ?2 AND start < ?3",
+            params![session, run, start],
+        )?;
+    }
+    Ok(())
 }
 
 fn read(path: &Path) -> Vec<Entry> {
@@ -108,6 +165,11 @@ pub fn rebuild(
         .query_map([], |row| row.get(0))?
         .collect::<rusqlite::Result<_>>()?;
     sessions.extend(called);
+    let ran: Vec<String> = conn
+        .prepare("SELECT DISTINCT session FROM workflows")?
+        .query_map([], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    sessions.extend(ran);
     let found = index(projects);
     let mut sessions: Vec<_> = sessions
         .into_iter()
@@ -147,14 +209,13 @@ pub fn rebuild(
                 ..Settled::default()
             },
         )?;
-        let in_workflows = workers(&subagents);
+        let in_workflows: HashSet<String> = workers(&subagents)
+            .into_iter()
+            .map(|(_, id, _)| id)
+            .collect();
         for id in legacy.get(&session).into_iter().flatten() {
             let path = subagents.join(format!("agent-{id}.jsonl"));
             if !path.exists() && in_workflows.contains(id) {
-                conn.execute(
-                    "UPDATE subagents SET legacy = 0 WHERE session = ?1 AND id = ?2",
-                    params![session, id],
-                )?;
                 report.workers += 1;
                 continue;
             }
@@ -188,6 +249,7 @@ pub fn rebuild(
                 )?;
             }
         }
+        rebuild_workers(conn, &session, &subagents, now, report)?;
     }
     let left: i64 = conn.query_row(
         "SELECT count(*) FROM subagents WHERE legacy = 1",

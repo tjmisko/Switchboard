@@ -877,27 +877,96 @@ fn should_not_mark_a_registered_workflow_worker_as_legacy_when_migrating() {
     assert_eq!(legacy(&conn, "kid"), [true]);
 }
 
-#[test]
-fn should_clear_legacy_without_rewriting_when_the_transcript_is_a_workflow_worker() {
-    let path = db_path("rebuild-worker");
-    let projects = path.parent().unwrap().join("projects");
+const COPIED_PROMPT: &str = "{\"type\":\"attachment\",\"isSidechain\":true,\"timestamp\":\"2026-11-05T11:00:00Z\",\"attachment\":{\"type\":\"queued_command\",\"prompt\":\"start the run\",\"forwardedIntent\":{\"source\":\"unattributed\"}}}\n";
+
+fn worker_run(projects: &Path) -> PathBuf {
     let run = projects.join("-tmp-project/s/subagents/workflows/wf_1");
     std::fs::create_dir_all(&run).unwrap();
     std::fs::write(projects.join("-tmp-project/s.jsonl"), "").unwrap();
     std::fs::write(
-        run.join("agent-worker.jsonl"),
-        jsonl(&[("user", "2026-11-05T12:00:00Z", "{\"content\":\"go\"}")]),
+        run.join("agent-worker.meta.json"),
+        "{\"agentType\":\"workflow-subagent\"}",
     )
     .unwrap();
+    std::fs::write(
+        run.join("agent-worker.jsonl"),
+        COPIED_PROMPT.to_owned()
+            + &jsonl(&[
+                ("user", "2026-11-05T12:00:00Z", "{\"content\":\"go\"}"),
+                (
+                    "assistant",
+                    "2026-11-05T12:03:00Z",
+                    "{\"stop_reason\":\"end_turn\",\"content\":[]}",
+                ),
+                ("user", "2026-11-05T12:30:00Z", "{\"content\":\"again\"}"),
+                (
+                    "assistant",
+                    "2026-11-05T12:32:00Z",
+                    "{\"stop_reason\":\"end_turn\",\"content\":[]}",
+                ),
+            ]),
+    )
+    .unwrap();
+    run
+}
+
+const NOON: i64 = 1_793_880_000_000;
+
+#[test]
+fn should_rewrite_a_legacy_workflow_worker_row_into_its_bursts_when_rebuilding() {
+    let path = db_path("rebuild-worker");
+    let projects = path.parent().unwrap().join("projects");
+    worker_run(&projects);
     let mut conn = history::open(&path).unwrap();
-    conn.execute("INSERT INTO subagents (session, id, type, start, end, legacy) VALUES ('s', 'worker', 'w', 100, 9000, 1)", []).unwrap();
-    let report = rebuild(&mut conn, &projects, 10_000).unwrap();
+    conn.execute("INSERT INTO subagents (session, id, type, start, end, legacy) VALUES ('s', 'worker', 'workflow-subagent', 100, 9000, 1)", []).unwrap();
+    let report = rebuild(&mut conn, &projects, NOON + DAY).unwrap();
     assert_eq!((report.workers, report.missing), (1, 0));
     assert_eq!(
         history::read(&conn, 0, i64::MAX).unwrap(),
-        vec![child("s", "worker", "w", 100, 9000)]
+        vec![
+            child("s", "worker", "workflow-subagent", NOON, NOON + 180_000),
+            child(
+                "s",
+                "worker",
+                "workflow-subagent",
+                NOON + 1_800_000,
+                NOON + 1_920_000
+            ),
+        ]
     );
-    assert_eq!(legacy(&conn, "worker"), [false]);
+    assert_eq!(legacy(&conn, "worker"), [false, false]);
+}
+
+#[test]
+fn should_replace_a_worker_row_that_started_at_a_copied_coordinator_prompt_when_rebuilding() {
+    let path = db_path("rebuild-worker-copied");
+    let projects = path.parent().unwrap().join("projects");
+    worker_run(&projects);
+    let mut conn = history::open(&path).unwrap();
+    let copied = NOON - 3_600_000;
+    conn.execute(
+        "INSERT INTO subagents (session, id, type, start, end) VALUES ('s', 'worker', 'workflow-subagent', ?1, ?2)",
+        [copied, NOON + 1_920_000],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO workflows (session, id, name, start, last_activity, end, status) VALUES ('s', 'wf_1', 'run', ?1, ?2, ?2, 'completed')",
+        [copied, NOON + 1_920_000],
+    )
+    .unwrap();
+    rebuild(&mut conn, &projects, NOON + DAY).unwrap();
+    let starts: Vec<i64> = history::read(&conn, 0, i64::MAX)
+        .unwrap()
+        .iter()
+        .map(|row| row.start)
+        .collect();
+    assert_eq!(starts, [NOON, NOON + 1_800_000]);
+    let run_start: i64 = conn
+        .query_row("SELECT start FROM workflows WHERE id = 'wf_1'", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(run_start, NOON);
 }
 
 #[test]
