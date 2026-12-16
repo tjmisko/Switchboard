@@ -176,6 +176,7 @@ struct Lines {
     board_outputs: Vec<String>,
     board_colors: Vec<(String, Vec<String>)>,
     board_scale: Option<f64>,
+    board_font: Option<String>,
     board_font_size: Option<f64>,
 }
 
@@ -287,6 +288,20 @@ fn parse_lines(text: &str) -> io::Result<Lines> {
             let scale = board_scale(value)
                 .map_err(|e| io::Error::other(format!("config line {number}: {e}")))?;
             lines.board_scale = Some(scale);
+            continue;
+        }
+        if key == "board-font" {
+            if value.is_empty() {
+                return Err(io::Error::other(format!(
+                    "config line {number}: board-font needs a font name"
+                )));
+            }
+            if lines.board_font.is_some() {
+                return Err(io::Error::other(format!(
+                    "config line {number}: board-font is set twice"
+                )));
+            }
+            lines.board_font = Some(value.to_owned());
             continue;
         }
         if key == "board-font-size" {
@@ -582,6 +597,8 @@ pub struct BoardSettings {
     pub outputs: Vec<String>,
     pub colors: Vec<(String, Vec<String>)>,
     pub scale: f64,
+    // A fontconfig pattern; sans-serif unless set.
+    pub font: String,
     // Points; 12 unless set.
     pub font_size: f64,
 }
@@ -592,6 +609,7 @@ pub fn resolve_board(file: Option<&str>) -> io::Result<BoardSettings> {
         outputs: lines.board_outputs,
         colors: lines.board_colors,
         scale: lines.board_scale.unwrap_or(1.),
+        font: lines.board_font.unwrap_or_else(|| "sans-serif".into()),
         font_size: lines.board_font_size.unwrap_or(12.),
     })
 }

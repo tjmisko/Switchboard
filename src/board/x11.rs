@@ -3,12 +3,11 @@
 
 use super::{
     Act, Action, Board, Frame, Image, Poll, Strip, bar_height,
-    glyphs::{draw_labels, load_font, text_width},
+    glyphs::{Font, draw_labels, load_font, load_label_bold_font, text_width},
     hit, render_strip, wire,
 };
 use crate::bar::palette::Palette;
 use crate::{config, keys};
-use fontdue::Font;
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use std::{io, rc::Rc, sync::mpsc};
 use x11rb::{
@@ -376,7 +375,7 @@ impl Bar {
 pub fn run() -> io::Result<()> {
     let settings = config::board()?;
     let palette = super::wayland::palette(&settings.colors)?;
-    let font = Rc::new(load_font()?);
+    let font = Rc::new(load_font(&settings.font)?.with_bold(load_label_bold_font(&settings.font)));
     let commands = keys::spawn_dispatch("switchboard ui")?;
     let size = settings.font_size;
     let measure = {
@@ -472,6 +471,7 @@ mod tests {
                 remote: false,
                 tooltip: String::new(),
                 card: crate::bar::card::Card::default(),
+                project: 0,
             })
             .collect();
         render(&Model { up: true, sessions }, Mode::Circles, 1., &|_| 0.)

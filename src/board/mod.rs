@@ -85,7 +85,7 @@ pub const STRIP_HEIGHT: f64 = 30.;
 const STRIP_RULE: [u8; 3] = [0x45, 0x47, 0x5a];
 const STRIP_RULE_ALPHA: f64 = 0.45;
 const STRIP_CHIP_MARGIN: f64 = 3.;
-const STRIP_CHIP_PAD: f64 = 8.;
+const STRIP_CHIP_PAD: f64 = 10.;
 const STRIP_CHIP_PAD_Y: f64 = 4.;
 const STRIP_CHIP_EDGE: f64 = 1.;
 const STRIP_CHIP_REMOTE_EDGE: f64 = 3.;
@@ -95,9 +95,11 @@ const STRIP_CHIP_DIM: f64 = 0.4;
 const STRIP_CHIP_GLOW_INNER: f64 = 6.;
 const STRIP_CHIP_GLOW_OUTER: f64 = 3.;
 // Idle and attention chips: a resting edge of the border color this far over the
-// fill, and a wider edge in the focus color.
+// fill.
 const STRIP_CHIP_REST_EDGE: f64 = 0.35;
-const STRIP_CHIP_FOCUS_EDGE: f64 = 2.;
+const STRIP_LAMP: f64 = 10.;
+const STRIP_LAMP_TEXT: [u8; 3] = [0xcd, 0xd6, 0xf4];
+const STRIP_LAMP_GAP: f64 = 6.;
 const STRIP_DOT: f64 = 10.;
 const STRIP_DOT_MARGIN: f64 = 7.;
 const STRIP_DOT_RING: f64 = 2.;
@@ -110,6 +112,7 @@ const STRIP_DOT_GLOW_SPREAD: f64 = 1.;
 pub enum Mode {
     Circles,
     Chips,
+    Lamps,
 }
 
 impl Mode {
@@ -117,6 +120,7 @@ impl Mode {
         match text {
             "circles" => Some(Mode::Circles),
             "chips" => Some(Mode::Chips),
+            "lamps" => Some(Mode::Lamps),
             _ => None,
         }
     }
@@ -144,6 +148,8 @@ pub struct Session {
     pub remote: bool,
     pub tooltip: String,
     pub card: Card,
+    // Characters of the label that name the project, drawn bold.
+    pub project: usize,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -179,6 +185,7 @@ pub fn model(cells: &[Cell], up: bool) -> Model {
             remote: cell.remote,
             tooltip: cell.tooltip.clone(),
             card: Card::of(cell, Missing::Drop),
+            project: cell.project.chars().count(),
         })
         .collect();
     Model { up, sessions }
@@ -433,6 +440,7 @@ pub struct Label {
     pub x: f64,
     pub text: String,
     pub color: [u8; 4],
+    pub bold: usize,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -501,7 +509,7 @@ pub fn render_in(
         .iter()
         .map(|cell| match mode {
             Mode::Circles => CIRCLE,
-            Mode::Chips => measure(&cell.text) + 2. * CHIP_PAD,
+            Mode::Chips | Mode::Lamps => measure(&cell.text) + 2. * CHIP_PAD,
         })
         .collect();
     let (segments, total) = layout(&widths, GAP);
@@ -513,7 +521,7 @@ pub fn render_in(
     for (cell, segment) in cells.iter().zip(&segments) {
         let (side, border, radius) = match mode {
             Mode::Circles => (CIRCLE, CIRCLE_BORDER, CIRCLE / 2.),
-            Mode::Chips => (HEIGHT, CHIP_BORDER, CHIP_RADIUS),
+            Mode::Chips | Mode::Lamps => (HEIGHT, CHIP_BORDER, CHIP_RADIUS),
         };
         image.draw(&Shape {
             x: segment.x * scale,
@@ -525,12 +533,13 @@ pub fn render_in(
             style: cell.style,
             opacity: cell.opacity,
         });
-        if mode == Mode::Chips {
+        if mode != Mode::Circles {
             let [r, g, b] = palette.text;
             labels.push(Label {
                 x: segment.x + CHIP_PAD,
                 text: cell.text.clone(),
                 color: [r, g, b, (cell.opacity * 255.).round() as u8],
+                bold: 0,
             });
         }
     }
@@ -593,7 +602,7 @@ fn center_offset(width: f64, row: f64, scale: f64) -> f64 {
 pub fn strip_box(mode: Mode, segment: Segment) -> Segment {
     let margin = match mode {
         Mode::Circles => STRIP_DOT_MARGIN,
-        Mode::Chips => STRIP_CHIP_MARGIN,
+        Mode::Chips | Mode::Lamps => STRIP_CHIP_MARGIN,
     };
     Segment {
         x: segment.x + margin,
@@ -617,6 +626,7 @@ pub fn render_strip(
         focused: bool,
         dim: bool,
         remote: bool,
+        project: usize,
     }
     let placeholder = (!model.up)
         .then_some("Switchboard down")
@@ -628,6 +638,7 @@ pub fn render_strip(
             focused: false,
             dim: true,
             remote: false,
+            project: 0,
         }],
         None => model
             .sessions
@@ -639,17 +650,22 @@ pub fn render_strip(
                 focused: s.focused,
                 dim: s.dim,
                 remote: s.remote,
+                project: s.project,
             })
             .collect(),
     };
-    if mode == Mode::Chips && placeholder.is_none() {
+    let lamp = match mode {
+        Mode::Lamps => STRIP_LAMP + STRIP_LAMP_GAP,
+        _ => 0.,
+    };
+    if mode != Mode::Circles && placeholder.is_none() {
         let labels: Vec<String> = model
             .sessions
             .iter()
             .take(MAX_SEGMENTS)
             .map(|s| s.label.clone())
             .collect();
-        let overhead = 2. * (STRIP_CHIP_PAD + STRIP_CHIP_EDGE + STRIP_CHIP_MARGIN);
+        let overhead = 2. * (STRIP_CHIP_PAD + STRIP_CHIP_EDGE + STRIP_CHIP_MARGIN) + lamp;
         let fitted = fit_measured(&labels, label_budget(strip.width), overhead, measure);
         for (cell, text) in cells.iter_mut().zip(fitted) {
             cell.text = text;
@@ -662,6 +678,7 @@ pub fn render_strip(
         .map(|cell| match mode {
             Mode::Circles => STRIP_DOT + 2. * STRIP_DOT_MARGIN,
             Mode::Chips => chip_box(&cell.text) + 2. * STRIP_CHIP_MARGIN,
+            Mode::Lamps => chip_box(&cell.text) + lamp + 2. * STRIP_CHIP_MARGIN,
         })
         .collect();
     let (mut segments, row) = layout(&widths, 0.);
@@ -726,6 +743,51 @@ pub fn render_strip(
                     opacity * body
                 });
             }
+            Mode::Lamps => {
+                let opacity = if cell.dim { STRIP_CHIP_DIM } else { 1. };
+                let chip = chip_height(strip.font);
+                if focus {
+                    let rect = [
+                        (segment.x + STRIP_CHIP_MARGIN) * scale,
+                        ((strip.height - chip) / 2. * scale).round(),
+                        (segment.width - 2. * STRIP_CHIP_MARGIN) * scale,
+                        chip * scale,
+                    ];
+                    let line = STRIP_CHIP_EDGE * scale;
+                    image.shade(rect, STRIP_CHIP_RADIUS * scale, 0., shades.focus, |d| {
+                        cover(d, 0.) - cover(d, line)
+                    });
+                }
+                let side = STRIP_LAMP * scale;
+                let left = segment.x + STRIP_CHIP_MARGIN + STRIP_CHIP_EDGE + STRIP_CHIP_PAD;
+                let rect = [
+                    (left * scale).round(),
+                    ((image.height as f64 - side) / 2.).round(),
+                    side,
+                    side,
+                ];
+                let ring = 1.5 * scale;
+                image.shade(rect, side / 2., 0., shades.focus, |d| {
+                    let body = if cell.remote {
+                        cover(d, 0.) - cover(d, ring)
+                    } else {
+                        cover(d, 0.)
+                    };
+                    opacity * body
+                });
+                let ink = match (cell.dim, focus) {
+                    (true, _) => palette.muted.border,
+                    (false, true) => STRIP_LAMP_TEXT,
+                    (false, false) => palette.muted.focus,
+                };
+                let [r, g, b] = ink;
+                labels.push(Label {
+                    x: left + lamp,
+                    text: cell.text.clone(),
+                    color: [r, g, b, (opacity * 255.).round() as u8],
+                    bold: cell.project,
+                });
+            }
             Mode::Chips => {
                 let opacity = if cell.dim { STRIP_CHIP_DIM } else { 1. };
                 let chip = chip_height(strip.font);
@@ -762,10 +824,7 @@ pub fn render_strip(
                 image.shade(rect, radius, 0., shades.fill, |d| {
                     opacity * rest * cover(d, edge)
                 });
-                let line = match focus && quiet && !cell.remote {
-                    true => STRIP_CHIP_FOCUS_EDGE,
-                    false => STRIP_CHIP_EDGE,
-                } * scale;
+                let line = STRIP_CHIP_EDGE * scale;
                 image.shade(rect, radius, 0., edge_color, |d| {
                     let ring = cover(d, 0.) - cover(d, line);
                     let second = if cell.remote {
@@ -791,6 +850,7 @@ pub fn render_strip(
                     x: segment.x + STRIP_CHIP_MARGIN + STRIP_CHIP_EDGE + STRIP_CHIP_PAD,
                     text: cell.text.clone(),
                     color: [r, g, b, (opacity * 255.).round() as u8],
+                    bold: cell.project,
                 });
             }
         }
@@ -914,7 +974,8 @@ pub fn menu_in(
     entries.push(item(
         match mode {
             Mode::Circles => "Show chips",
-            Mode::Chips => "Show circles",
+            Mode::Chips => "Show lamps",
+            Mode::Lamps => "Show circles",
         },
         Some(Action::ToggleMode),
     ));
@@ -1066,6 +1127,7 @@ mod tests {
             remote: false,
             tooltip: format!("{label}\n{status}"),
             card: Card::default(),
+            project: 0,
         }
     }
 
@@ -1420,7 +1482,8 @@ mod tests {
     #[test]
     fn should_offer_the_other_mode_when_building_the_menu() {
         let model = up(vec![]);
-        assert!(titles(&menu(&model, Mode::Chips, None, false)).contains(&"Show circles".into()));
+        assert!(titles(&menu(&model, Mode::Chips, None, false)).contains(&"Show lamps".into()));
+        assert!(titles(&menu(&model, Mode::Lamps, None, false)).contains(&"Show circles".into()));
         let plain = titles(&menu(&model, Mode::Circles, None, false));
         assert!(plain.contains(&"Attention".into()));
         assert!(!plain.contains(&"Open dashboard".into()));
@@ -1774,7 +1837,7 @@ mod tests {
     }
 
     #[test]
-    fn should_draw_a_two_point_focus_edge_inside_the_box_when_idle_is_focused() {
+    fn should_draw_a_one_point_focus_edge_inside_the_box_when_idle_is_focused() {
         let plain = on_strip(&up(vec![session("abc", "idle", false)]), Mode::Chips);
         let focused = on_strip(&up(vec![session("abc", "idle", true)]), Mode::Chips);
         assert_eq!(plain.segments, focused.segments);
@@ -1783,8 +1846,7 @@ mod tests {
         let x = segment.x + segment.width / 2.;
         let focus = Palette::DEFAULT.idle.focus;
         assert_eq!(at(&focused, x, STRIP_CHIP_MARGIN + 0.25)[..3], focus);
-        assert_eq!(at(&focused, x, STRIP_CHIP_MARGIN + 1.25)[..3], focus);
-        assert_ne!(at(&focused, x, STRIP_CHIP_MARGIN + 2.25)[..3], focus);
+        assert_ne!(at(&focused, x, STRIP_CHIP_MARGIN + 1.25)[..3], focus);
     }
 
     #[test]
@@ -2096,25 +2158,25 @@ mod tests {
             strip(1920.),
             &chars,
         );
-        // 36 and 60 points of chips, centered in 1920
+        // 40 and 64 points of chips, centered in 1920
         let row: f64 = frame.segments.iter().map(|s| s.width).sum();
-        assert_eq!(row, 96.);
-        assert_eq!(frame.segments[0].x, 912.);
+        assert_eq!(row, 104.);
+        assert_eq!(frame.segments[0].x, 908.);
         assert_eq!(frame.segments[1].x, 948.);
         assert_eq!(
             frame.labels[0].x,
-            912. + STRIP_CHIP_MARGIN + STRIP_CHIP_EDGE + STRIP_CHIP_PAD
+            908. + STRIP_CHIP_MARGIN + STRIP_CHIP_EDGE + STRIP_CHIP_PAD
         );
         let second = frame.segments[1];
         assert_eq!(hit(&frame.segments, second.x + second.width / 2.), Some(1));
-        for x in [0., 10., 911.] {
+        for x in [0., 10., 907.] {
             assert_eq!(hit(&frame.segments, x), None, "{x}");
         }
         // the left margin is bare strip, the chip starts at the offset
         let background = opaque(Palette::DEFAULT.background);
         assert_eq!(frame.image.pixel(10, 15), background);
         assert_eq!(
-            frame.image.pixel(915, 15)[..3],
+            frame.image.pixel(911, 15)[..3],
             resting(Palette::DEFAULT.idle)
         );
         let dots = render_strip(
@@ -2184,8 +2246,8 @@ mod tests {
         );
     }
 
-    // What `unchanged_tones` drew at 25dbf46, before idle and attention edges changed.
-    const FINGERPRINT_25DBF46: u64 = 0xa155_bae7_1096_2dcc;
+    // What `unchanged_tones` draws with 10 pt chip padding.
+    const FINGERPRINT_CHIP_PAD_10: u64 = 0x87c3_1b2f_b5a0_137c;
 
     // FNV-1a over the frames' pixels.
     fn fingerprint(frames: &[Frame]) -> u64 {
@@ -2224,9 +2286,9 @@ mod tests {
     }
 
     #[test]
-    fn should_draw_working_and_muted_chips_pixel_for_pixel_as_at_25dbf46() {
+    fn should_draw_working_and_muted_chips_pixel_for_pixel_when_chips_have_10_point_padding() {
         let frames = unchanged_tones();
-        assert_eq!(fingerprint(&frames), FINGERPRINT_25DBF46);
+        assert_eq!(fingerprint(&frames), FINGERPRINT_CHIP_PAD_10);
     }
 
     #[test]

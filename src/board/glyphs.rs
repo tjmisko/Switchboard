@@ -1,18 +1,124 @@
 use super::{Image, Label};
-use fontdue::{Font, FontSettings};
-use std::{io, process::Command};
+use freetype::{Face, Library, RenderMode, face::LoadFlag};
+use std::{cell::RefCell, io, process::Command, rc::Rc};
 
-// The sans-serif font fontconfig picks, from one `fc-match` call.
-pub(super) fn load_font() -> io::Result<Font> {
-    load_matching("sans-serif")
+// A FreeType face, hinted lightly as fontconfig's hintstyle slight does.
+pub struct Font {
+    face: RefCell<Face>,
+    bold: Option<Box<Font>>,
 }
 
-// A semibold sans-serif face, or the nearest heavier one fontconfig has.
-pub(super) fn load_bold_font() -> Option<Font> {
-    load_matching("sans-serif:weight=semibold").ok()
+// A rendered glyph: its coverage, `width` pixels a row, and where its top left goes.
+pub(super) struct Glyph {
+    pub left: i64,
+    pub top: i64,
+    pub width: usize,
+    pub coverage: Vec<u8>,
 }
 
-fn load_matching(pattern: &str) -> io::Result<Font> {
+impl Font {
+    fn from_bytes(data: Vec<u8>, index: usize) -> Option<Font> {
+        let library = Library::init().ok()?;
+        let face = library
+            .new_memory_face(Rc::new(data), index as isize)
+            .ok()?;
+        Some(Font {
+            face: RefCell::new(face),
+            bold: None,
+        })
+    }
+
+    // This face, with `bold` for the leading characters a label marks bold.
+    pub(super) fn with_bold(self, bold: Option<Font>) -> Font {
+        Font {
+            bold: bold.map(Box::new),
+            ..self
+        }
+    }
+
+    fn sized(&self, px: f64) -> std::cell::RefMut<'_, Face> {
+        let face = self.face.borrow_mut();
+        let _ = face.set_char_size((px * 64.).round() as isize, 0, 72, 72);
+        face
+    }
+
+    pub(super) fn has_glyph(&self, character: char) -> bool {
+        self.face
+            .borrow()
+            .get_char_index(character as usize)
+            .is_some_and(|index| index != 0)
+    }
+
+    // The advance at `size` points, rounded to a whole point so glyphs land on
+    // whole pixels at whole scales, as Pango does when it hints.
+    pub(super) fn advance(&self, character: char, size: f64) -> f64 {
+        let face = self.sized(size);
+        if face
+            .load_char(character as usize, LoadFlag::NO_HINTING)
+            .is_err()
+        {
+            return 0.;
+        }
+        (face.glyph().linear_hori_advance() as f64 / 65536.).round()
+    }
+
+    // Ascent and descent at `px`, both positive.
+    pub(super) fn line(&self, px: f32) -> (f32, f32) {
+        let face = self.sized(f64::from(px));
+        match face.size_metrics() {
+            Some(metrics) => (
+                metrics.ascender as f32 / 64.,
+                -(metrics.descender as f32) / 64.,
+            ),
+            None => (px * 0.8, px * 0.2),
+        }
+    }
+
+    // `character` hinted at `px`, with its origin at pixel `pen` on the `baseline` row.
+    pub(super) fn glyph(&self, character: char, px: f32, pen: i64, baseline: i64) -> Option<Glyph> {
+        let face = self.sized(f64::from(px));
+        face.load_char(character as usize, LoadFlag::TARGET_LIGHT)
+            .ok()?;
+        let slot = face.glyph();
+        slot.render_glyph(RenderMode::Light).ok()?;
+        let bitmap = slot.bitmap();
+        let (width, rows, pitch) = (
+            bitmap.width().max(0) as usize,
+            bitmap.rows().max(0) as usize,
+            bitmap.pitch().unsigned_abs() as usize,
+        );
+        let buffer = bitmap.buffer();
+        let mut coverage = Vec::with_capacity(width * rows);
+        for row in 0..rows {
+            coverage.extend_from_slice(&buffer[row * pitch..row * pitch + width]);
+        }
+        Some(Glyph {
+            left: pen + i64::from(slot.bitmap_left()),
+            top: baseline - i64::from(slot.bitmap_top()),
+            width,
+            coverage,
+        })
+    }
+}
+
+// A semibold face of the same family, or the nearest heavier one fontconfig has.
+pub(super) fn load_bold_font(pattern: &str) -> Option<Font> {
+    load_font(&bold_pattern(pattern)).ok()
+}
+
+// The bold face of the same family, for the project name at the start of a label.
+pub(super) fn load_label_bold_font(pattern: &str) -> Option<Font> {
+    let family = pattern.split(':').next().unwrap_or_default();
+    load_font(&format!("{family}:weight=bold")).ok()
+}
+
+fn bold_pattern(pattern: &str) -> String {
+    let family = pattern.split(':').next().unwrap_or_default();
+    format!("{family}:weight=semibold")
+}
+
+// The font fontconfig picks for `pattern`, from one `fc-match` call.
+pub(super) fn load_font(pattern: &str) -> io::Result<Font> {
     let output = Command::new("fc-match")
         .args(["--format", "%{file}\n%{index}", pattern])
         .output()
@@ -22,19 +128,14 @@ fn load_matching(pattern: &str) -> io::Result<Font> {
     let bytes =
         std::fs::read(file).map_err(|error| io::Error::other(format!("font {file:?}: {error}")))?;
     // The high bits of a fontconfig index name a variable font instance.
-    let settings = FontSettings {
-        collection_index: index.trim().parse::<u32>().unwrap_or(0) & 0xffff,
-        ..FontSettings::default()
-    };
-    Font::from_bytes(bytes, settings)
-        .map_err(|error| io::Error::other(format!("font {file:?}: {error}")))
+    let index = index.trim().parse::<u32>().unwrap_or(0) & 0xffff;
+    Font::from_bytes(bytes, index as usize)
+        .ok_or_else(|| io::Error::other(format!("font {file:?}: not a font FreeType reads")))
 }
 
 // Width in points of `text` at `size` points. No shaping: one glyph per character.
 pub(super) fn text_width(font: &Font, text: &str, size: f64) -> f64 {
-    text.chars()
-        .map(|c| f64::from(font.metrics(c, size as f32).advance_width))
-        .sum()
+    text.chars().map(|c| font.advance(c, size)).sum()
 }
 
 // Blend glyph `coverage`, `width` pixels a row, over the image in `color`.
@@ -69,18 +170,26 @@ pub(super) fn blend(
 // Draw the labels over the image, vertically centered.
 pub(super) fn draw_labels(image: &mut Image, labels: &[Label], scale: f64, size: f64, font: &Font) {
     let px = (size * scale) as f32;
-    let Some(line) = font.horizontal_line_metrics(px) else {
-        return;
-    };
-    let baseline = ((image.height as f32 + line.ascent + line.descent) / 2.).round() as i64;
+    let (ascent, descent) = font.line(px);
+    let baseline = ((image.height as f32 + ascent - descent) / 2.).round() as i64;
     for label in labels {
         let mut pen = label.x * scale;
-        for character in label.text.chars() {
-            let (metrics, coverage) = font.rasterize(character, px);
-            let left = pen.round() as i64 + i64::from(metrics.xmin);
-            let top = baseline - i64::from(metrics.ymin) - metrics.height as i64;
-            blend(image, left, top, metrics.width, &coverage, label.color);
-            pen += f64::from(metrics.advance_width);
+        for (index, character) in label.text.chars().enumerate() {
+            let face = match &font.bold {
+                Some(bold) if index < label.bold => bold,
+                _ => font,
+            };
+            if let Some(glyph) = face.glyph(character, px, pen.round() as i64, baseline) {
+                blend(
+                    image,
+                    glyph.left,
+                    glyph.top,
+                    glyph.width,
+                    &glyph.coverage,
+                    label.color,
+                );
+            }
+            pen += font.advance(character, size) * scale;
         }
     }
 }
@@ -105,6 +214,17 @@ mod tests {
     }
 
     #[test]
+    fn should_keep_the_family_and_replace_the_weight_when_matching_the_bold_face() {
+        for (pattern, bold) in [
+            ("sans-serif", "sans-serif:weight=semibold"),
+            ("JetBrains Mono", "JetBrains Mono:weight=semibold"),
+            ("JetBrains Mono:medium", "JetBrains Mono:weight=semibold"),
+        ] {
+            assert_eq!(bold_pattern(pattern), bold);
+        }
+    }
+
+    #[test]
     fn should_clip_when_a_glyph_hangs_off_the_image() {
         let mut image = Image::new(2, 2);
         blend(&mut image, -1, -1, 2, &[255; 4], [255, 255, 255, 255]);
@@ -119,7 +239,7 @@ mod tests {
 
     #[test]
     fn should_measure_and_draw_labels_when_fontconfig_has_a_font() {
-        let font = match load_font() {
+        let font = match load_font("sans-serif") {
             Ok(font) => font,
             Err(error) => {
                 eprintln!("skipped: {error}");
@@ -134,7 +254,7 @@ mod tests {
         assert_eq!(text_width(&font, "", CHIP_FONT), 0.);
         // twice the size, twice the width
         let double = text_width(&font, "abcdefghij", 2. * CHIP_FONT);
-        assert!((double - 2. * long).abs() < 0.5, "{double} {long}");
+        assert!((double - 2. * long).abs() <= 10., "{double} {long}");
         let mut frame = render(
             &Model {
                 up: false,

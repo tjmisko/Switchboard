@@ -211,6 +211,41 @@ fn should_reject_the_board_scale_when_it_is_not_a_sensible_number() {
 }
 
 #[test]
+fn should_read_the_board_font_when_the_config_names_one() {
+    let board = switchboard::config::resolve_board;
+    assert_eq!(board(None).unwrap().font, "sans-serif");
+    for (line, font) in [
+        ("board-font Inter\n", "Inter"),
+        (
+            "board-font  JetBrains Mono:medium  # as waybar\n",
+            "JetBrains Mono:medium",
+        ),
+    ] {
+        assert_eq!(board(Some(line)).unwrap().font, font, "{line}");
+    }
+    // the daemon reads the same file and must accept the line
+    assert!(switchboard::config::resolve_terminal(Some("board-font Inter\n")).is_ok());
+}
+
+#[test]
+fn should_reject_the_board_font_when_it_is_empty_or_set_twice() {
+    let board = switchboard::config::resolve_board;
+    for (bad, expected) in [
+        (
+            "board-font\n",
+            "config line 1: board-font needs a font name",
+        ),
+        (
+            "board-font Inter\nboard-font Inter\n",
+            "config line 2: board-font is set twice",
+        ),
+    ] {
+        let error = board(Some(bad)).unwrap_err().to_string();
+        assert!(error.contains(expected), "{bad}: {error}");
+    }
+}
+
+#[test]
 fn should_read_the_board_font_size_when_the_config_sets_one_from_8_to_32() {
     let board = switchboard::config::resolve_board;
     assert_eq!(board(None).unwrap().font_size, 12.);

@@ -21,6 +21,7 @@ fn model() -> Model {
             remote: false,
             tooltip: "a\nworking".into(),
             card: Default::default(),
+            project: 0,
         }],
     }
 }
