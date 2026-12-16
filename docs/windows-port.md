@@ -1,182 +1,260 @@
 # Windows port
 
-Status: the crate compiles for Windows (`scripts/check-windows`), and every
-Windows-specific answer is a stub. Linux and macOS behave as before. The
-units below replace the stubs one file each.
+Status: the daemon, the hook and the client run on Windows. Processes, exits,
+the endpoints, the live feed, the dashboard, a Win32 desktop backend, WezTerm
+and Windows Terminal panes, an installer and a CI job are in place. Linux and
+macOS behave as before. What is not done is listed under "Not done".
 
-This note is the map: which neutral API each OS answers, which unit fills
-each stub, and the decisions that need the repository owner's review.
+This note is the map: which neutral API each OS answers, how Windows answers
+it, what was checked on a Windows host, and the decisions taken.
 
 ## Rule
 
-Unix-specific APIs (`std::os::unix`, `rustix`, `tokio::net::Unix*`,
-`tokio::signal::unix`, `/proc` paths) appear only in:
+OS-specific APIs (`std::os::unix`, `std::os::windows`, `rustix`, `windows-sys`,
+`tokio::net::Unix*`, named pipes, `/proc` paths) appear only in:
 
 - `src/sys/` (the OS boundary),
 - `src/ipc/` (the transport for the daemon's endpoints),
-- backend code that is gated to its OS: the modules `wm/x11.rs`, `mux/herdr.rs`,
-  `terminal/pty_owner.rs`, `window_context.rs`, `wm/kwin.rs` and the bar's
-  `board/{notify,wayland,x11}.rs` (Linux only), `present/subscribe_sync.rs`
-  (Unix only), and the `#[cfg(unix)]` socket calls inside `wm/hyprland.rs`,
-  `wm/i3.rs`, `wm/niri.rs`, `terminal/herdr_app.rs` and Codex's control socket
-  in `codex.rs` (their parsers compile everywhere).
+- backend code that is gated to its OS: `wm/win32.rs` and
+  `terminal/windows_terminal.rs` (Windows only), the modules `wm/x11.rs`,
+  `mux/herdr.rs`, `terminal/pty_owner.rs`, `window_context.rs`, `wm/kwin.rs` and
+  the bar's `board/{notify,wayland,x11}.rs` (Linux only),
+  `present/subscribe_sync.rs` (Unix only), and the `#[cfg(unix)]` socket calls
+  inside `wm/hyprland.rs`, `wm/i3.rs`, `wm/niri.rs`, `terminal/herdr_app.rs` and
+  Codex's control socket in `codex.rs` (their parsers compile everywhere).
 
-`mux/tmux.rs` and `terminal/kitty.rs` compile on every OS and no longer contain
-Unix APIs.
+Everything else calls neutral APIs and carries no `#[cfg]` for a process, file
+or socket fact.
 
-Known leak (W1): `codex/recovery.rs` reads `/proc/net/tcp*` and
-`/proc/<pid>/fd` directly. It compiles on Windows and finds nothing there.
-Replace it with a `sys` call when Codex recovery is ported.
+Logic that needs no Windows API lives in `sys/winlogic.rs`, `wm/winlogic.rs` and
+`ipc::pipe_name`. Those compile and are tested on every OS, so most of the
+Windows answers are checked by a Linux run too.
 
-Everything else calls neutral APIs and carries no `#[cfg]` for a process,
-file or socket fact.
+Known leak: `codex/recovery.rs` reads `/proc/net/tcp*` and `/proc/<pid>/fd`
+directly. It compiles on Windows and finds nothing there.
 
 ## Seam map
 
-| Seam | Neutral API | Unix | Windows | Unit |
-|---|---|---|---|---|
-| Hooks endpoint | `ipc::record_sender() -> RecordSender`, `RecordSender::{set_nonblocking, send}`, `ipc::send_record(&RecordSender, &[u8], &Path, Duration)` | `ipc/unix.rs`: unbound datagram socket, SO_SNDBUF 65 KiB, ENOBUFS/EAGAIN retry until the patience | stub | W2 |
-| Hooks and events receivers | `ipc::bind_datagram(&Path) -> Datagram`, `Datagram::{recv, recv_with_sender, pass_credentials}`; for tests `ipc::datagram_pair() -> (DatagramSender, Datagram)` | datagram socket, mode 0600, 4 MiB SO_RCVBUF; `SCM_CREDENTIALS` on Linux with `attention` | stub | W2 |
-| Live endpoint | `ipc::bind_live(&Path) -> LiveListener`, `LiveListener::accept() -> (LiveReader, LiveWriter)`, `ipc::live_client(&Path)`; `local` wraps them | stream socket, mode 0600, same uid only; a live daemon's socket is refused | stub | W2 |
-| Commands endpoint | `ipc::bind_commands(&Path) -> CommandListener`, `CommandListener::accept() -> CommandStream`, `CommandStream::into_split() -> (CommandReader, CommandWriter)`, `ipc::command_client(&Path) -> CommandStream` | stream socket, mode 0600 | stub | W2 |
-| Processes | `sys::{processes, stat, cmdline, cwd, environ, uid, started_ms, listening, hostname, boot_id}` | `sys/linux.rs`, `sys/macos/` | stub (empty, `None`); `hostname` real; `boot_id` zero (see below) | W1 |
-| Exits | `sys::watch_exit(pid, starttime) -> Option<ExitWatch>`, `ExitWatch::exited().await` | pidfd (Linux), kqueue (macOS) | stub (`None`); `exited()` never resolves | W1 |
-| Users | `sys::{same_user, own_uid, parent_pid}` | `sys/unix.rs`: uid comparison, getppid | stub (`None`, 0) | W1 |
-| Private files | `sys::{private_dir, private_dirs_create, private_file}` | 0700 directories, 0600 files | creates, but refuses any path not under `%LOCALAPPDATA%` or `%USERPROFILE%`; no ACL is set | W1 (owner-only DACL) |
-| File stamps | `sys::file_stamp(&Path) -> Option<FileStamp>` (identity, modified, len) | inode, mtime, length | modified and length; identity 0 | W1 |
-| Files, other | `sys::{open_nonblocking, open_own_tty, is_executable, is_socket, tty_number}` | O_NONBLOCK, O_NOCTTY + owner check, mode bits, socket type, `st_rdev` | real: plain open; no tty; executable by extension; no sockets | W1 |
-| Commands | `sys::shell_command(&str)`, `sys::spawn_group(&mut Command) -> (Child, ProcessGroup)`, `ProcessGroup::kill()`, `sys::spawn_detached`, `sys::exec` | `sh -c`, process group + SIGKILL to the group, `exec` | `cmd /C`; no group (only `kill_on_drop` of the child); `exec` Unsupported | W1 |
-| Signals | `sys::shutdown_signal().await` | SIGINT or SIGTERM | real: Ctrl+C or Ctrl+Break | W5 (service stop) |
-| Paths and secrets | `sys::{home_dir, runtime_base, random_bytes, path_bytes, path_from_bytes}` | `HOME`, none, `/dev/urandom`, exact bytes | real: `USERPROFILE`, `%LOCALAPPDATA%`, encoded bytes / lossy UTF-8; `random_bytes` stub | W1 |
-| Desktop | `wm::Wm` (`detect`, `name`, `focus_strategy`, `windows`, `active_address`, `focus`), `wm::watch_layout`, `wm::Desktop` | Hyprland, i3, X11; Accessibility | `Wm::Win32` stub: `detect()` is `None` and `available()` false, so setup and navigation report no desktop; the queries answer Unsupported | W3 |
-| Focus strategy | `nav::focus::FocusStrategy::ExactWindow` | Hyprland | Windows: one HWND, confirmed by the foreground event | W3 |
-| Hotkeys | `keys` (`switchboard keys` on macOS) | macOS only | none | W3 |
-| Panes | `terminal::wezterm` (`default_socket_dir`, `[sbw:GUI:WINDOW]` marker) | XDG_RUNTIME_DIR / `~/.local/share/wezterm` | `~/.local/share/wezterm` as on macOS; pane to window by the title marker | W4 |
-| Install and autostart | `install.sh`, `scripts/install*` | systemd user unit, launchd | none | W5 |
-| CI and smoke | `scripts/check-windows`, `.github/workflows/ci.yml`, `scripts/smoke.py` | check-linux, check-macos | check-windows only; no Windows runner | W6 |
+| Seam | Neutral API | Unix | Windows |
+|---|---|---|---|
+| Hooks and events | `ipc::record_sender`, `ipc::send_record`, `ipc::bind_datagram`, `Datagram::{recv, recv_with_sender}`, `ipc::datagram_pair` | datagram sockets, mode 0600 | an owner-only named pipe; one length-framed record per write; the receiver learns the sender's pid |
+| Commands | `ipc::bind_commands`, `ipc::command_client` | stream socket, mode 0600 | an owner-only byte pipe, one instance per client |
+| Live feed | `ipc::bind_live`, `ipc::live_client`; `local` wraps them | stream socket, same uid only | an owner-only byte pipe; a second bind is refused with `AddrInUse` |
+| Processes | `sys::{processes, stat, cmdline, cwd, environ, started_ms, listening, hostname, boot_id, program_name}` | `/proc`, sysctl and libproc | Toolhelp snapshot; creation time as `starttime`; command line from `NtQueryInformationProcess`; cwd and environment read from the process; TCP listeners from `GetExtendedTcpTable` |
+| Exits | `sys::watch_exit`, `ExitWatch::exited` | pidfd, kqueue | a wait registered on the process handle |
+| Users | `sys::{same_user, own_uid, uid, parent_pid}` | uid comparison | token SID comparison; there is no uid, so `uid` and `own_uid` are `None` |
+| Private files | `sys::{private_dir, private_dirs_create, private_file}` | 0700 and 0600 | a protected DACL that admits only the owner |
+| File stamps | `sys::file_stamp` | inode, mtime, length | file index, mtime, length |
+| Files, other | `sys::{open_nonblocking, open_own_tty, is_executable, is_socket, tty_number, tty_path}` | flags, mode bits, device numbers | plain open; executable by extension; no tty and no socket files, so those answer `None`, `false` or `Unsupported` |
+| Commands | `sys::{shell_command, spawn_group, spawn_detached, exec}` | `sh -c`, process group, `exec` | `cmd /S /C`; a Job Object; `DETACHED_PROCESS`; run, wait and exit with the code |
+| Signals | `sys::shutdown_signal` | SIGINT, SIGTERM | Ctrl+C, Ctrl+Break, console close, logoff, shutdown |
+| Paths and secrets | `sys::{home_dir, runtime_base, random_bytes, path_bytes, path_from_bytes}` | `HOME`, `/dev/urandom`, exact bytes | `USERPROFILE`, `%LOCALAPPDATA%`, `ProcessPrng`, UTF-8 |
+| Desktop | `wm::Wm`, `wm::watch_layout`, `wm::Desktop` | Hyprland, i3, X11 and others; Accessibility | `Wm::Win32`: `EnumWindows`, `SetForegroundWindow`, a `SetWinEventHook` thread |
+| Panes | `terminal::Terminal` | tty of each pane | WezTerm by `WEZTERM_PANE`; Windows Terminal by the shells it started |
+| Install and autostart | `install.sh`, `scripts/install*` | systemd user unit, launchd | `install.ps1`: a per-user logon task |
+| CI and smoke | `.github/workflows/ci.yml`, `scripts/smoke.py` | Linux job | a `windows` job; `scripts/smoke-windows.ps1` |
 
 The endpoints keep their names: `config::{hooks,events,commands}_socket()`
 still return a `PathBuf` in the runtime directory. On Windows that path only
-names the endpoint; W2 derives the pipe from it.
+names the endpoint. `ipc::pipe_name` turns it into
+`\\.\pipe\switchboard-<hash of the path>-<file stem>`.
 
-## Stub inventory
+## How Windows answers
 
-Every stub carries a `// WINDOWS-TODO(W<n>):` comment. `rg 'WINDOWS-TODO\(W'`
-lists them.
+### Process identity
 
-| Unit | Where | Count |
-|---|---|---|
-| W1 | `src/sys/windows.rs` (24), `tests/sys.rs` (1) | 25 |
-| W2 | `src/ipc/windows.rs` (11), tests that need `ipc::datagram_pair` (8, `ignore`d on Windows) | 19 |
-| W3 | `src/wm/win32.rs` (8), `src/keys.rs` (1) | 9 |
-| W4 | `src/terminal/wezterm.rs` | 2 |
-| W5 | `src/sys/windows.rs` (`shutdown_signal`); the installer has no file yet | 1 |
-| W6 | `src/codex.rs` | 2 |
+`Stat::starttime` is the process creation time as a FILETIME, an absolute
+time. The boot identity is the machine GUID with the boot counter folded in
+(`HKLM\SOFTWARE\Microsoft\Cryptography\MachineGuid` and `BootId` under
+`PrefetchParameters`); a part that cannot be read counts as zero. Both landed
+together, as decision 12 required. A process key differs across boots even if
+the boot counter is missing, because the creation time is absolute.
 
-What each unit does:
+Windows keeps the pid of a parent that has exited, and that pid may later name
+a younger process. A parent that started after its child is dropped
+(`winlogic::drop_reused_parents`).
 
-- **W1, `sys/windows.rs`.** The process table (a Toolhelp32 snapshot),
-  `starttime` as the creation time, `cwd`/`cmdline`/`environ` from the PEB,
-  `same_user` by token SID, exits by waiting on a process handle, Job Objects
-  for `spawn_group`, `CREATE_NEW_PROCESS_GROUP` for `spawn_detached`, a
-  run-and-exit `exec`, the boot identity, `BCryptGenRandom` for
-  `random_bytes`, the file index for `file_stamp`, owner-only DACLs for the
-  private files (then the `%LOCALAPPDATA%`/`%USERPROFILE%` restriction below can
-  go), and `Stat::tty` as below.
-- **W2, `ipc/windows.rs`.** Named pipes
-  `\\.\pipe\switchboard-<hash(runtime_dir)>-{hooks,events,commands}`.
-  Message-mode pipes for hooks and events, so one write stays one record and
-  the wire format is unchanged; a byte-mode pipe for commands. `record_sender()`
-  takes no endpoint, so the sender opens the pipe lazily in
-  `send(bytes, target)`. A message-mode `ReadFile` into a too-small buffer fails
-  with `ERROR_MORE_DATA`; `recv` must report that as a length greater than
-  `MAX_RECORD`, so the collector's oversize detection keeps working. Also
-  `datagram_pair` for the tests.
-  `GetNamedPipeClientProcessId` gives `recv_with_sender` its pid. Senders give
-  up after the same patience (50 ms for hooks).
-- **W3, `wm/win32.rs` and hotkeys.** `EnumWindows`, `GetForegroundWindow`,
-  `SetForegroundWindow`, and a `SetWinEventHook` thread for `watch_layout`.
-  Addresses are the HWND in hex (`0x...`). Global hotkeys through
-  `RegisterHotKey`.
-- **W4, WezTerm pane mapping.** Join WezTerm windows to their HWNDs by the
-  `[sbw:GUI:WINDOW]` title marker, and panes to agents by the pane's root
-  process.
-- **W5, install and service.** An installer and a per-user logon task; stop
-  on logoff as well as Ctrl+C.
-- **W6, CI and smoke.** A Windows runner for `cargo test`, `scripts/smoke.py`
-  on Windows, and the Codex app-server on Windows.
+A process this user may not open has `starttime` 0, and its cwd, environment
+and owner are `None`.
 
-## What is not built for Windows
+`comm` is the executable's name in lower case without `.exe`, so `Claude.exe`
+is `claude`. `sys::program_name` does the same for `argv[0]`.
 
-- The `attention` and `bar` features are Linux and macOS features. Windows
-  needs neither; `scripts/check-windows` checks the default features only.
-- Tests that need Unix (sockets, a pty, `sh`, tmux, `/proc`, signals) are
-  compiled only on Unix: some files carry `#![cfg(unix)]`, single tests
-  `#[cfg(unix)]`. `tests/common/unix.rs` holds the Unix-only helpers. Porting
-  them belongs to W6. Portable tests are not hidden: one that a stub makes fail
-  is `#[cfg_attr(windows, ignore = "WINDOWS-TODO(...)")]`, so it shows as ignored.
-  The collector tests run on `ipc::datagram_pair`; the remaining tests that
-  bind raw Unix sockets (`activity`, `hook`, `datagram`, `history_off_daemon`,
-  `readers`, `report_daemon`, `live_socket`, the fake Hyprland/i3/herdr compositors,
-  `window_context_start`, `codex_recovery`, `tmux`) still use Unix types and stay
-  Unix-only.
+### The tty stand-in
 
-## Decisions for review
+ConPTY has no tty. `Stat::tty` carries the pid of the pane's root process: the
+process itself or its nearest ancestor whose parent opens panes
+(`winlogic::pane_roots`). A parent opens panes when it is a known terminal
+(`wezterm-gui`, `wezterm-mux-server`, `windowsterminal`, `alacritty`) or has a
+console host (`conhost`, `openconsole`) among its children, which is how any
+program that hosts a pseudo-console looks, an editor's terminal included.
 
-Proposed defaults by the port owner, pending the repository owner's review:
+In a classic console window the console host belongs to the shell, so each
+program the shell starts is its own root. A program started straight into its
+own console is its own root too.
 
-1. **IPC is named pipes.** Message-mode pipes replace the datagram sockets
-   for hooks and events; a byte-mode pipe serves commands.
+### Transport
+
+Every pipe is created with a security descriptor that names this user as owner
+and admits no one else, and rejects remote clients. The first instance of a
+name is exclusive, so a second daemon fails at bind. A client checks that the
+pipe it opened is owned by this user before it writes, so another user who
+made the pipe first receives nothing.
+
+Records are framed as a 4-byte little-endian length and the bytes, sent in one
+write. This replaces the message-mode pipe that decision 1 proposed: Tokio
+reads a pipe in 4 KiB pieces and does not report where a message ends, so a
+64 KiB record could not be kept whole. The frame also shows a record cut short
+by a sender that died; it is dropped. The bytes of a record are unchanged.
+
+The pipe's buffer holds a whole frame, so a sender's write does not wait for
+the reader. A sender that finds every instance busy retries until its patience
+ends (50 ms for a hook) and then gives up, as with a full socket queue.
+
+### Desktop
+
+`Wm::detect()` is always `Wm::Win32`. A window's address is its HWND in hex. The
+list holds visible top-level windows with no owner that are not tool windows
+and not cloaked by their app. A window on another virtual desktop is cloaked by
+the shell; it is listed under workspace 2, and the current desktop is 1.
+
+Focus restores a minimized window, sends an empty mouse input so Windows lets
+this process take the foreground, and calls `SetForegroundWindow`.
+
+### Panes
+
+WezTerm reports no tty on Windows. The daemon reads `WEZTERM_PANE` from each
+child of the GUI that is a pane root and joins the pane to it
+(`terminal::wezterm_pane_roots`). The Lua module publishes panes without a tty
+on Windows and writes under `%LOCALAPPDATA%\switchboard`. Windows are joined by
+the `[sbw:GUI:WINDOW]` title marker, as elsewhere.
+
+Windows Terminal has no interface that lists its tabs or picks one. A pane is
+each shell it started, and reaching a pane raises the whole window. One process
+serves every Windows Terminal window, so with more than one window open a pane
+cannot be placed and gets no route.
+
+## Checked on a Windows host
+
+Windows 11, x86_64, MSVC toolchain, through the build fleet.
+
+- `cargo build --all-targets` and `cargo test --no-fail-fast`.
+- `tests/sys.rs`: the process table, own cwd, command line and environment, a
+  child with spaces, quotes and non-ASCII in its directory, arguments and
+  environment, exit watches, a process that may not be opened (pid 4), a pid
+  that does not exist, owner-only files and directories (checked with
+  `icacls`), Job Object kill of a command and what it started, `exec`.
+- `tests/ipc.rs`: records whole and in order, a 64 KiB record, an oversize
+  record, 8 senders at once, a sender that disconnects mid-record, a silent
+  sender, long and non-ASCII endpoint paths, the pipe's access rules, commands
+  from 16 clients at once, a client that leaves, the live feed.
+- `tests/hook.rs`: the hook binary sending through a pipe.
+- `tests/live_socket.rs`: the live feed and its fall back to the file.
+- `tests/install_ps1.rs`: the installer against a scratch prefix and settings
+  file, and a logon task under a test name.
+- `scripts/smoke-windows.ps1`: daemon start, the lock, a hook from a process
+  named `claude`, discovery, the client, the feed file, the bar, the dashboard,
+  `setup --check`, replay after a restart, and the session ending when the
+  process exits.
+
+Not checked live, because build jobs run in a session with no desktop:
+
+- that `SetForegroundWindow` moves the focus, and that foreground and layout
+  events arrive. The list, the address format and the filter are tested with
+  fakes in `wm/winlogic.rs`.
+- WezTerm and Windows Terminal against a running GUI. The pane mapping is
+  tested with fakes (`tests/wezterm_roots.rs`, `terminal/windows_terminal.rs`).
+  That WezTerm sets `WEZTERM_PANE` in a pane's root process on Windows, and
+  that the shell is a direct child of `WindowsTerminal.exe`, are assumptions.
+
+## Tests that do not run on Windows
+
+A test that cannot run on Windows is `#[cfg_attr(windows, ignore = "reason")]`,
+so the run prints it as ignored with its reason. A file that cannot compile
+there is `#![cfg(unix)]` or gated to its OS.
+
+| Reason | Where |
+|---|---|
+| The fixture names panes by Unix tty devices | `seams`, `tmux`, `nav`, `focus_strategy`, `macos_nav`, 4 in `applescript` |
+| The fixture paths are Unix absolute paths | `names`, `names_agent`, `pricing_route`, `task_sources`, `web_payloads`; `tests/windows_paths.rs` covers the same code with Windows paths |
+| The command in the test is sh syntax | `summary`, `pi_session` |
+| The stand-in program is a shell script | 3 in `applescript`; the files `kitty_path`, `seams_path`, `waybar_actions`, `codex_proxy` |
+| Needs a pty, signals or a raw Unix socket | the files `history_off_daemon`, `report_daemon`, `suspend`, `datagram`, `focus_token`; the Unix-only tests in `sys`, `hook`, `journal`, `custom`, `remote`, `activity` |
+| Windows has no terminal device, no zombies, no control characters in file names | 1 each in `announce`, `report`, `workflows` |
+| The helper reads pids from sh | 2 in `query_cli` |
+| `install-hooks.sh` is the Unix installer | 2 in `wezterm` |
+| Linux or macOS backends | files gated to `target_os` |
+
+## Not done
+
+- **Hotkeys.** `keys` has no Windows arm (`RegisterHotKey`).
+- **Codex app-server.** The stdio proxy is tried (decision 10); the control
+  endpoint and recovery (`codex/recovery.rs`) are not ported.
+- **A release for Windows.** `release.yml` builds no Windows archive, so
+  `install.ps1` installs from a directory of built binaries.
+- **Windows Terminal tabs.** The window is raised; the tab is not chosen.
+- **Virtual desktops.** Windows on other desktops share workspace 2.
+- **Path case.** Project names and billing directories match by component and
+  either separator, but the case must match.
+- **Claude Code started by Node.** `comm` is then `node`, and `argv[0]` does
+  not name the harness, so the process is found only through its hooks.
+- **Shell tool detection.** `Harness::tool_runner` knows Unix shells by name.
+
+## Decisions
+
+Proposed by the port owner as 1 to 6 and taken as proposed, except where noted:
+
+1. **IPC is named pipes.** Changed in one respect: records are length-framed on
+   a byte pipe, not message-mode. See "Transport".
 2. **Window focus is a real Win32 backend**, not a no-op.
-3. **Pane identity on Windows.** ConPTY has no tty, so `Stat::tty` carries the
-   pid of the pane's root process: the ancestor whose parent is the terminal
-   GUI. Unverified against WezTerm's Windows Lua API.
-4. **Process groups are Job Objects.**
+3. **Pane identity on Windows** is the pid of the pane's root process. See "The
+   tty stand-in".
+4. **Process groups are Job Objects.** The command starts suspended and runs
+   once it is in the job, through `NtResumeProcess`, so nothing it starts can
+   escape. `ProcessGroup::kill` ends the job; dropping the group does not, as
+   on Unix.
 5. **Autostart is a per-user logon task** in the interactive session, not a
-   service: focus and hotkeys need the user's desktop.
-6. **Private files are refused outside the user's profile.** No ACL is set
-   yet (W1), so `sys::{private_dir, private_dirs_create, private_file}` accept
-   only a path under `%LOCALAPPDATA%` or `%USERPROFILE%`, whose inherited ACLs
-   admit this user, SYSTEM and administrators, and fail with `PermissionDenied`
-   otherwise. `config::runtime_dir` honours `SWITCHBOARD_RUNTIME_DIR`,
-   `XDG_RUNTIME_DIR` and `XDG_STATE_HOME`, so on Windows pointing one at a shared
-   directory makes the daemon refuse to start rather than put the focus token
-   or summaries there. The check is lexical (case-insensitive, no `..`); it does
-   not resolve junctions or symlinks. W1 replaces it with an owner-only DACL.
+   service: focus and window events need the user's desktop. PowerShell starts
+   the daemon with no window and appends its output to
+   `.local\state\switchboard\daemon.log`.
+6. **Private files get an owner-only DACL.** The earlier rule that refused any
+   path outside the profile is gone. A volume that cannot hold a DACL makes the
+   daemon fail at start instead of keeping secrets there.
 
-Decisions made in P0:
+Decided earlier, unchanged:
 
-7. **The runtime directory is `%LOCALAPPDATA%\switchboard`.** `runtime_base()`
-   returns `%LOCALAPPDATA%`, and `config::runtime_dir()` appends `switchboard`,
-   the same way macOS lands in `~/Library/Caches/switchboard`.
+7. **The runtime directory is `%LOCALAPPDATA%\switchboard`.**
 8. **Home is `%USERPROFILE%`**, so the state, config and harness paths keep
    their Unix layout under it (`~/.local/state/switchboard`, `~/.config`,
    `~/.claude`, `~/.codex`).
-9. **`shell_command` runs `cmd /C`** for the summary command. Confirm, or pick
-   PowerShell.
+9. **`shell_command` runs `cmd /S /C "COMMAND"`** for the summary command. `/S`
+   makes cmd strip only the outer quotes.
 10. **Codex on Windows uses the stdio proxy** (`codex app-server proxy`, or
-    `SWITCHBOARD_CODEX`) whenever a Codex session is live, since there is no
-    control socket. Recovery still needs the control endpoint (W6).
-11. **Paths on the wire.** Unix keeps the exact bytes, so the journal is
-    unchanged. Windows writes the encoded bytes (UTF-8 for any valid path) and
+    `SWITCHBOARD_CODEX`) whenever a Codex session is live.
+11. **Paths on the wire.** Unix keeps the exact bytes. Windows writes UTF-8 and
     decodes lossily; a journal does not move between OSes.
-12. **The boot identity is zero** on Windows until W1, so process keys are
-    still well-formed. Constraint for W1: ingest's `key.boot != boot_id()`
-    check no longer tells reboots apart with a constant, so on Windows
-    `Stat::starttime` must be the absolute process creation time (FILETIME),
-    which differs across boots, or the real boot id must land in the same
-    change. Neither may land alone.
-13. **`FocusStrategy::ExactWindow` is shared** by Hyprland and Windows rather
-    than a new variant: both focus one window and confirm by the active-window
-    event.
-14. **The commands client splits its stream** into a reader and a writer, as
-    the server already did, so both ends use the same `ipc` types; the bytes
-    on the wire are the same.
-15. **`switchboard activity` sends through `ipc::record_sender`**, so its
-    socket now also gets the larger send buffer the hook uses. The record is
-    small; nothing else changes.
-16. **`announce::write_to` takes `&Path`** instead of `&PathBuf`; callers with
-    a `PathBuf` are unchanged.
+12. **Boot identity and creation time land together.** Done.
+13. **`FocusStrategy::ExactWindow` is shared** by Hyprland and Windows.
+14. **The commands client splits its stream** into a reader and a writer.
+15. **`switchboard activity` sends through `ipc::record_sender`.**
+16. **`announce::write_to` takes `&Path`.**
+
+Decided in this work:
+
+17. **A second bind is refused on every Windows endpoint.** Unix replaces a
+    stale socket file; a pipe has no stale file, so an existing name means a
+    live daemon.
+18. **`watch_exit` refuses a process that has already exited.** Windows keeps
+    such a process openable while anyone holds a handle to it.
+19. **A single `stat` reads creation times for the process's ancestors only.**
+    The hook calls it for each ancestor, and a time costs one open per process.
+20. **`setup --check` counts daemons through the process table** where there is
+    no uid, and through `ps` elsewhere.
+21. **The hook command in `settings.json` is an absolute path with forward
+    slashes**, quoted only when it holds a space, so it runs under Git Bash,
+    cmd and PowerShell.
+22. **`windows-sys` is the only new dependency**, already in the tree through
+    Tokio.
 
 ## Checking from Linux
 
@@ -186,8 +264,14 @@ scripts/check-windows
 ```
 
 `scripts/release-check` runs it when the target is installed and skips it with
-a warning otherwise.
+a warning otherwise. The script stubs the C compiler, as `check-macos` does, so
+the bundled SQLite build script passes without MinGW. It type-checks and lints;
+it does not link or run.
 
-The script stubs the C compiler, as `check-macos` does, so the bundled
-SQLite build script passes without MinGW. The MSVC target does not work
-from Linux for the same build script.
+On a Windows host:
+
+```sh
+cargo test --no-fail-fast
+cargo build --bins
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\smoke-windows.ps1
+```
