@@ -177,8 +177,27 @@ struct Watch {
     active: tokio::sync::watch::Sender<Option<String>>,
 }
 
-// A WinEvent callback takes no context, so the one watcher lives here.
-static WATCH: std::sync::OnceLock<Watch> = std::sync::OnceLock::new();
+// A WinEvent callback takes no context, so the watcher lives here. A later
+// watch_layout call takes the place of an earlier one.
+static WATCH: std::sync::Mutex<Option<Watch>> = std::sync::Mutex::new(None);
+static PUMPING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn with_watch(f: impl FnOnce(&Watch)) {
+    let watch = WATCH
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(watch) = watch.as_ref() {
+        f(watch);
+    }
+}
+
+// Returns the watcher it replaced, if any.
+fn set_watch(watch: Watch) -> Option<Watch> {
+    let mut slot = WATCH
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    slot.replace(watch)
+}
 
 unsafe extern "system" fn on_event(
     _hook: HWINEVENTHOOK,
@@ -189,13 +208,9 @@ unsafe extern "system" fn on_event(
     _thread: u32,
     _time: u32,
 ) {
-    let Some(watch) = WATCH.get() else {
-        return;
-    };
     if event == EVENT_SYSTEM_FOREGROUND {
-        watch
-            .active
-            .send_replace(foreground().map(winlogic::address));
+        let active = foreground().map(winlogic::address);
+        with_watch(|watch| drop(watch.active.send_replace(active)));
         return;
     }
     // Only a top-level window changes the layout; controls show and hide all the time.
@@ -204,7 +219,7 @@ unsafe extern "system" fn on_event(
         && !window.is_null()
         && unsafe { GetAncestor(window, GA_ROOT) } == window;
     if top_level {
-        watch.changed.notify_one();
+        with_watch(|watch| watch.changed.notify_one());
     }
 }
 
@@ -237,13 +252,18 @@ pub async fn watch_layout(
 ) {
     desktop.send_replace(Wm::detect());
     active.send_replace(foreground().map(winlogic::address));
-    if WATCH.set(Watch { changed, active }).is_ok() {
-        let spawned = std::thread::Builder::new()
-            .name("window-events".into())
-            .spawn(pump_events);
-        if let Err(error) = spawned {
-            eprintln!("switchboard: window events are not watched: {error}");
-        }
+    if set_watch(Watch { changed, active }).is_some() {
+        eprintln!("switchboard: window events now go to the latest watcher");
+    }
+    if PUMPING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        std::future::pending::<()>().await;
+    }
+    let spawned = std::thread::Builder::new()
+        .name("window-events".into())
+        .spawn(pump_events);
+    if let Err(error) = spawned {
+        PUMPING.store(false, std::sync::atomic::Ordering::SeqCst);
+        eprintln!("switchboard: window events are not watched: {error}");
     }
     std::future::pending::<()>().await;
 }
@@ -274,4 +294,47 @@ pub fn run_hotkeys(hotkeys: &[(u32, u32)], pressed: impl Fn(usize)) -> io::Resul
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    fn watcher() -> (
+        Watch,
+        Arc<tokio::sync::Notify>,
+        tokio::sync::watch::Receiver<Option<String>>,
+    ) {
+        let changed = Arc::new(tokio::sync::Notify::new());
+        let (active, seen) = tokio::sync::watch::channel(None);
+        let watch = Watch {
+            changed: changed.clone(),
+            active,
+        };
+        (watch, changed, seen)
+    }
+
+    #[tokio::test]
+    async fn should_send_events_to_the_latest_watcher_when_a_second_one_is_set() {
+        let (first, first_changed, first_seen) = watcher();
+        let (second, second_changed, second_seen) = watcher();
+        set_watch(first);
+        assert!(set_watch(second).is_some());
+        with_watch(|watch| watch.changed.notify_one());
+        with_watch(|watch| drop(watch.active.send_replace(Some("0x1".into()))));
+        let wait = Duration::from_millis(100);
+        assert!(
+            tokio::time::timeout(wait, second_changed.notified())
+                .await
+                .is_ok()
+        );
+        assert!(
+            tokio::time::timeout(wait, first_changed.notified())
+                .await
+                .is_err()
+        );
+        assert_eq!(second_seen.borrow().as_deref(), Some("0x1"));
+        assert_eq!(*first_seen.borrow(), None);
+    }
 }
