@@ -33,8 +33,7 @@ const PIPE_STEM_MAX: usize = 32;
 /// `\\.\pipe\switchboard-<hash of the path>-<file stem>`. The hash ignores
 /// case and the separator used, as Windows paths do. The stem is only there to
 /// be read; it is cut and cleaned so that any path gives a valid, short name.
-#[cfg_attr(not(windows), allow(dead_code))]
-pub(crate) fn pipe_name(path: &std::path::Path) -> String {
+pub fn pipe_name(path: &std::path::Path) -> String {
     let text = path.to_string_lossy().to_lowercase().replace('/', "\\");
     // FNV-1a, 64 bits.
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
