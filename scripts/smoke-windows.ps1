@@ -44,6 +44,8 @@ function Wait-For([string]$What, [scriptblock]$Check) {
 
 # Runs the client and returns its output, or $null when it fails.
 function Client([string[]]$Words) {
+    # With 'Stop', Windows PowerShell turns a program's stderr into an error.
+    $ErrorActionPreference = 'Continue'
     $output = & $daemon @Words 2>$null
     if ($LASTEXITCODE -ne 0) {
         return $null
@@ -125,7 +127,9 @@ try {
     Say "dashboard answers on port ${port}: /api/live lists the session, / is $($page.Content.Length) bytes"
 
     Say 'setup --check:'
-    & $daemon setup --check | ForEach-Object { Write-Host "  $_" }
+    $ErrorActionPreference = 'Continue'
+    & $daemon setup --check 2>&1 | ForEach-Object { Write-Host "  $_" }
+    $ErrorActionPreference = 'Stop'
 
     # A killed daemon leaves its journal; the next one replays it.
     Stop-Process -Id $first.Id -Force
@@ -155,6 +159,7 @@ catch {
     exit 1
 }
 finally {
+    $ErrorActionPreference = 'Continue'
     foreach ($process in $started) {
         if (-not $process.HasExited) {
             & taskkill /T /F /PID $process.Id 2>&1 | Out-Null
