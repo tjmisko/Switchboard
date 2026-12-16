@@ -142,7 +142,8 @@ cannot be placed and gets no route.
 
 ## Checked on a Windows host
 
-Windows 11, x86_64, MSVC toolchain, through the build fleet.
+A Windows host, x86_64, MSVC toolchain, through the build fleet, and GitHub's
+`windows-latest` runner.
 
 - `cargo build --all-targets` and `cargo test --no-fail-fast`.
 - `tests/sys.rs`: the process table, own cwd, command line and environment, a
@@ -199,6 +200,10 @@ there is `#![cfg(unix)]` or gated to its OS.
   `install.ps1` installs from a directory of built binaries.
 - **Windows Terminal tabs.** The window is raised; the tab is not chosen.
 - **Virtual desktops.** Windows on other desktops share workspace 2.
+- **A graceful stop.** The daemon stops cleanly on Ctrl+C, Ctrl+Break, console
+  close, logoff and shutdown. The installer and the task stop it by ending the
+  process, which can lose the last second of history, since the history thread
+  writes about a second behind.
 - **Path case.** Project names and billing directories match by component and
   either separator, but the case must match.
 - **Claude Code started by Node.** `comm` is then `node`, and `argv[0]` does

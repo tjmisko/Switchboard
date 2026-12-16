@@ -131,7 +131,9 @@ try {
     & $daemon setup --check 2>&1 | ForEach-Object { Write-Host "  $_" }
     $ErrorActionPreference = 'Stop'
 
-    # A killed daemon leaves its journal; the next one replays it.
+    # A killed daemon leaves its journal; the next one replays it. The history
+    # thread writes about a second behind, and a kill gives it no time to finish.
+    Start-Sleep -Seconds 3
     Stop-Process -Id $first.Id -Force
     $null = $first.WaitForExit(5000)
     $next = Start-Daemon
