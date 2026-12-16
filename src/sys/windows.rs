@@ -24,7 +24,7 @@ use windows_sys::Wdk::System::Threading::{
 use windows_sys::Win32::{
     Foundation::{
         CloseHandle, ERROR_ALREADY_EXISTS, ERROR_INSUFFICIENT_BUFFER, FILETIME, GENERIC_WRITE,
-        HANDLE, INVALID_HANDLE_VALUE, LocalFree, UNICODE_STRING,
+        HANDLE, INVALID_HANDLE_VALUE, LocalFree, UNICODE_STRING, WAIT_OBJECT_0,
     },
     NetworkManagement::IpHelper::{GetExtendedTcpTable, TCP_TABLE_OWNER_PID_LISTENER},
     Security::{
@@ -59,7 +59,7 @@ use windows_sys::Win32::{
             GetCurrentProcess, GetCurrentThread, GetProcessTimes, INFINITE, OpenProcess,
             OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
             PROCESS_VM_READ, RegisterWaitForSingleObject, SetThreadPriority,
-            THREAD_PRIORITY_LOWEST, UnregisterWaitEx, WT_EXECUTEONLYONCE,
+            THREAD_PRIORITY_LOWEST, UnregisterWaitEx, WT_EXECUTEONLYONCE, WaitForSingleObject,
         },
     },
 };
@@ -825,12 +825,16 @@ unsafe extern "system" fn exit_seen(context: *mut c_void, _timed_out: bool) {
     let _ = sender.send(true);
 }
 
-/// Watch a process for exit. None when the process is gone, was not created at
-/// `starttime`, or may not be opened.
+/// Watch a process for exit. None when the process has exited, was not created
+/// at `starttime`, or may not be opened.
 pub fn watch_exit(pid: i32, starttime: u64) -> Option<ExitWatch> {
     let process = open_process(pid, PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION)?;
     // Mismatch means a new process has replaced the one we meant to watch on this pid
     if creation_time(process.0)? != starttime {
+        return None;
+    }
+    // A process that has exited stays openable while anyone holds a handle to it.
+    if unsafe { WaitForSingleObject(process.0, 0) } == WAIT_OBJECT_0 {
         return None;
     }
     let (sender, done) = tokio::sync::watch::channel(false);

@@ -221,8 +221,6 @@ async fn should_fail_to_connect_when_no_daemon_serves_commands() {
 async fn should_refuse_a_second_live_endpoint_when_one_is_being_served() {
     let path = dir("live").join("live.sock");
     let first = ipc::bind_live(&path).unwrap();
-    let error = ipc::bind_live(&path).err().unwrap();
-    assert_eq!(error.kind(), std::io::ErrorKind::AddrInUse, "{error}");
     let client = tokio::spawn({
         let path = path.clone();
         async move { ipc::live_client(&path).await.unwrap() }
@@ -237,6 +235,8 @@ async fn should_refuse_a_second_live_endpoint_when_one_is_being_served() {
         .expect("a line in time")
         .unwrap();
     assert_eq!(line, "{\"version\":1}\n");
+    let error = ipc::bind_live(&path).err().unwrap();
+    assert_eq!(error.kind(), std::io::ErrorKind::AddrInUse, "{error}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

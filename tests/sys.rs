@@ -566,13 +566,18 @@ mod windows {
     fn assert_owner_only(path: &std::path::Path) {
         let listing = icacls(path);
         let user = std::env::var("USERNAME").unwrap();
+        // A directory lists the entry twice: for itself and for what it will hold.
         let entries: Vec<&str> = listing.lines().filter(|line| line.contains(":(")).collect();
-        assert_eq!(entries.len(), 1, "{listing}");
-        assert!(
-            entries[0].to_lowercase().contains(&user.to_lowercase()),
-            "{listing}"
-        );
-        assert!(entries[0].contains("(F)"), "{listing}");
+        assert!(!entries.is_empty(), "{listing}");
+        for entry in entries {
+            assert!(
+                entry
+                    .to_lowercase()
+                    .contains(&format!("\\{}:(", user.to_lowercase())),
+                "{listing}"
+            );
+            assert!(entry.contains("(F)"), "{listing}");
+        }
     }
 
     #[test]
@@ -737,17 +742,14 @@ mod windows {
     }
 
     #[tokio::test]
-    async fn should_fire_at_once_when_the_watched_process_has_exited_but_is_still_held() {
+    async fn should_refuse_a_watch_when_the_process_has_exited_but_is_still_held() {
         let mut child = sleeper();
         let pid = child.id() as i32;
         let starttime = sys::stat(pid).unwrap().unwrap().starttime;
         child.kill().unwrap();
         child.wait().unwrap();
-        let Some(watch) = sys::watch_exit(pid, starttime) else {
-            return;
-        };
-        let ready = tokio::time::timeout(Duration::from_secs(1), watch.exited()).await;
-        assert!(ready.is_ok_and(|ready| ready.is_ok()));
+        // `child` still holds a handle, so the pid can be opened.
+        assert!(sys::watch_exit(pid, starttime).is_none());
     }
 
     #[tokio::test]
