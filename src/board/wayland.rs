@@ -7,7 +7,7 @@ use super::{
     glyphs::{
         Font, blend, draw_labels, load_bold_font, load_font, load_label_bold_font, text_width,
     },
-    hit, render_strip, strip_box, wire,
+    hit, render_strip, strip_box, strip_hidden, wire,
 };
 use crate::bar::{
     card::{Card, Ink, Part},
@@ -1018,6 +1018,10 @@ impl Bar {
         let Some(frame) = &self.frame else {
             return;
         };
+        if strip_hidden(&frame.model) {
+            self.hide(index);
+            return;
+        }
         let panel = &mut self.panels[index];
         let asked = (0, strip_height(self.zoom, self.font_size));
         if asked != panel.asked {
@@ -1058,6 +1062,34 @@ impl Bar {
             panel.layer.commit();
         }
         panel.shown = Some(drawn);
+    }
+
+    // Unmap the panel; the next present asks for a configure again.
+    fn hide(&mut self, index: usize) {
+        let panel = &mut self.panels[index];
+        if panel.asked == (0, 0) {
+            return;
+        }
+        panel.asked = (0, 0);
+        panel.waiting = false;
+        panel.shown = None;
+        let surface = panel.layer.wl_surface().clone();
+        surface.attach(None, 0, 0);
+        surface.commit();
+        if self
+            .open
+            .as_ref()
+            .is_some_and(|open| open.parent == surface)
+        {
+            self.open = None;
+        }
+        if self
+            .hover
+            .as_ref()
+            .is_some_and(|(under, _)| *under == surface)
+        {
+            self.hover = None;
+        }
     }
 
     fn rescale(&mut self, index: usize, scale: Scale) {
