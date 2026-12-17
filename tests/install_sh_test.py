@@ -605,6 +605,69 @@ class InstallShTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn(f"then run: {self.local}/bin/switchboard setup --check", result.stderr)
 
+    # An earlier install, laid out as scripts/install leaves it.
+    def installed(self, version):
+        root = self.local / "share/switchboard"
+        release = root / "releases" / version
+        release.mkdir(parents=True)
+        path = release / "switchboard"
+        path.write_text(f'#!/bin/sh\n[ "$1" = --version ] && echo "switchboard {version}"\n')
+        path.chmod(0o755)
+        os.symlink(f"releases/{version}", root / "current")
+        (self.local / "bin").mkdir(parents=True)
+        os.symlink(root / "current/switchboard", self.local / "bin/switchboard")
+
+    def test_should_install_nothing_when_given_update_and_the_release_is_installed(self):
+        self.release()
+        self.installed(FULL)
+        result = self.run_script("--update")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"already up to date ({REVISION})", result.stdout)
+        self.assertEqual(os.readlink(self.local / "share/switchboard/current"), f"releases/{FULL}")
+        self.assertEqual(sorted(p.name for p in (self.local / "share/switchboard/releases").iterdir()), [FULL])
+        self.assertNotIn("setup", self.calls())
+        self.assertEqual(self.leftovers(), [])
+
+    @needs_flock
+    def test_should_install_without_offering_hooks_when_given_update_and_the_release_is_newer(self):
+        self.release()
+        self.harnesses()
+        self.installed(f"{VERSION}+0000000")
+        result = self.run_script("--update")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(os.readlink(self.local / "share/switchboard/current"), f"releases/{FULL}")
+        self.assertNotIn("hooks", result.stdout)
+        self.assertEqual(json.loads((self.home / ".claude/settings.json").read_text()), {"x": 1})
+        self.assertIn("switchboard setup --check", self.calls())
+
+    @needs_flock
+    def test_should_install_when_given_update_and_nothing_is_installed(self):
+        self.release()
+        result = self.run_script("--update")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(os.readlink(self.local / "share/switchboard/current"), f"releases/{FULL}")
+
+    @needs_flock
+    def test_should_install_when_given_update_and_the_installed_version_has_no_revision(self):
+        self.release()
+        self.installed(VERSION)
+        result = self.run_script("--update")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(os.readlink(self.local / "share/switchboard/current"), f"releases/{FULL}")
+
+    @needs_flock
+    def test_should_not_open_the_dashboard_when_given_update_on_darwin_with_a_desktop_login(self):
+        self.release(target="aarch64-apple-darwin")
+        self.platform("Darwin", "arm64")
+        self.daemon_runs()
+        self.stub("launchctl", f'echo "launchctl $*" >> {self.log}\nexit 0')
+        self.stub("open", f'echo "open $*" >> {self.log}')
+        self.installed(f"{VERSION}+0000000")
+        result = self.run_script("--update")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Dashboard: http://127.0.0.1:8788", result.stdout)
+        self.assertNotIn("open http", self.calls())
+
     def test_should_not_run_the_setup_check_when_given_dry_run(self):
         self.release()
         result = self.run_script("--no-hooks", "--dry-run")
