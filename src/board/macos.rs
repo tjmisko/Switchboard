@@ -735,6 +735,7 @@ mod tests {
                     remote: false,
                     tooltip: String::new(),
                     card: crate::bar::card::Card::default(),
+                    project: 0,
                 }],
             },
             Mode::Chips,
