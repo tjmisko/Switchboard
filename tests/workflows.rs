@@ -158,7 +158,7 @@ fn should_track_live_worker_and_journal_completion_without_another_transcript_wr
     f.write(
         &transcript,
         &format!(
-            "{{\"timestamp\":{}}}\n{{\"timestamp\":{}}}\n",
+            "{{\"type\":\"user\",\"timestamp\":{},\"message\":{{\"content\":\"go\"}}}}\n{{\"type\":\"assistant\",\"timestamp\":{},\"message\":{{\"stop_reason\":\"tool_use\",\"content\":[]}}}}\n",
             ms(20),
             ms(25)
         ),
@@ -529,4 +529,131 @@ fn should_prefer_real_activity_when_transcripts_advance_past_the_heartbeat() {
         run_activity(2_000_000, Some(1_500_000), 2_010_000),
         2_000_000
     );
+}
+
+fn copied_prompt(at: i64) -> String {
+    format!(
+        "{{\"type\":\"attachment\",\"isSidechain\":true,\"timestamp\":{at},\"attachment\":{{\"type\":\"queued_command\",\"prompt\":\"start the run\",\"forwardedIntent\":{{\"source\":\"unattributed\"}}}}}}\n"
+    )
+}
+
+fn line(kind: &str, at: i64, message: &str) -> String {
+    format!("{{\"type\":\"{kind}\",\"timestamp\":{at},\"message\":{message}}}\n")
+}
+
+fn live_workers(f: &Fixture, scanner: &mut Scanner, at: i64) -> Vec<ChildObservation> {
+    scanner
+        .scan(&f.dir, &f.targets, at)
+        .into_iter()
+        .filter_map(|e| match e.kind {
+            EventKind::WorkerObserved { child, .. } => Some(child),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn should_start_a_live_worker_at_its_task_when_its_transcript_begins_with_copied_coordinator_prompts()
+ {
+    let mut f = Fixture::new("live-copied");
+    let mut scanner = Scanner::default();
+    scanner.scan(&f.dir, &f.targets, ms(5));
+    scanner.take_backfills();
+    f.journal(
+        RUN,
+        "{\"type\":\"started\",\"agentId\":\"worker\",\"label\":\"rewrite:x\",\"phase\":\"Rewrite\"}\n",
+        10,
+    );
+    let body = copied_prompt(ms(1))
+        + &copied_prompt(ms(3))
+        + &line("user", ms(2000), "{\"content\":\"go\"}")
+        + &line(
+            "assistant",
+            ms(2010),
+            "{\"stop_reason\":\"tool_use\",\"content\":[]}",
+        );
+    f.write(&f.run_dir(RUN).join("agent-worker.jsonl"), &body, 2010);
+    for event in scanner.workflows(&f.dir, &f.targets, ms(2010)) {
+        f.board.apply(event);
+    }
+    let found = live_workers(&f, &mut scanner, ms(2010));
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].start, ms(2000));
+    assert_eq!(found[0].end, None);
+}
+
+#[test]
+fn should_split_a_live_worker_into_two_spans_when_it_was_quiet_for_more_than_ten_minutes() {
+    let mut f = Fixture::new("live-gap");
+    let mut scanner = Scanner::default();
+    scanner.scan(&f.dir, &f.targets, ms(5));
+    scanner.take_backfills();
+    f.journal(
+        RUN,
+        "{\"type\":\"started\",\"agentId\":\"worker\",\"label\":\"rewrite:x\",\"phase\":\"Rewrite\"}\n",
+        10,
+    );
+    let path = f.run_dir(RUN).join("agent-worker.jsonl");
+    let first = line("user", ms(20), "{\"content\":\"go\"}")
+        + &line(
+            "assistant",
+            ms(30),
+            "{\"stop_reason\":\"tool_use\",\"content\":[]}",
+        );
+    f.write(&path, &first, 30);
+    for event in scanner.workflows(&f.dir, &f.targets, ms(30)) {
+        f.board.apply(event);
+    }
+    assert_eq!(live_workers(&f, &mut scanner, ms(30)).len(), 1);
+    let resumed = first
+        + &line("user", ms(1830), "{\"content\":\"resume\"}")
+        + &line(
+            "assistant",
+            ms(1840),
+            "{\"stop_reason\":\"tool_use\",\"content\":[]}",
+        );
+    f.write(&path, &resumed, 1840);
+    let mut spans: Vec<_> = live_workers(&f, &mut scanner, ms(1840))
+        .into_iter()
+        .map(|c| (c.start, c.end))
+        .collect();
+    spans.sort();
+    assert_eq!(spans, [(ms(20), Some(ms(30))), (ms(1830), None)]);
+}
+
+#[test]
+fn should_emit_a_worker_tool_wait_when_a_live_worker_waits_on_a_long_bash_call() {
+    let mut f = Fixture::new("live-wait");
+    let mut scanner = Scanner::default();
+    scanner.scan(&f.dir, &f.targets, ms(5));
+    scanner.take_backfills();
+    f.journal(
+        RUN,
+        "{\"type\":\"started\",\"agentId\":\"worker\",\"label\":\"rewrite:x\",\"phase\":\"Rewrite\"}\n",
+        10,
+    );
+    let body = line("user", ms(20), "{\"content\":\"go\"}")
+        + &line(
+            "assistant",
+            ms(30),
+            "{\"stop_reason\":\"tool_use\",\"content\":[{\"type\":\"tool_use\",\"id\":\"toolu_w\",\"name\":\"Bash\",\"input\":{\"command\":\"cargo test\"}}]}",
+        )
+        + &line(
+            "user",
+            ms(90),
+            "{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"toolu_w\",\"content\":\"ok\"}]}",
+        );
+    f.write(&f.run_dir(RUN).join("agent-worker.jsonl"), &body, 90);
+    for event in scanner.workflows(&f.dir, &f.targets, ms(90)) {
+        f.board.apply(event);
+    }
+    let waits: Vec<_> = scanner
+        .scan(&f.dir, &f.targets, ms(90))
+        .into_iter()
+        .filter_map(|e| match e.kind {
+            EventKind::ToolWaitObserved(w) => Some((w.writer, w.start, w.end)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(waits, [("worker".to_string(), ms(30), Some(ms(90)))]);
 }

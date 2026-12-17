@@ -431,6 +431,11 @@ pub(crate) struct Segmented {
 const SEGMENT_ENTRY_LIMIT: usize = 500_000;
 
 impl Segmented {
+    pub(crate) fn open_burst(&self) -> Option<(i64, i64)> {
+        let burst = self.emitted.bursts.last().filter(|b| b.end.is_none())?;
+        Some((burst.start, self.emitted.last.unwrap_or(burst.start)))
+    }
+
     pub(crate) fn resegment(
         &mut self,
         fresh: Vec<crate::model::bursts::Entry>,
