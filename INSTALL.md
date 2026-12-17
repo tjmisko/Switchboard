@@ -31,13 +31,16 @@ from it, so a release and a checkout install the same way.
 
 ## On Windows
 
-There is no Windows release yet. Build, then install from the checkout in
-PowerShell:
+Download `switchboard-x86_64-pc-windows-msvc.zip` from the
+[latest release](https://github.com/tjmisko/switchboard/releases/latest),
+extract it, and run this in PowerShell from the extracted folder:
 
 ```powershell
-cargo build --release --bins
 .\install.ps1 -Hooks claude
 ```
+
+From a checkout, build first: `cargo build --release --bins`. The Windows build
+is unsigned.
 
 `install.ps1` copies `switchboard.exe` and `switchboard-hook.exe` to
 `%USERPROFILE%\.local\bin`, puts that directory on your PATH, registers a task

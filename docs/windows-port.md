@@ -213,8 +213,6 @@ there is `#![cfg(unix)]` or gated to its OS.
 
 - **Codex app-server.** The stdio proxy is tried (decision 10); the control
   endpoint and recovery (`codex/recovery.rs`) are not ported.
-- **A release for Windows.** `release.yml` builds no Windows archive, so
-  `install.ps1` installs from a directory of built binaries.
 - **Windows Terminal tabs.** The window is raised; the tab is not chosen.
 - **Virtual desktops.** Windows on other desktops share workspace 2.
 - **A graceful stop.** The daemon stops cleanly on Ctrl+C, Ctrl+Break, console
