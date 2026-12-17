@@ -172,6 +172,15 @@ pub fn cli(target: &str) -> io::Result<()> {
 }
 
 pub async fn spawn(terminal: Vec<String>, key: RemoteKey) -> io::Result<u128> {
+    spawn_with_grace(terminal, key, SPAWN_GRACE).await
+}
+
+// A terminal still running after `grace` counts as started.
+pub async fn spawn_with_grace(
+    terminal: Vec<String>,
+    key: RemoteKey,
+    grace: Duration,
+) -> io::Result<u128> {
     let exe = std::env::current_exe()?;
     let (program, args) = spawn_args(&terminal, &exe, &key)
         .ok_or_else(|| io::Error::other("terminal command is empty"))?;
@@ -183,7 +192,7 @@ pub async fn spawn(terminal: Vec<String>, key: RemoteKey) -> io::Result<u128> {
             .stderr(std::process::Stdio::null()),
     )
     .map_err(|e| io::Error::other(format!("{program}: {e}")))?;
-    match tokio::time::timeout(SPAWN_GRACE, child.wait()).await {
+    match tokio::time::timeout(grace, child.wait()).await {
         Ok(Ok(status)) if !status.success() => {
             Err(io::Error::other(format!("{program} exited with {status}")))
         }
