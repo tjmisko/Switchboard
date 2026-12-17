@@ -169,3 +169,44 @@ fn should_survive_a_parent_cycle_when_the_stats_are_inconsistent() {
     ];
     assert!(scan(&stats).is_empty());
 }
+
+#[test]
+fn should_drop_a_nested_claude_reexecuted_as_a_bundled_search_tool() {
+    let stats = [
+        stat(8_000_101, 1, TTY, "claude"),
+        stat(8_000_102, 8_000_101, 0, "bash"),
+        stat(8_000_103, 8_000_102, 0, "claude"),
+        stat(8_000_104, 8_000_102, 0, "claude"),
+        stat(8_000_105, 8_000_102, 0, "claude"),
+    ];
+    let found = scan_with(&stats, |pid| match pid {
+        8_000_103 => Some(vec!["ugrep".into(), "-E".into(), "error".into()]),
+        8_000_104 => Some(vec!["rg".into(), "TODO".into()]),
+        8_000_105 => Some(vec!["bfs".into(), "-S".into(), "dfs".into()]),
+        _ => None,
+    });
+    assert_eq!(pids(&found), [8_000_101]);
+}
+
+#[test]
+fn should_drop_a_ttyed_claude_reexecuted_as_a_bundled_search_tool() {
+    let stats = [stat(8_000_111, 1, TTY, "claude")];
+    let found = scan_with(&stats, |_| Some(vec!["ugrep".into(), "x".into()]));
+    assert!(found.is_empty());
+}
+
+#[test]
+fn should_keep_a_nested_claude_beside_a_dropped_search_tool() {
+    let stats = [
+        stat(8_000_121, 1, TTY, "claude"),
+        stat(8_000_122, 8_000_121, 0, "bash"),
+        stat(8_000_123, 8_000_122, 0, "claude"),
+        stat(8_000_124, 8_000_122, 0, "claude"),
+    ];
+    let found = scan_with(&stats, |pid| match pid {
+        8_000_123 => Some(vec!["ugrep".into(), "x".into()]),
+        8_000_124 => Some(vec!["claude".into()]),
+        _ => None,
+    });
+    assert_eq!(pids(&found), [8_000_121, 8_000_124]);
+}

@@ -171,6 +171,65 @@ fn should_treat_a_custom_process_as_non_interactive_when_it_runs_with_a_daemon_w
 }
 
 #[test]
+fn should_skip_claude_when_argv0_is_a_bundled_search_tool() {
+    for tool in ["ugrep", "rg", "bfs"] {
+        assert!(
+            !interactive(Harness::Claude, &argv(&[tool, "-E", "error"])),
+            "{tool} should not count as a claude session"
+        );
+    }
+}
+
+#[test]
+fn should_skip_claude_when_a_bundled_search_tool_argv0_is_a_path() {
+    assert!(!interactive(
+        Harness::Claude,
+        &argv(&["/usr/local/bin/ugrep", "-v", "NOTICE"])
+    ));
+}
+
+#[test]
+fn should_skip_claude_when_a_bundled_search_tool_is_given_print_flags() {
+    assert!(!interactive(Harness::Claude, &argv(&["ugrep", "-p", "x"])));
+    assert!(!interactive(
+        Harness::Claude,
+        &argv(&["rg", "--print", "x"])
+    ));
+}
+
+#[test]
+fn should_keep_claude_when_argv0_is_the_claude_binary_by_name_or_path() {
+    assert!(interactive(Harness::Claude, &argv(&["claude"])));
+    assert!(interactive(
+        Harness::Claude,
+        &argv(&["/Users/x/.local/bin/claude", "--resume", "abc"])
+    ));
+    assert!(interactive(
+        Harness::Claude,
+        &argv(&["/Users/x/.local/share/claude/versions/2.1.351"])
+    ));
+}
+
+#[test]
+fn should_keep_claude_when_a_search_tool_name_is_only_an_argument() {
+    assert!(interactive(
+        Harness::Claude,
+        &argv(&["claude", "--resume", "rg"])
+    ));
+}
+
+#[test]
+fn should_keep_claude_when_argv0_only_starts_with_a_search_tool_name() {
+    assert!(interactive(Harness::Claude, &argv(&["rgclaude"])));
+    assert!(interactive(Harness::Claude, &argv(&["ugrep-claude"])));
+}
+
+#[test]
+fn should_not_skip_other_harnesses_when_argv0_is_a_search_tool_name() {
+    assert!(interactive(Harness::Codex, &argv(&["rg"])));
+}
+
+#[test]
 fn should_keep_a_batch_verb_batch_when_a_harness_other_than_claude_passes_dash_p() {
     assert!(!interactive(
         Harness::Codex,
