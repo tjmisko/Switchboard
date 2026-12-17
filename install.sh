@@ -5,6 +5,8 @@
 # --no-hooks skips them (SWITCHBOARD_HOOKS=yes|no does the same). Every other flag
 # goes to scripts/install, e.g. --prefix DIR or --dry-run.
 # --uninstall runs scripts/uninstall instead and passes it --purge, --dry-run and --prefix.
+# --update is what `switchboard update` runs: no hooks, and nothing to do when the
+# release is the installed one.
 # SWITCHBOARD_VERSION picks a release (default latest). SWITCHBOARD_REPO and
 # SWITCHBOARD_DOWNLOAD_URL override where it comes from.
 set -eu
@@ -78,6 +80,14 @@ download() {
     dir=$tmp/$name
     [ -f "$dir/REVISION" ] || die "archive has no REVISION"
     revision=$(cat "$dir/REVISION")
+}
+
+# The revision after the + in the installed `switchboard --version`.
+installed_revision() {
+    v=$("$prefix/bin/switchboard" --version </dev/null 2>/dev/null) || return 0
+    case $v in
+    *+*) echo "${v##*+}" ;;
+    esac
 }
 
 install_release() {
@@ -169,7 +179,7 @@ finish() {
     url=$("$bin" setup --dashboard-url </dev/null || true)
     if [ -n "$url" ]; then
         echo "Dashboard: $url"
-        if [ "$(uname -s)" = Darwin ] && launchctl print "gui/$(id -u)" >/dev/null 2>&1; then
+        if [ "$update" = 0 ] && [ "$(uname -s)" = Darwin ] && launchctl print "gui/$(id -u)" >/dev/null 2>&1; then
             open "$url" </dev/null || true
         fi
     fi
@@ -244,12 +254,14 @@ main() {
     esac
 
     uninstall=0
+    update=0
     for arg do
         shift
         case $arg in
         --yes) hooks=yes; continue ;;
         --no-hooks) hooks=no; continue ;;
         --uninstall) uninstall=1; continue ;;
+        --update) update=1; hooks=no; continue ;;
         esac
         set -- "$@" "$arg"
     done
@@ -276,12 +288,18 @@ main() {
     fi
     detect
     download
+    if [ "$update" = 1 ] && [ "$(installed_revision)" = "$revision" ]; then
+        echo "install.sh: already up to date ($revision)"
+        return 0
+    fi
     install_release "$@"
     if [ "$dry" = 1 ]; then
         return 0
     fi
     fresh_hooks=0
-    offer_hooks
+    if [ "$update" = 0 ]; then
+        offer_hooks
+    fi
     finish
 }
 

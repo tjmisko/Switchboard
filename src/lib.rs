@@ -72,6 +72,7 @@ pub mod sys;
 pub mod task_source;
 pub mod terminal;
 pub mod transcript;
+pub mod update;
 pub mod utils;
 pub mod view;
 pub mod waits;
