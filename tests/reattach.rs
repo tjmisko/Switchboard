@@ -381,7 +381,8 @@ impl Tmux {
         let started = Instant::now();
         while switchboard::sys::cmdline(pid)
             .and_then(|argv| argv.into_iter().next())
-            .is_none_or(|arg| arg.contains("tmux"))
+            // the shell execs sleep, and the environment reads empty during an exec
+            .is_none_or(|arg| !arg.ends_with("sleep"))
         {
             assert!(
                 started.elapsed() < Duration::from_secs(5),
