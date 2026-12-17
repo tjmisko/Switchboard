@@ -164,8 +164,57 @@ jobs:
           path: dist/*.tar.gz
           if-no-files-found: error
 
+  # Unsigned. install.ps1 installs from the directory it is in.
+  windows:
+    needs: meta
+    runs-on: windows-latest
+    env:
+      TARGET: x86_64-pc-windows-msvc
+      VERSION: ${{ needs.meta.outputs.version }}
+      REVISION: ${{ needs.meta.outputs.revision }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+          targets: x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: x86_64-pc-windows-msvc
+
+      - name: Build
+        run: |
+          $env:BUILD_REVISION = $env:REVISION
+          cargo build --release --locked --bins --target $env:TARGET
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Check
+        run: |
+          foreach ($b in 'switchboard', 'switchboard-hook') {
+            $got = & "target/$env:TARGET/release/$b.exe" --version
+            if ($got -ne "$b $env:VERSION+$env:REVISION") { throw "$b --version printed '$got'" }
+          }
+
+      - name: Package
+        run: |
+          $name = "switchboard-$env:TARGET"
+          $dir = "dist/$name"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          Copy-Item "target/$env:TARGET/release/switchboard.exe", "target/$env:TARGET/release/switchboard-hook.exe" $dir
+          Copy-Item install.ps1, Cargo.toml, README.md, INSTALL.md, LICENSE-MIT, LICENSE-APACHE, THIRD-PARTY-NOTICES $dir
+          Set-Content -NoNewline -Path "$dir/REVISION" -Value "$env:REVISION`n"
+          Compress-Archive -Path $dir -DestinationPath "dist/$name.zip"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: x86_64-pc-windows-msvc
+          path: dist/*.zip
+          if-no-files-found: error
+
   publish:
-    needs: [linux, macos]
+    needs: [linux, macos, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -179,13 +228,15 @@ jobs:
           cd dist
           ls
           test "$(ls ./*.tar.gz | wc -l)" -eq 4
-          sha256sum ./*.tar.gz | sed 's# \./# #' >SHA256SUMS
+          test "$(ls ./*.zip | wc -l)" -eq 1
+          sha256sum ./*.tar.gz ./*.zip | sed 's# \./# #' >SHA256SUMS
           cat SHA256SUMS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release
           path: |
             dist/*.tar.gz
+            dist/*.zip
             dist/SHA256SUMS
           if-no-files-found: error
       - name: Publish
@@ -197,6 +248,8 @@ jobs:
           cat >notes.md <<'NOTES'
           Install with `curl -fsSL https://raw.githubusercontent.com/${{ github.repository }}/main/install.sh | sh`, or download a tarball and check it against SHA256SUMS.
 
+          On Windows, download switchboard-x86_64-pc-windows-msvc.zip, extract it, and run `.\install.ps1 -Hooks claude` in PowerShell from the extracted folder. The Windows build is unsigned.
+
           The macOS builds are unsigned (ad-hoc signature only, not notarized). install.sh downloads with curl, which sets no quarantine flag. A tarball downloaded in a browser needs `xattr -d com.apple.quarantine switchboard-*-apple-darwin.tar.gz` before extracting.
           NOTES
-          gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes-file notes.md dist/*.tar.gz dist/SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes-file notes.md dist/*.tar.gz dist/*.zip dist/SHA256SUMS
