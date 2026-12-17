@@ -278,9 +278,12 @@ fn should_bind_a_row_to_a_live_pid_and_end_it_when_the_process_dies() {
 
 #[test]
 fn should_fall_back_to_a_keyless_row_when_the_claimed_pid_is_foreign() {
+    let Some(foreign) = common::foreign_process() else {
+        eprintln!("skipped: no process owned by another user is visible");
+        return;
+    };
     let daemon = Daemon::start("foreign");
     let mut start = run_start("foreign");
-    let foreign = common::foreign_process();
     start["pid"] = json!(foreign.pid);
     start["starttime"] = json!(
         switchboard::process::key_for_pid(foreign.pid)

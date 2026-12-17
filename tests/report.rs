@@ -977,11 +977,24 @@ fn should_not_bind_when_starttime_mismatches_the_pid_is_dead_foreign_or_invalid(
     child.kill().unwrap();
     child.wait().unwrap();
     assert!(process::bind(aider(), pid, real, None, &[]).is_none());
-    let foreign = common::foreign_process();
-    assert!(process::bind(aider(), foreign.pid, starttime(foreign.pid), None, &[]).is_none());
     for pid in [0, -1, i32::MIN, i32::MAX] {
         assert!(process::bind(aider(), pid, 1, None, &[]).is_none(), "{pid}");
     }
+    let Some(foreign) = common::foreign_process() else {
+        eprintln!("skipped the foreign check: no process owned by another user is visible");
+        return;
+    };
+    assert!(process::bind(aider(), foreign.pid, starttime(foreign.pid), None, &[]).is_none());
+}
+
+#[test]
+fn should_find_a_process_owned_by_another_user_when_one_is_visible() {
+    let Some(foreign) = common::foreign_process() else {
+        return;
+    };
+    let own = rustix::process::getuid().as_raw();
+    assert_ne!(switchboard::sys::uid(foreign.pid), Some(own));
+    assert!(switchboard::sys::uid(foreign.pid).is_some());
 }
 
 #[test]
