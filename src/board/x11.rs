@@ -4,7 +4,7 @@
 use super::{
     Act, Action, Board, Frame, Image, Poll, Strip, bar_height,
     glyphs::{Font, draw_labels, load_font, load_label_bold_font, text_width},
-    hit, render_strip, wire,
+    hit, render_strip, strip_hidden, wire,
 };
 use crate::bar::palette::Palette;
 use crate::{config, keys};
@@ -281,6 +281,7 @@ struct Bar {
     act: Act,
     commands: mpsc::SyncSender<String>,
     frame: Frame,
+    mapped: bool,
     closed: bool,
 }
 
@@ -290,7 +291,23 @@ impl Bar {
             return Ok(());
         };
         self.frame = strip_frame(&polled, &self.palette, self.strip, &self.font);
+        self.sync_mapped()?;
         self.draw()
+    }
+
+    // Map the dock only while it has something to show.
+    fn sync_mapped(&mut self) -> io::Result<()> {
+        let wanted = !strip_hidden(&self.frame.model);
+        if wanted == self.mapped {
+            return Ok(());
+        }
+        self.mapped = wanted;
+        match wanted {
+            true => self.conn.map_window(self.window),
+            false => self.conn.unmap_window(self.window),
+        }
+        .map_err(io::Error::other)?;
+        Ok(())
     }
 
     fn draw(&self) -> io::Result<()> {
@@ -426,8 +443,10 @@ pub fn run() -> io::Result<()> {
         act,
         commands,
         frame,
+        mapped: true,
         closed: false,
     };
+    bar.sync_mapped()?;
     let notify = super::notify::feed_notify();
     while !bar.closed {
         while let Some(event) = bar.conn.poll_for_event().map_err(io::Error::other)? {

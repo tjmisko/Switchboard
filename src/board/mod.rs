@@ -610,6 +610,11 @@ pub fn strip_box(mode: Mode, segment: Segment) -> Segment {
     }
 }
 
+// The strip is not shown while the daemon is up with no sessions.
+pub fn strip_hidden(model: &Model) -> bool {
+    model.up && model.sessions.is_empty()
+}
+
 // The board as the Linux strip: the row on a bar the strip's width, chips and dots
 // styled after the Waybar bars.
 pub fn render_strip(
@@ -628,9 +633,7 @@ pub fn render_strip(
         remote: bool,
         project: usize,
     }
-    let placeholder = (!model.up)
-        .then_some("Switchboard down")
-        .or(model.sessions.is_empty().then_some("no sessions"));
+    let placeholder = (!model.up).then_some("Switchboard down");
     let mut cells: Vec<Cell> = match placeholder {
         Some(text) => vec![Cell {
             text: text.into(),
@@ -1679,6 +1682,34 @@ mod tests {
     fn remote(mut session: Session) -> Session {
         session.remote = true;
         session
+    }
+
+    #[test]
+    fn should_hide_the_strip_when_the_daemon_is_up_with_no_sessions() {
+        assert!(strip_hidden(&up(vec![])));
+        assert!(!strip_hidden(&up(vec![session("a", "idle", false)])));
+        let down = Model {
+            up: false,
+            sessions: vec![],
+        };
+        assert!(!strip_hidden(&down));
+    }
+
+    #[test]
+    fn should_draw_no_placeholder_on_the_strip_when_there_are_no_sessions() {
+        for mode in [Mode::Circles, Mode::Chips, Mode::Lamps] {
+            let frame = on_strip(&up(vec![]), mode);
+            assert!(frame.labels.is_empty(), "{mode:?}");
+            assert!(frame.segments.is_empty() && frame.targets.is_empty());
+        }
+        let down = Model {
+            up: false,
+            sessions: vec![],
+        };
+        assert_eq!(
+            on_strip(&down, Mode::Chips).labels[0].text,
+            "Switchboard down"
+        );
     }
 
     #[test]

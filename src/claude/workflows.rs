@@ -28,6 +28,25 @@ pub fn metadata(dir: &std::path::Path, session: &str, workflow: &str, id: &str) 
     }
 }
 
+pub fn worker_metadata(
+    dir: &std::path::Path,
+    session: &str,
+    workflow: &str,
+    id: &str,
+    journal: &std::collections::HashMap<String, JournalWorker>,
+) -> Worker {
+    let mut worker = metadata(dir, session, workflow, id);
+    if let Some(entry) = journal.get(id) {
+        if worker.description.is_empty() {
+            worker.description = entry.label.clone();
+        }
+        if worker.phase.is_empty() {
+            worker.phase = entry.phase.clone();
+        }
+    }
+    worker
+}
+
 pub fn snapshot(session_dir: &std::path::Path, id: &str) -> Option<Value> {
     let path = session_dir.join("workflows").join(format!("{id}.json"));
     let modified = std::fs::metadata(&path).ok()?.modified().ok()?;

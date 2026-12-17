@@ -154,26 +154,43 @@ impl Drop for Pty {
     }
 }
 
-/// A live process owned by another user: pid 1, unless the tests run as root, which owns pid 1
-/// in a container. Root starts one under another uid instead.
+/// A live process owned by another user. Root starts one under another uid. Anyone else
+/// looks for one, pid 1 first; in a sandbox with its own pid namespace there may be none.
 pub struct Foreign {
     pub pid: i32,
     child: Option<Child>,
 }
 
-pub fn foreign_process() -> Foreign {
+pub fn foreign_process() -> Option<Foreign> {
     use std::os::unix::process::CommandExt;
-    if rustix::process::getuid().as_raw() != 0 {
-        return Foreign {
-            pid: 1,
-            child: None,
-        };
+    let own = rustix::process::getuid().as_raw();
+    if own == 0 {
+        let child = Command::new("sleep").arg("60").uid(1).spawn().unwrap();
+        return Some(Foreign {
+            pid: child.id() as i32,
+            child: Some(child),
+        });
     }
-    let child = Command::new("sleep").arg("60").uid(1).spawn().unwrap();
-    Foreign {
-        pid: child.id() as i32,
-        child: Some(child),
-    }
+    let foreign = |pid: &i32| switchboard::sys::uid(*pid).is_some_and(|uid| uid != own);
+    let pid = std::iter::once(1).chain(other_pids()).find(foreign)?;
+    Some(Foreign { pid, child: None })
+}
+
+#[cfg(target_os = "linux")]
+fn other_pids() -> Vec<i32> {
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return Vec::new();
+    };
+    let mut pids: Vec<i32> = entries
+        .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse().ok())
+        .collect();
+    pids.sort_unstable();
+    pids
+}
+
+#[cfg(not(target_os = "linux"))]
+fn other_pids() -> Vec<i32> {
+    Vec::new()
 }
 
 impl Drop for Foreign {
