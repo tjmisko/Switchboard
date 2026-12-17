@@ -56,6 +56,7 @@ fn should_not_back_off_when_a_script_fails_for_another_reason() {
     assert!(grant.check(now).is_ok());
 }
 
+#[cfg_attr(windows, ignore = "the stand-in program is a shell script")]
 #[test]
 fn should_back_off_when_osascript_exits_with_the_denied_error() {
     let grant = Grant::new("Ghostty");
@@ -67,6 +68,7 @@ fn should_back_off_when_osascript_exits_with_the_denied_error() {
     );
 }
 
+#[cfg_attr(windows, ignore = "the stand-in program is a shell script")]
 #[test]
 fn should_return_stdout_and_hold_nothing_when_osascript_succeeds() {
     let grant = Grant::new("Ghostty");
@@ -74,6 +76,7 @@ fn should_return_stdout_and_hold_nothing_when_osascript_succeeds() {
     assert!(grant.check(Instant::now()).is_ok());
 }
 
+#[cfg_attr(windows, ignore = "the stand-in program is a shell script")]
 #[test]
 fn should_not_wait_on_stdin_when_the_script_reads_it() {
     let grant = Grant::new("Ghostty");
@@ -94,6 +97,7 @@ fn should_keep_a_held_error_kind_and_message_when_a_terminal_holds_for_another_r
     assert_eq!(error.to_string(), "too old");
 }
 
+#[cfg_attr(windows, ignore = "the fixture names panes by Unix tty devices")]
 #[test]
 fn should_list_a_pane_per_terminal_when_tabs_hold_splits() {
     let list = json!({
@@ -131,6 +135,7 @@ fn should_list_a_pane_per_terminal_when_tabs_hold_splits() {
     );
 }
 
+#[cfg_attr(windows, ignore = "the fixture names panes by Unix tty devices")]
 #[test]
 fn should_focus_no_pane_when_the_current_id_is_null_or_missing() {
     let list = json!({"id": [[[null]]], "tty": [[["/dev/tty"]]], "current": null});
@@ -141,6 +146,7 @@ fn should_focus_no_pane_when_the_current_id_is_null_or_missing() {
     assert!(!nested_panes(&list, 1, Terminal::HerdrApp, handle)[0].focused);
 }
 
+#[cfg_attr(windows, ignore = "the fixture names panes by Unix tty devices")]
 #[test]
 fn should_compare_ids_by_value_when_ids_are_numbers() {
     let list = json!({"id": [[[7, 8]]], "tty": [[["/dev/tty", "/dev/null"]]], "current": 8});
@@ -151,6 +157,7 @@ fn should_compare_ids_by_value_when_ids_are_numbers() {
     assert_eq!(focused, [false, true]);
 }
 
+#[cfg_attr(windows, ignore = "the fixture names panes by Unix tty devices")]
 #[test]
 fn should_skip_entries_when_the_listing_is_malformed_or_ragged() {
     let list = json!({

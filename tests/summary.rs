@@ -162,11 +162,16 @@ fn should_serve_a_stored_record_under_its_session_id_and_skip_foreign_files() {
         summary: "D".into(),
     };
     let path = summary::store(&dir, "0b1c-session_1", &record, 42).unwrap();
-    use std::os::unix::fs::PermissionsExt;
-    assert_eq!(
-        std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
-        0o600
-    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+    #[cfg(not(unix))]
+    assert!(path.is_file());
     std::fs::write(dir.join("notes.txt"), "x").unwrap();
     std::fs::write(dir.join("broken.json"), "{").unwrap();
     std::fs::write(dir.join("list.json"), "[]").unwrap();
@@ -267,6 +272,7 @@ fn should_take_the_command_from_the_environment_before_the_file_and_treat_off_as
     assert!(resolve_summarize(Some("summarize a\nsummarize b\n"), None).is_err());
 }
 
+#[cfg_attr(windows, ignore = "the command in the test is sh syntax")]
 #[tokio::test]
 async fn should_pass_the_prompt_on_stdin_and_mark_the_child_when_running_the_command() {
     let dir = dir("run");
@@ -288,6 +294,7 @@ async fn should_pass_the_prompt_on_stdin_and_mark_the_child_when_running_the_com
     );
 }
 
+#[cfg_attr(windows, ignore = "the command in the test is sh syntax")]
 #[tokio::test]
 async fn should_not_fail_when_the_command_never_reads_a_large_prompt() {
     let out = summary::run_command(
@@ -302,6 +309,7 @@ async fn should_not_fail_when_the_command_never_reads_a_large_prompt() {
     assert_eq!(out, "stub\n");
 }
 
+#[cfg_attr(windows, ignore = "the command in the test is sh syntax")]
 #[tokio::test]
 async fn should_fail_when_the_command_exits_nonzero() {
     let error = summary::run_command(
@@ -316,6 +324,7 @@ async fn should_fail_when_the_command_exits_nonzero() {
     assert!(error.to_string().contains("command failed"), "{error}");
 }
 
+#[cfg_attr(windows, ignore = "the command in the test is sh syntax")]
 #[tokio::test]
 async fn should_kill_the_command_and_its_children_when_it_runs_past_the_timeout() {
     let dir = dir("timeout");
@@ -341,6 +350,7 @@ async fn should_kill_the_command_and_its_children_when_it_runs_past_the_timeout(
     );
 }
 
+#[cfg_attr(windows, ignore = "the command in the test is sh syntax")]
 #[tokio::test]
 async fn should_store_a_record_once_and_skip_the_command_while_the_record_is_newer_than_the_transcript()
  {

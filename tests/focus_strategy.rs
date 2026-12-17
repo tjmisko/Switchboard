@@ -43,6 +43,7 @@ fn recording(
     }
 }
 
+#[cfg_attr(windows, ignore = "the fixture names panes by Unix tty devices")]
 #[tokio::test]
 async fn should_activate_the_pane_before_the_app_when_the_strategy_is_app_level() {
     let (route, log) = (route(), Log::default());
@@ -60,6 +61,7 @@ async fn should_activate_the_pane_before_the_app_when_the_strategy_is_app_level(
     );
 }
 
+#[cfg_attr(windows, ignore = "the fixture names panes by Unix tty devices")]
 #[tokio::test]
 async fn should_not_activate_the_app_when_a_panes_terminal_raises_its_own_window() {
     let (route, log) = (route(), Log::default());
@@ -71,6 +73,7 @@ async fn should_not_activate_the_app_when_a_panes_terminal_raises_its_own_window
     assert_eq!(*log.lock().unwrap(), [format!("pane {}", route.pane().tty)]);
 }
 
+#[cfg_attr(windows, ignore = "the fixture names panes by Unix tty devices")]
 #[tokio::test]
 async fn should_activate_the_pane_and_window_together_when_the_strategy_is_exact_window() {
     let route = route();

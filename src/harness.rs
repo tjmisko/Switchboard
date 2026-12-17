@@ -248,7 +248,7 @@ impl Harness {
     /// Match the basename of `argv[0]`, for binaries whose comm is not their name
     /// (a native install is named by its version).
     pub fn from_argv0(args: &[String]) -> Option<Self> {
-        let name = args.first()?.rsplit('/').next()?;
+        let name = crate::sys::program_name(args.first()?);
         name.parse().ok()
     }
 
@@ -387,12 +387,8 @@ pub fn read_customs(path: &std::path::Path) -> std::io::Result<(Vec<Custom>, Ski
 
 fn read_capped(path: &std::path::Path) -> std::io::Result<Option<String>> {
     use std::io::Read;
-    use std::os::unix::fs::OpenOptionsExt;
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        // Non-blocking, so a FIFO at the path cannot stall startup; the value differs by OS.
-        .custom_flags(rustix::fs::OFlags::NONBLOCK.bits() as i32)
-        .open(path)?;
+    // Non-blocking, so a FIFO at the path cannot stall startup.
+    let file = crate::sys::open_nonblocking(path)?;
     if !file.metadata()?.is_file() {
         return Err(std::io::Error::other("not a regular file"));
     }

@@ -29,6 +29,26 @@ manager, except to read the running daemon in `--status`.
 `install.sh` downloads a release and runs `scripts/install --from <archive> --restart`
 from it, so a release and a checkout install the same way.
 
+## On Windows
+
+There is no Windows release yet. Build, then install from the checkout in
+PowerShell:
+
+```powershell
+cargo build --release --bins
+.\install.ps1 -Hooks claude
+```
+
+`install.ps1` copies `switchboard.exe` and `switchboard-hook.exe` to
+`%USERPROFILE%\.local\bin`, puts that directory on your PATH, registers a task
+that starts the daemon when you log on, and starts it. `-Hooks claude` adds the
+Claude Code hooks to `%USERPROFILE%\.claude\settings.json` and keeps a backup
+beside it. Nothing needs an administrator. `.\install.ps1 -Uninstall` removes
+all of it and keeps your history. `-DryRun` prints what either would do.
+
+The daemon's output goes to `%USERPROFILE%\.local\state\switchboard\daemon.log`.
+See [docs/windows-port.md](docs/windows-port.md) for what works on Windows.
+
 ## Uninstall
 
 ```sh

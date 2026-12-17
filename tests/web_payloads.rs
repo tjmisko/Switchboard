@@ -395,6 +395,7 @@ fn should_route_each_session_by_its_billing_line_when_pricing_is_on() {
     );
 }
 
+#[cfg_attr(windows, ignore = "the fixture paths are Unix absolute paths")]
 #[test]
 fn should_route_a_stored_session_by_its_directory_when_the_agent_is_a_ghost() {
     let settings =

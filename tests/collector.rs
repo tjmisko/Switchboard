@@ -1,18 +1,19 @@
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::Duration;
 use switchboard::collector::{self, DROPPED, MALFORMED};
+use switchboard::ipc::DatagramSender;
 use switchboard::model::events::{Action, Event, EventKind, Hook, Usage};
 use switchboard::{Harness, Process, process::ProcessKey, wire};
-use tokio::{net::UnixDatagram, sync::mpsc};
+use tokio::sync::mpsc;
 
-fn start(room: usize) -> (UnixDatagram, mpsc::Receiver<Event>) {
-    let (server, client) = UnixDatagram::pair().unwrap();
+fn start(room: usize) -> (DatagramSender, mpsc::Receiver<Event>) {
+    let (client, server) = switchboard::ipc::datagram_pair().unwrap();
     let (tx, rx) = mpsc::channel(room);
     tokio::spawn(collector::run(server, tx, mpsc::channel(16).0));
     (client, rx)
 }
 
-async fn send(client: &UnixDatagram, kind: EventKind) {
+async fn send(client: &DatagramSender, kind: EventKind) {
     client
         .send(&wire::encode(&Event { at: 10, kind }).unwrap())
         .await

@@ -121,7 +121,7 @@ fn should_keep_the_agent_unchanged_when_only_usage_arrives() {
 
 #[tokio::test]
 async fn should_forward_usage_when_the_collector_receives_it() {
-    let (tx, rx) = tokio::net::UnixDatagram::pair().unwrap();
+    let (tx, rx) = switchboard::ipc::datagram_pair().unwrap();
     let (events, mut inbox) = tokio::sync::mpsc::channel(4);
     tokio::spawn(switchboard::collector::run(
         rx,

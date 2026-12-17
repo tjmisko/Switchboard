@@ -10,7 +10,9 @@ use switchboard::{
 };
 
 mod common;
-use common::{Pty, Tool, temp};
+use common::temp;
+#[cfg(unix)]
+use common::{Pty, Tool};
 use std::{
     io::Write,
     process::{Command, Stdio},
@@ -376,7 +378,8 @@ fn should_not_match_a_custom_comm_when_the_customs_are_empty() {
 
 struct Rig {
     root: std::path::PathBuf,
-    socket: std::os::unix::net::UnixDatagram,
+    runtime: tokio::runtime::Runtime,
+    socket: switchboard::ipc::Datagram,
 }
 
 impl Rig {
@@ -384,21 +387,36 @@ impl Rig {
         let root = temp(name);
         std::fs::create_dir_all(root.join("run")).unwrap();
         std::fs::write(root.join("harnesses"), harnesses).unwrap();
-        let socket = std::os::unix::net::UnixDatagram::bind(root.join("run/hooks.sock")).unwrap();
-        socket
-            .set_read_timeout(Some(std::time::Duration::from_millis(400)))
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
             .unwrap();
-        Rig { root, socket }
+        let socket = {
+            let _guard = runtime.enter();
+            switchboard::ipc::bind_datagram(&root.join("run").join("hooks.sock")).unwrap()
+        };
+        Rig {
+            root,
+            runtime,
+            socket,
+        }
     }
 
     fn env(&self) -> Vec<(&'static str, std::path::PathBuf)> {
-        vec![
+        let mut env = vec![
             ("SWITCHBOARD_RUNTIME_DIR", self.root.join("run")),
             ("XDG_RUNTIME_DIR", self.root.join("run")),
             ("SWITCHBOARD_HARNESSES", self.root.join("harnesses")),
             ("HOME", self.root.clone()),
+            ("USERPROFILE", self.root.clone()),
             ("XDG_CONFIG_HOME", self.root.clone()),
-        ]
+        ];
+        // Windows programs do not start without it.
+        if let Some(system) = std::env::var_os("SystemRoot") {
+            env.push(("SystemRoot", system.into()));
+        }
+        env
     }
 
     fn run(&self, name: &str, payload: &str) -> std::process::Output {
@@ -428,7 +446,12 @@ impl Rig {
 
     fn receive(&self) -> Option<switchboard::model::events::Hook> {
         let mut bytes = vec![0; 70000];
-        let n = self.socket.recv(&mut bytes).ok()?;
+        let wait = std::time::Duration::from_millis(400);
+        let n = self
+            .runtime
+            .block_on(async { tokio::time::timeout(wait, self.socket.recv(&mut bytes)).await })
+            .ok()?
+            .ok()?;
         match switchboard::wire::decode(&bytes[..n]).unwrap().kind {
             EventKind::Hook(hook) => Some(hook),
             other => panic!("{other:?}"),
@@ -573,6 +596,7 @@ fn should_send_nothing_when_the_payload_is_hostile_for_a_custom_name() {
     }
 }
 
+#[cfg(unix)]
 // Needs a process renamed to an arbitrary comm, which macOS cannot make (strategy log row 11).
 #[cfg(target_os = "linux")]
 #[test]

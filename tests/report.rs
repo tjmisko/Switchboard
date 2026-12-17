@@ -967,6 +967,7 @@ fn should_bind_to_a_live_child_when_pid_and_starttime_match() {
     child.wait().unwrap();
 }
 
+#[cfg(unix)]
 #[test]
 fn should_not_bind_when_starttime_mismatches_the_pid_is_dead_foreign_or_invalid() {
     let mut child = spawn_sleep();
@@ -987,6 +988,7 @@ fn should_not_bind_when_starttime_mismatches_the_pid_is_dead_foreign_or_invalid(
     assert!(process::bind(aider(), foreign.pid, starttime(foreign.pid), None, &[]).is_none());
 }
 
+#[cfg(unix)]
 #[test]
 fn should_find_a_process_owned_by_another_user_when_one_is_visible() {
     let Some(foreign) = common::foreign_process() else {
@@ -997,6 +999,7 @@ fn should_find_a_process_owned_by_another_user_when_one_is_visible() {
     assert!(switchboard::sys::uid(foreign.pid).is_some());
 }
 
+#[cfg_attr(windows, ignore = "Windows has no zombie processes")]
 #[test]
 fn should_not_bind_when_the_process_is_a_zombie() {
     let mut child = spawn_sleep();

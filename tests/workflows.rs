@@ -420,6 +420,7 @@ fn should_re_evaluate_a_skipped_dead_run_when_its_journal_mtime_changes() {
     assert_eq!(found[0].end, None);
 }
 
+#[cfg_attr(windows, ignore = "a Windows file name cannot hold control characters")]
 #[test]
 fn should_strip_control_characters_from_the_label_when_the_script_name_contains_them() {
     let f = Fixture::new("sanitize");

@@ -48,6 +48,7 @@ fn should_find_each_tmux_socket_when_a_pane_process_carries_tmux() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn should_find_a_tmux_socket_in_the_default_socket_directory_when_the_process_table_gives_none() {
     let dir = common::scratch_dir(format!("sb-tmux-{}", std::process::id()));
@@ -61,6 +62,7 @@ fn should_find_a_tmux_socket_in_the_default_socket_directory_when_the_process_ta
     assert!(tmux_sockets(&stats, |_| None, None).is_empty());
 }
 
+#[cfg(unix)]
 #[test]
 fn should_leave_the_default_socket_directory_alone_when_no_tmux_runs_or_a_pane_names_the_socket() {
     let dir = common::scratch_dir(format!("sb-tmux-idle-{}", std::process::id()));
@@ -94,6 +96,7 @@ fn captured() -> Vec<switchboard::terminal::Pane> {
     .unwrap()
 }
 
+#[cfg_attr(windows, ignore = "the fixture names panes by Unix tty devices")]
 #[test]
 fn should_parse_panes_when_given_captured_tmux_output() {
     let panes = captured();
@@ -107,6 +110,7 @@ fn should_parse_panes_when_given_captured_tmux_output() {
     assert!(matches!(panes[0].window, WindowHint::HostTty(_)));
 }
 
+#[cfg_attr(windows, ignore = "the fixture names panes by Unix tty devices")]
 #[test]
 fn should_mark_only_the_active_pane_of_the_active_window_when_parsing_focus() {
     let focused: Vec<_> = captured().iter().map(|p| p.focused).collect();
@@ -139,6 +143,7 @@ fn should_skip_panes_when_two_clients_are_attached_and_none_is_uniquely_focused(
     }
 }
 
+#[cfg_attr(windows, ignore = "the fixture names panes by Unix tty devices")]
 #[test]
 fn should_pick_the_focused_client_when_two_are_attached() {
     let clients = "/dev/null\t$0\tattached\n/dev/zero\t$0\tattached,focused\n";
@@ -155,6 +160,7 @@ fn should_pick_the_focused_client_when_two_are_attached() {
     ));
 }
 
+#[cfg_attr(windows, ignore = "the fixture names panes by Unix tty devices")]
 #[test]
 fn should_keep_tabs_in_the_title_when_parsing_a_pane() {
     let line = "%0\t/dev/random\t$0\t0\t1\t1\t0\t0\ta\tb\tc\n";
@@ -204,6 +210,7 @@ fn wezterm_outer(window_id: u64, gui: i64) -> Vec<switchboard::terminal::Pane> {
     parse_wezterm_panes(&list, Some(gui), None, None)
 }
 
+#[cfg_attr(windows, ignore = "the fixture names panes by Unix tty devices")]
 #[test]
 fn should_chain_the_wezterm_pane_then_the_tmux_pane_when_tmux_runs_in_wezterm() {
     let windows = parse_hyprland_windows(&fixture("hyprland/clients.json"));
@@ -232,6 +239,7 @@ fn should_give_no_tmux_route_when_no_pane_owns_the_client_tty() {
     assert!(join(&captured(), &windows).is_empty());
 }
 
+#[cfg_attr(windows, ignore = "the fixture names panes by Unix tty devices")]
 #[test]
 fn should_give_no_tmux_route_when_two_panes_share_the_client_tty() {
     let windows = parse_hyprland_windows(&fixture("hyprland/clients.json"));
@@ -248,6 +256,7 @@ fn should_give_no_tmux_route_when_two_panes_share_the_client_tty() {
     assert!(join(&panes, &windows).values().all(|r| r.chain.len() == 1));
 }
 
+#[cfg_attr(windows, ignore = "the fixture names panes by Unix tty devices")]
 #[test]
 fn should_stop_resolving_when_host_ttys_form_a_cycle() {
     let windows = parse_hyprland_windows(&fixture("hyprland/clients.json"));
@@ -261,6 +270,7 @@ fn should_stop_resolving_when_host_ttys_form_a_cycle() {
     assert!(join(&panes[..1], &windows).is_empty());
 }
 
+#[cfg_attr(windows, ignore = "the fixture names panes by Unix tty devices")]
 #[test]
 fn should_resolve_two_host_hops_when_tmux_nests_inside_tmux_inside_wezterm() {
     let windows = parse_hyprland_windows(&fixture("hyprland/clients.json"));
@@ -277,6 +287,7 @@ fn should_resolve_two_host_hops_when_tmux_nests_inside_tmux_inside_wezterm() {
     assert_eq!(routes[&Location::Tty(1234)].chain.len(), 3);
 }
 
+#[cfg_attr(windows, ignore = "the fixture names panes by Unix tty devices")]
 #[test]
 fn should_give_no_route_when_nesting_exceeds_two_host_hops() {
     let windows = parse_hyprland_windows(&fixture("hyprland/clients.json"));

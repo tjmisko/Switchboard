@@ -16,6 +16,7 @@ fn process(cwd: &str) -> Process {
     }
 }
 
+#[cfg_attr(windows, ignore = "the fixture paths are Unix absolute paths")]
 #[test]
 fn should_use_the_override_short_name_when_discovery_finds_a_listed_cwd() {
     let file = common::scratch(format!(

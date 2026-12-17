@@ -508,6 +508,7 @@ async fn should_withdraw_a_sources_tasks_when_its_file_is_missing() {
     watcher.abort();
 }
 
+#[cfg_attr(windows, ignore = "the fixture paths are Unix absolute paths")]
 #[test]
 fn should_read_each_tasks_line_when_the_config_names_sources() {
     let text = "tasks queue /run/user/1000/queue/tasks.json\ntasks compose  /srv/my stack/tasks.json # two\n";
@@ -539,6 +540,7 @@ fn should_read_no_sources_when_the_config_has_no_tasks_line() {
     );
 }
 
+#[cfg_attr(windows, ignore = "the fixture paths are Unix absolute paths")]
 #[test]
 fn should_reject_a_tasks_line_when_the_name_or_path_is_bad() {
     for text in [
