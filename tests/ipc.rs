@@ -41,6 +41,21 @@ async fn should_deliver_each_record_whole_and_in_order_when_one_sender_sends_sev
     }
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn should_deliver_records_in_send_order_when_each_send_finishes_before_the_next() {
+    let path = dir("sequence").join("hooks.sock");
+    let socket = ipc::bind_datagram(&path).unwrap();
+    let sent: Vec<Vec<u8>> = (0..300u32).map(|n| n.to_le_bytes().to_vec()).collect();
+    for record in &sent {
+        send(record, &path).unwrap();
+    }
+    let mut received = Vec::new();
+    for _ in &sent {
+        received.push(next(&socket).await);
+    }
+    assert_eq!(received, sent);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn should_deliver_a_record_when_the_endpoint_path_has_spaces_and_other_scripts() {
     let path = dir("odd name ü ペイン").join("hooks.sock");

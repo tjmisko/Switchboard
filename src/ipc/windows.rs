@@ -13,10 +13,12 @@
 
 use crate::sys::{OwnerOnly, owned_by_this_user};
 use std::{
+    collections::VecDeque,
     io,
     os::windows::io::AsRawHandle,
     path::Path,
     pin::Pin,
+    sync::{Arc, Mutex},
     task::{Context, Poll},
     time::Duration,
 };
@@ -29,7 +31,7 @@ use tokio::{
 use windows_sys::Win32::{
     Foundation::{ERROR_ACCESS_DENIED, ERROR_PIPE_BUSY},
     Storage::FileSystem::SECURITY_IDENTIFICATION,
-    System::Pipes::GetNamedPipeClientProcessId,
+    System::Pipes::{GetNamedPipeClientProcessId, PeekNamedPipe},
 };
 
 // One frame always fits the pipe's buffer, so a sender's write never waits for
@@ -44,6 +46,7 @@ const QUEUE: usize = 1024;
 // How long a connected sender may take over one frame.
 const FRAME_PATIENCE: Duration = Duration::from_secs(2);
 const BUSY_RETRY: Duration = Duration::from_millis(2);
+const ORDER_RETRY: Duration = Duration::from_millis(1);
 const CONNECT_PATIENCE: Duration = Duration::from_secs(2);
 // How long a bind waits for the instances of an endpoint just dropped to close.
 const REBIND_PATIENCE: Duration = Duration::from_millis(500);
@@ -247,18 +250,83 @@ async fn read_body(server: &mut NamedPipeServer, len: usize) -> Option<(Vec<u8>,
     Some((bytes, kept == len))
 }
 
+// The open connections of a record endpoint, oldest first, by accept number and
+// pipe handle. A sender closes its pipe before its send returns, so a sender
+// that sent first was accepted first.
+#[derive(Default)]
+struct Order(Mutex<VecDeque<(u64, usize)>>);
+
+impl Order {
+    fn open(self: &Arc<Self>, seq: u64, server: NamedPipeServer) -> Opened {
+        let handle = server.as_raw_handle() as usize;
+        self.lock().push_back((seq, handle));
+        Opened {
+            server,
+            order: self.clone(),
+            seq,
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, VecDeque<(u64, usize)>> {
+        self.0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    // Wait while an older connection may still hold a record sent before this
+    // one's, but no longer than a frame may take.
+    async fn wait_for_older(&self, seq: u64) {
+        let deadline = tokio::time::Instant::now() + FRAME_PATIENCE;
+        while self.older_may_hold(seq) && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(ORDER_RETRY).await;
+        }
+    }
+
+    // An older connection whose sender is gone or has bytes unread may hold one.
+    // One still open with nothing to read is a sender that has not sent yet.
+    fn older_may_hold(&self, seq: u64) -> bool {
+        self.lock()
+            .iter()
+            .take_while(|(older, _)| *older < seq)
+            .any(|(_, handle)| {
+                let mut available = 0;
+                let peeked = unsafe {
+                    PeekNamedPipe(
+                        *handle as _,
+                        std::ptr::null_mut(),
+                        0,
+                        std::ptr::null_mut(),
+                        &mut available,
+                        std::ptr::null_mut(),
+                    )
+                };
+                peeked == 0 || available > 0
+            })
+    }
+}
+
+// A connection on the order. Dropping it takes it off before its pipe closes.
+struct Opened {
+    server: NamedPipeServer,
+    order: Arc<Order>,
+    seq: u64,
+}
+
+impl Drop for Opened {
+    fn drop(&mut self) {
+        self.order.lock().retain(|(seq, _)| *seq != self.seq);
+    }
+}
+
 // Each record needs a slot in the queue. The first comes from the acceptor; a
 // later one is taken once its frame has begun, so a sender that is done does
 // not wait for a slot.
-async fn read_records(
-    mut server: NamedPipeServer,
-    first: OwnedPermit<Record>,
-    queue: mpsc::Sender<Record>,
-) {
-    let sender = client_pid(&server);
+async fn read_records(mut opened: Opened, first: OwnedPermit<Record>, queue: mpsc::Sender<Record>) {
+    let server = &mut opened.server;
+    let sender = client_pid(server);
     let mut first = Some(first);
     loop {
-        let len = tokio::time::timeout(FRAME_PATIENCE, read_len(&mut server)).await;
+        let len = tokio::time::timeout(FRAME_PATIENCE, read_len(server)).await;
         let Ok(Some(len)) = len else {
             return;
         };
@@ -269,10 +337,11 @@ async fn read_records(
                 Err(_) => return,
             },
         };
-        let body = tokio::time::timeout(FRAME_PATIENCE, read_body(&mut server, len)).await;
+        let body = tokio::time::timeout(FRAME_PATIENCE, read_body(server, len)).await;
         let Ok(Some((bytes, whole))) = body else {
             return;
         };
+        opened.order.wait_for_older(opened.seq).await;
         slot.send(Record { bytes, sender });
         if !whole {
             return;
@@ -288,13 +357,19 @@ pub fn bind_datagram(path: &Path) -> io::Result<Datagram> {
     let acceptor = tokio::spawn(async move {
         // Owned here, so aborting the acceptor aborts the readers too.
         let mut readers = JoinSet::new();
+        let order = Arc::new(Order::default());
+        let mut seq = 0;
         loop {
             while readers.try_join_next().is_some() {}
             let Ok(slot) = queue.clone().reserve_owned().await else {
                 return;
             };
             match accept(&name, &mut listening, RECORD_BUFFER).await {
-                Ok(server) => drop(readers.spawn(read_records(server, slot, queue.clone()))),
+                Ok(server) => {
+                    seq += 1;
+                    let opened = order.open(seq, server);
+                    drop(readers.spawn(read_records(opened, slot, queue.clone())));
+                }
                 // No new instance could be made; the listening one is still there.
                 Err(_) => tokio::time::sleep(Duration::from_millis(50)).await,
             }
