@@ -270,9 +270,24 @@ async fn should_report_an_error_when_the_terminal_program_is_missing() {
 
 #[tokio::test]
 async fn should_report_an_error_when_the_terminal_exits_with_failure() {
-    let error = reattach::spawn(vec!["false".into()], key())
+    // A long grace, so a slow start on a busy host is not taken for a running terminal.
+    let error = reattach::spawn_with_grace(vec!["false".into()], key(), Duration::from_secs(60))
         .await
         .unwrap_err();
+    assert!(error.to_string().contains("exited with"), "{error}");
+}
+
+#[tokio::test]
+async fn should_report_an_error_when_the_terminal_fails_after_a_slow_start_within_the_grace() {
+    let error = reattach::spawn_with_grace(
+        ["sh", "-c", "sleep 3; exit 1", "sh"]
+            .map(String::from)
+            .to_vec(),
+        key(),
+        Duration::from_secs(60),
+    )
+    .await
+    .unwrap_err();
     assert!(error.to_string().contains("exited with"), "{error}");
 }
 
