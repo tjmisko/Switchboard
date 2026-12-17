@@ -57,6 +57,7 @@ async fn first_clear_after(env: &mut common::env::Env, waiting: bool) -> Duratio
             "SWITCHBOARD_CODEX_INDEX",
             dir.join("codex/session_index.jsonl"),
         );
+        env.set("SWITCHBOARD_RUNTIME_DIR", dir.join("run"));
     }
     let process = Process {
         pid: 42,
