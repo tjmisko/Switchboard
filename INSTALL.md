@@ -20,8 +20,9 @@ extracting it.
 
 Run `switchboard setup --check` to check health post-install.
 
-`switchboard update` installs the latest release, or `switchboard update VERSION`
-that one. It skips hooks and does nothing when that release is already installed.
+`switchboard update` installs the latest release; `switchboard update VERSION` 
+installs `VERSION`. `switchboard update` does not adjust hooks. It is no-op 
+if the latest / requested release is already installed.
 
 ## From a checkout
 
