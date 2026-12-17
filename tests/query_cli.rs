@@ -295,6 +295,10 @@ fn should_prefer_an_ancestor_to_the_environment_when_both_match() {
     assert_eq!(json_of(&out)["session"], "inner");
 }
 
+#[cfg_attr(
+    windows,
+    ignore = "the helper reads pids from sh, which Git Bash numbers its own way"
+)]
 #[test]
 fn should_pick_the_nearest_ancestor_when_several_match() {
     let home = Home::new("q-whoami-nearest");
@@ -309,6 +313,10 @@ fn should_pick_the_nearest_ancestor_when_several_match() {
     assert_eq!(json_of(&out)["session"], "middle");
 }
 
+#[cfg_attr(
+    windows,
+    ignore = "the helper reads pids from sh, which Git Bash numbers its own way"
+)]
 #[test]
 fn should_walk_past_unmatched_ancestors_when_only_a_distant_one_matches() {
     let home = Home::new("q-whoami-distant");
@@ -535,8 +543,10 @@ mod stored {
         let elapsed = started.elapsed();
         assert_eq!(out.status.code(), Some(3));
         assert_eq!(stdout(&out), "");
+        // Starting a process alone takes longer than that on Windows.
+        let limit = if cfg!(windows) { 1000 } else { 100 };
         assert!(
-            elapsed < std::time::Duration::from_millis(100),
+            elapsed < std::time::Duration::from_millis(limit),
             "took {elapsed:?}"
         );
     }
@@ -561,8 +571,10 @@ mod stored {
             elapsed >= std::time::Duration::from_millis(50),
             "took {elapsed:?}"
         );
+        // Starting a process alone takes longer than that on Windows.
+        let limit = if cfg!(windows) { 1000 } else { 100 };
         assert!(
-            elapsed < std::time::Duration::from_millis(100),
+            elapsed < std::time::Duration::from_millis(limit),
             "took {elapsed:?}"
         );
     }

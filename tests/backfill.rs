@@ -64,6 +64,7 @@ impl Tree {
 
     fn request(&self, run: Option<&str>) -> BackfillRequest {
         BackfillRequest {
+            harness: switchboard::Harness::Claude,
             key: KEY,
             session: "session".into(),
             dir: self.session.clone(),
@@ -174,6 +175,8 @@ fn should_reject_arguments_when_a_flag_or_the_session_dir_is_missing() {
     let words = |s: &[&str]| s.iter().map(|w| w.to_string()).collect::<Vec<_>>();
     assert!(
         BackfillRequest::parse(&words(&[
+            "--harness",
+            "claude",
             "--pid",
             "1",
             "--start",
@@ -187,6 +190,8 @@ fn should_reject_arguments_when_a_flag_or_the_session_dir_is_missing() {
     );
     assert!(
         BackfillRequest::parse(&words(&[
+            "--harness",
+            "claude",
             "--pid",
             "1",
             "--start",
@@ -199,6 +204,8 @@ fn should_reject_arguments_when_a_flag_or_the_session_dir_is_missing() {
     );
     assert!(
         BackfillRequest::parse(&words(&[
+            "--harness",
+            "claude",
             "--pid",
             "x",
             "--start",
@@ -213,6 +220,8 @@ fn should_reject_arguments_when_a_flag_or_the_session_dir_is_missing() {
     );
     assert!(
         BackfillRequest::parse(&words(&[
+            "--harness",
+            "claude",
             "--pid",
             "1",
             "--start",
@@ -231,7 +240,7 @@ fn should_reject_arguments_when_a_flag_or_the_session_dir_is_missing() {
 
 #[tokio::test]
 async fn should_accept_a_child_observed_datagram_and_reject_other_kinds_in_the_collector() {
-    let (server, client) = tokio::net::UnixDatagram::pair().unwrap();
+    let (client, server) = switchboard::ipc::datagram_pair().unwrap();
     let (tx, mut rx) = tokio::sync::mpsc::channel(8);
     tokio::spawn(switchboard::collector::run(
         server,
@@ -250,6 +259,7 @@ async fn should_accept_a_child_observed_datagram_and_reject_other_kinds_in_the_c
         end: Some(2),
         blocking: false,
         in_flight: false,
+        kind: switchboard::model::events::ChildKind::Plain,
     }));
     for event in [&tick, &death, &child] {
         client
@@ -289,6 +299,7 @@ fn observed(id: &str, start: i64, last: i64, end: Option<i64>) -> ChildObservati
         end,
         blocking: false,
         in_flight: false,
+        kind: switchboard::model::events::ChildKind::Plain,
     }
 }
 
@@ -408,8 +419,7 @@ fn bash_rows(id: &str, command: &str) -> String {
 }
 
 #[test]
-fn should_emit_closed_tool_calls_for_root_and_flat_subagents_but_not_workflow_workers_when_backfilling()
- {
+fn should_emit_closed_tool_calls_for_root_flat_subagents_and_workflow_workers_when_backfilling() {
     let tree = Tree::new("calls");
     write(
         &tree.root.join("-tmp-project/session.jsonl"),
@@ -444,6 +454,206 @@ fn should_emit_closed_tool_calls_for_root_and_flat_subagents_but_not_workflow_wo
                 "toolu_a".to_string(),
                 "npm run".to_string()
             ),
+            ("b".to_string(), "toolu_b".to_string(), "make".to_string()),
+        ]
+    );
+}
+
+#[test]
+fn should_emit_a_worker_tool_wait_when_backfilling_a_long_bash_call_in_a_workflow_worker() {
+    let tree = Tree::new("worker-wait");
+    write(
+        &tree.session.join("subagents/workflows/wf_1/agent-b.jsonl"),
+        &bash_rows("toolu_b", "make"),
+    );
+    let waits: Vec<_> = collect(&tree.request(Some("wf_1")))
+        .into_iter()
+        .filter_map(|e| match e.kind {
+            EventKind::ToolWaitObserved(w) => Some((w.writer, (w.end.unwrap() - w.start) / 60_000)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(waits, [("b".to_string(), 4)]);
+}
+
+#[test]
+fn should_reject_arguments_when_the_harness_is_missing_or_unknown() {
+    let words = |s: &[&str]| s.iter().map(|w| w.to_string()).collect::<Vec<_>>();
+    let rest = [
+        "--pid",
+        "1",
+        "--start",
+        "1",
+        "--boot",
+        "1",
+        "--session",
+        "s",
+        "/d",
+    ];
+    assert!(BackfillRequest::parse(&words(&rest)).is_err());
+    let unknown: Vec<_> = ["--harness", "aider"].into_iter().chain(rest).collect();
+    assert!(BackfillRequest::parse(&words(&unknown)).is_err());
+    let known: Vec<_> = ["--harness", "pi"].into_iter().chain(rest).collect();
+    assert_eq!(
+        BackfillRequest::parse(&words(&known)).unwrap().harness,
+        switchboard::Harness::Pi
+    );
+}
+
+#[test]
+fn should_emit_nothing_when_the_harness_has_no_backfill() {
+    let tree = Tree::new("codex");
+    let mut found = Vec::new();
+    let request = BackfillRequest {
+        harness: switchboard::Harness::Codex,
+        ..tree.request(None)
+    };
+    emit(&request, &mut |event| found.push(event));
+    assert!(found.is_empty());
+    let mut claude = Vec::new();
+    emit(&tree.request(None), &mut |event| claude.push(event));
+    assert!(!claude.is_empty());
+}
+
+const COPIED_PROMPT: &str = "{\"type\":\"attachment\",\"isSidechain\":true,\"timestamp\":\"2026-11-05T09:00:00Z\",\"attachment\":{\"type\":\"queued_command\",\"prompt\":\"start the run\",\"forwardedIntent\":{\"source\":\"unattributed\"}}}\n";
+
+const COPIED_NOTIFICATION: &str = "{\"type\":\"attachment\",\"isSidechain\":true,\"timestamp\":\"2026-11-05T09:00:00Z\",\"attachment\":{\"type\":\"queued_command\",\"prompt\":\"<task-notification>\\n<task-id>bt1</task-id>\\n<status>completed</status>\\n</task-notification>\",\"forwardedIntent\":{\"source\":\"unattributed\"}}}\n";
+
+fn worker_spans(events: &[Event], id: &str) -> Vec<(i64, Option<i64>)> {
+    events
+        .iter()
+        .filter_map(|e| match &e.kind {
+            EventKind::WorkerObserved { child, .. } if child.id == id => {
+                Some((child.start, child.end))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn epoch_ms(time: &str) -> i64 {
+    switchboard::transcript::epoch(&serde_json::Value::String(time.into())).unwrap()
+}
+
+#[test]
+fn should_start_a_worker_at_its_task_when_its_transcript_begins_with_copied_coordinator_prompts() {
+    let tree = Tree::new("worker-copied");
+    let body = COPIED_PROMPT.to_owned()
+        + &typed("user", "2026-11-05T12:00:00Z", "{\"content\":\"go\"}")
+        + &typed(
+            "assistant",
+            "2026-11-05T12:03:00Z",
+            "{\"stop_reason\":\"end_turn\",\"content\":[]}",
+        );
+    write(
+        &tree.session.join("subagents/workflows/wf_1/agent-b.jsonl"),
+        &body,
+    );
+    let events = collect(&tree.request(Some("wf_1")));
+    assert_eq!(
+        worker_spans(&events, "b"),
+        [(
+            epoch_ms("2026-11-05T12:00:00Z"),
+            Some(epoch_ms("2026-11-05T12:03:00Z"))
+        )]
+    );
+    let run = events
+        .iter()
+        .find_map(|e| match &e.kind {
+            EventKind::WorkflowObserved { run, .. } => Some(run.clone()),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(run.start, epoch_ms("2026-11-05T12:00:00Z"));
+}
+
+#[test]
+fn should_emit_a_near_zero_worker_span_when_its_only_reply_is_a_rate_limit_error() {
+    let tree = Tree::new("worker-limit");
+    let body = COPIED_PROMPT.to_owned()
+        + &typed("user", "2026-11-05T12:00:00.000Z", "{\"content\":\"go\"}")
+        + "{\"type\":\"assistant\",\"timestamp\":\"2026-11-05T12:00:00.300Z\",\"isApiErrorMessage\":true,\"error\":\"rate_limit\",\"message\":{\"stop_reason\":\"stop_sequence\",\"content\":[{\"type\":\"text\",\"text\":\"You've hit your limit\"}]}}\n";
+    write(
+        &tree.session.join("subagents/workflows/wf_1/agent-b.jsonl"),
+        &body,
+    );
+    let spans = worker_spans(&collect(&tree.request(Some("wf_1"))), "b");
+    assert_eq!(spans.len(), 1);
+    assert_eq!(spans[0].1.unwrap() - spans[0].0, 300);
+}
+
+#[test]
+fn should_emit_one_worker_span_per_burst_when_a_worker_waited_more_than_ten_minutes() {
+    let tree = Tree::new("worker-gap");
+    let body = typed("user", "2026-11-05T12:00:00Z", "{\"content\":\"go\"}")
+        + &typed(
+            "assistant",
+            "2026-11-05T12:05:00Z",
+            "{\"stop_reason\":\"end_turn\",\"content\":[]}",
+        )
+        + &typed("user", "2026-11-05T14:00:00Z", "{\"content\":\"again\"}")
+        + &typed(
+            "assistant",
+            "2026-11-05T14:04:00Z",
+            "{\"stop_reason\":\"end_turn\",\"content\":[]}",
+        );
+    write(
+        &tree.session.join("subagents/workflows/wf_1/agent-b.jsonl"),
+        &body,
+    );
+    let minutes: Vec<_> = worker_spans(&collect(&tree.request(Some("wf_1"))), "b")
+        .into_iter()
+        .map(|(start, end)| (end.unwrap() - start) / 60_000)
+        .collect();
+    assert_eq!(minutes, [5, 4]);
+}
+
+#[test]
+fn should_not_open_a_subagent_burst_when_a_copied_coordinator_prompt_holds_a_task_notification() {
+    let tree = Tree::new("copied-notification");
+    let body = COPIED_NOTIFICATION.to_owned()
+        + &typed("user", "2026-11-05T12:00:00Z", "{\"content\":\"go\"}")
+        + &typed(
+            "assistant",
+            "2026-11-05T12:03:00Z",
+            "{\"stop_reason\":\"end_turn\",\"content\":[]}",
+        );
+    write(&tree.session.join("subagents/agent-a.jsonl"), &body);
+    let starts: Vec<_> = children(&collect(&tree.request(None)))
+        .into_iter()
+        .filter(|c| c.id == "a")
+        .map(|c| c.start)
+        .collect();
+    assert_eq!(starts, [epoch_ms("2026-11-05T12:00:00Z")]);
+}
+
+#[test]
+fn should_still_open_a_subagent_burst_when_its_own_task_notification_arrives() {
+    let tree = Tree::new("own-notification");
+    let own = "{\"type\":\"attachment\",\"isSidechain\":true,\"timestamp\":\"2026-11-05T12:30:00Z\",\"attachment\":{\"type\":\"queued_command\",\"prompt\":\"<task-notification>\\n<task-id>bt1</task-id>\\n<status>completed</status>\\n</task-notification>\"}}\n";
+    let body = typed("user", "2026-11-05T12:00:00Z", "{\"content\":\"go\"}")
+        + &typed(
+            "assistant",
+            "2026-11-05T12:03:00Z",
+            "{\"stop_reason\":\"end_turn\",\"content\":[]}",
+        )
+        + own
+        + &typed(
+            "assistant",
+            "2026-11-05T12:31:00Z",
+            "{\"stop_reason\":\"end_turn\",\"content\":[]}",
+        );
+    write(&tree.session.join("subagents/agent-a.jsonl"), &body);
+    let starts: Vec<_> = children(&collect(&tree.request(None)))
+        .into_iter()
+        .filter(|c| c.id == "a")
+        .map(|c| c.start)
+        .collect();
+    assert_eq!(
+        starts,
+        [
+            epoch_ms("2026-11-05T12:00:00Z"),
+            epoch_ms("2026-11-05T12:30:00Z")
         ]
     );
 }

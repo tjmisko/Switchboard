@@ -177,8 +177,7 @@ fn whoami(args: &[&str]) -> i32 {
 
 pub fn whoami_lookup(pid: Option<i32>) -> Result<Value, i32> {
     let explicit = pid.is_some();
-    let start =
-        pid.unwrap_or_else(|| rustix::process::getppid().map_or(0, |p| p.as_raw_nonzero().get()));
+    let start = pid.unwrap_or_else(crate::sys::parent_pid);
     let feed = std::fs::read_to_string(crate::config::feed_path()).ok();
     let stat = |pid: i32| {
         crate::sys::stat(pid)
@@ -239,10 +238,15 @@ mod stored {
     }
 
     fn dollars(micros: &Value, complete: &Value) -> String {
+        if complete.is_null() {
+            return String::new();
+        }
         match micros.as_i64() {
-            None => "unpriced".into(),
-            Some(m) if complete.as_bool() == Some(false) => format!("${:.2}+", m as f64 / 1e6),
-            Some(m) => format!("${:.2}", m as f64 / 1e6),
+            None => "  cost unpriced".into(),
+            Some(m) if complete.as_bool() == Some(false) => {
+                format!("  cost ${:.2}+", m as f64 / 1e6)
+            }
+            Some(m) => format!("  cost ${:.2}", m as f64 / 1e6),
         }
     }
 
@@ -297,7 +301,7 @@ mod stored {
         }
         let usage = &v["usage"];
         out += &format!(
-            "usage     in {}  out {}  cache read {}  cache create {}  cost {}\n",
+            "usage     in {}  out {}  cache read {}  cache create {}{}\n",
             usage["input"],
             usage["output"],
             usage["cache_read"],
@@ -306,7 +310,7 @@ mod stored {
         );
         for model in usage["models"].as_array().into_iter().flatten() {
             out += &format!(
-                "  {}  {} messages  in {}  out {}  cost {}\n",
+                "  {}  {} messages  in {}  out {}{}\n",
                 text(&model["model"]),
                 model["messages"],
                 model["input"],

@@ -6,8 +6,11 @@ use crate::{
     process::{self, ProcessKey},
 };
 use serde_json::Value;
-use std::{io, os::unix::fs::PermissionsExt, path::Path};
+use std::{io, path::Path};
 
+pub mod subscribe;
+#[cfg(unix)]
+pub mod subscribe_sync;
 pub mod watch;
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -112,8 +115,15 @@ fn publisher_of(view: &Value) -> Option<ProcessKey> {
 
 fn read_json(path: &Path) -> io::Result<Value> {
     let bytes = std::fs::read(path)?;
-    serde_json::from_slice(&bytes)
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+    parse_json(&bytes)
+}
+
+fn parse_json(bytes: &[u8]) -> io::Result<Value> {
+    serde_json::from_slice(bytes).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+}
+
+pub fn parse(line: &str) -> io::Result<Feed> {
+    parse_json(line.as_bytes()).map(|view| Feed::from_json(&view))
 }
 
 /// The only JSON parse on the consumer side.
@@ -248,8 +258,8 @@ pub fn display_name(row: &Row, projects: &Projects) -> (String, String, String) 
         .then(|| crate::names::lookup(Path::new(cwd)))
         .flatten()
         .unwrap_or_default();
-    let home = std::env::var_os("HOME");
-    let fallback = fallback_name(project, cwd, row.remote, home.as_deref().map(Path::new));
+    let home = crate::sys::home_dir();
+    let fallback = fallback_name(project, cwd, row.remote, home.as_deref());
     let short = own
         .short
         .or_else(|| {
@@ -352,32 +362,33 @@ pub fn mode() -> io::Result<String> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => DEFAULT_MODE.into(),
         Err(error) => return Err(error),
     };
-    if matches!(text.trim(), "chips" | "circles") {
+    if matches!(text.trim(), "chips" | "lamps" | "circles") {
         Ok(text.trim().into())
     } else {
-        Err(io::Error::other("display mode must be chips or circles"))
+        Err(io::Error::other(
+            "display mode must be chips, lamps or circles",
+        ))
     }
 }
 
 pub fn set_mode(requested: &str) -> io::Result<String> {
     let dir = config::state_dir();
-    std::fs::create_dir_all(&dir)?;
-    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
+    crate::sys::private_dir(&dir)?;
     let lock = std::fs::File::create(dir.join("display-mode.lock"))?;
     lock.lock()?;
     let next = match requested {
         "chips" => "chips",
         "circles" => "circles",
-        "toggle" => {
-            if mode()? == "chips" {
-                "circles"
-            } else {
-                "chips"
-            }
-        }
+        "lamps" => "lamps",
+        "toggle" => match mode()?.as_str() {
+            "chips" if cfg!(not(target_os = "macos")) => "lamps",
+            "chips" => "circles",
+            "lamps" => "circles",
+            _ => "chips",
+        },
         _ => {
             return Err(io::Error::other(
-                "display mode must be chips, circles, or toggle",
+                "display mode must be chips, lamps, circles, or toggle",
             ));
         }
     };

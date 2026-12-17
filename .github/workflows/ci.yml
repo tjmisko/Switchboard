@@ -26,6 +26,40 @@ jobs:
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test --no-fail-fast --all-targets
 
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test --no-fail-fast --all-targets
+      - run: cargo build --bins
+      - name: smoke
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\smoke-windows.ps1
+
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm run check
+      - run: npm run build
+      - name: compiled scripts match the TypeScript sources
+        run: |
+          git diff --exit-code -- dist
+          test -z "$(git status --porcelain -- dist)"
+      - run: npm test
+
   scripts:
     runs-on: ubuntu-latest
     steps:
@@ -33,7 +67,6 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
-      - run: node --test web/*.test.js
       - run: python3 -m unittest tests/install_hooks_test.py
       - run: python3 -m unittest tests/install_sh_test.py
       - run: python3 -m unittest tests/install_launchd_test.py

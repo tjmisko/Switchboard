@@ -59,6 +59,7 @@ fn session_file(base: &Path, lines: &[&str]) -> PathBuf {
 
 fn backfilled(path: &Path) -> Vec<Event> {
     let request = BackfillRequest {
+        harness: switchboard::Harness::Pi,
         key: KEY,
         session: SESSION.into(),
         dir: path.to_path_buf(),
@@ -114,6 +115,7 @@ fn should_keep_only_user_and_assistant_prose_when_digesting_a_pi_session() {
     }
 }
 
+#[cfg_attr(windows, ignore = "the command in the test is sh syntax")]
 #[tokio::test]
 async fn should_store_and_serve_a_summary_when_a_pi_session_ends() {
     let mut env = common::env::lock();

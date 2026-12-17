@@ -18,6 +18,7 @@ fn marker(gui: i64, window: u64) -> Marker {
     }
 }
 
+#[cfg_attr(windows, ignore = "the fixture names panes by Unix tty devices")]
 #[test]
 fn should_keep_the_title_tag_when_the_wm_is_not_app_granular() {
     let panes = parse_wezterm_panes(
@@ -308,6 +309,7 @@ fn should_not_be_app_level_when_the_wm_is_a_linux_desktop() {
     );
 }
 
+#[cfg_attr(windows, ignore = "the fixture names panes by Unix tty devices")]
 #[test]
 fn should_not_need_a_window_raise_when_the_wm_is_not_app_granular() {
     let app_window = |pid: i32| Window {

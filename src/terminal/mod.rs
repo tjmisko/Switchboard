@@ -5,16 +5,25 @@ use std::{io, time::Duration};
 
 #[cfg(target_os = "macos")]
 pub mod apple_terminal;
+pub mod applescript;
+#[cfg(target_os = "macos")]
+pub mod ghostty;
 pub mod herdr_app;
+#[cfg(target_os = "macos")]
+pub mod iterm2;
 mod kitty;
 #[cfg(target_os = "linux")]
 mod pty_owner;
 mod wezterm;
+#[cfg(windows)]
+mod windows_terminal;
 pub use crate::mux::tmux::*;
 pub use kitty::*;
 #[cfg(target_os = "linux")]
 pub use pty_owner::*;
 pub use wezterm::*;
+#[cfg(windows)]
+pub use windows_terminal::*;
 
 pub async fn command(program: &str, args: &[&str]) -> io::Result<Vec<u8>> {
     let mut cmd = tokio::process::Command::new(program);
@@ -42,11 +51,7 @@ async fn spawn(
     Ok(out.stdout)
 }
 
-pub fn tty_number(path: &str) -> Option<i32> {
-    use std::os::unix::fs::MetadataExt;
-    let dev = std::fs::metadata(path).ok()?.rdev();
-    Some(dev as i32)
-}
+pub use crate::sys::tty_number;
 
 /// Terminal: a program that owns panes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,10 +65,19 @@ pub enum Terminal {
     Tmux,
     #[cfg(target_os = "linux")]
     Herdr,
+    #[cfg(target_os = "linux")]
+    Zellij,
     HerdrApp,
     /// macOS Terminal.app, driven over AppleScript.
     #[cfg(target_os = "macos")]
     AppleTerminal,
+    #[cfg(target_os = "macos")]
+    Ghostty,
+    #[cfg(target_os = "macos")]
+    ITerm2,
+    /// Windows Terminal: its window is raised whole; it has no way to pick a tab.
+    #[cfg(windows)]
+    WindowsTerminal,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -94,10 +108,23 @@ pub enum PaneHandle {
         terminal: String,
         pane: String,
     },
+    #[cfg(target_os = "linux")]
+    Zellij {
+        session: String,
+        pane: u32,
+    },
     /// The tab whose tty is `tty` in the Terminal.app window whose id is `window`.
     #[cfg(target_os = "macos")]
     AppleTerminal {
         window: u64,
+        tty: String,
+    },
+    #[cfg(target_os = "macos")]
+    Ghostty {
+        tty: String,
+    },
+    #[cfg(target_os = "macos")]
+    ITerm2 {
         tty: String,
     },
 }
@@ -246,9 +273,17 @@ impl Terminal {
         Terminal::Tmux,
         #[cfg(target_os = "linux")]
         Terminal::Herdr,
+        #[cfg(target_os = "linux")]
+        Terminal::Zellij,
         Terminal::HerdrApp,
         #[cfg(target_os = "macos")]
         Terminal::AppleTerminal,
+        #[cfg(target_os = "macos")]
+        Terminal::Ghostty,
+        #[cfg(target_os = "macos")]
+        Terminal::ITerm2,
+        #[cfg(windows)]
+        Terminal::WindowsTerminal,
     ];
 
     fn spec(self) -> &'static Spec {
@@ -262,9 +297,17 @@ impl Terminal {
             Terminal::Tmux => &crate::mux::tmux::SPEC,
             #[cfg(target_os = "linux")]
             Terminal::Herdr => &crate::mux::herdr::SPEC,
+            #[cfg(target_os = "linux")]
+            Terminal::Zellij => &crate::mux::zellij::SPEC,
             Terminal::HerdrApp => &herdr_app::SPEC,
             #[cfg(target_os = "macos")]
             Terminal::AppleTerminal => &apple_terminal::SPEC,
+            #[cfg(target_os = "macos")]
+            Terminal::Ghostty => &ghostty::SPEC,
+            #[cfg(target_os = "macos")]
+            Terminal::ITerm2 => &iterm2::SPEC,
+            #[cfg(windows)]
+            Terminal::WindowsTerminal => &windows_terminal::SPEC,
         }
     }
 
@@ -312,9 +355,17 @@ impl Terminal {
             Terminal::Tmux => found("tmux"),
             #[cfg(target_os = "linux")]
             Terminal::Herdr => found("herdr") && crate::mux::herdr::running(),
+            #[cfg(target_os = "linux")]
+            Terminal::Zellij => found("zellij"),
             Terminal::HerdrApp => herdr_app::running(),
             #[cfg(target_os = "macos")]
             Terminal::AppleTerminal => apple_terminal::running().is_some(),
+            #[cfg(target_os = "macos")]
+            Terminal::Ghostty => ghostty::running().is_some(),
+            #[cfg(target_os = "macos")]
+            Terminal::ITerm2 => iterm2::running().is_some(),
+            #[cfg(windows)]
+            Terminal::WindowsTerminal => found("wt"),
         }
     }
 
@@ -378,9 +429,20 @@ impl Terminal {
             Terminal::Tmux => tmux_panes().await,
             #[cfg(target_os = "linux")]
             Terminal::Herdr => Ok(crate::mux::herdr::scan().await?.panes),
+            #[cfg(target_os = "linux")]
+            Terminal::Zellij => crate::mux::zellij::panes().await,
             Terminal::HerdrApp => Ok(herdr_app::scan().await?.panes),
             #[cfg(target_os = "macos")]
             Terminal::AppleTerminal => apple_terminal::panes().await,
+            #[cfg(target_os = "macos")]
+            Terminal::Ghostty => ghostty::panes().await,
+            #[cfg(target_os = "macos")]
+            Terminal::ITerm2 => iterm2::panes().await,
+            #[cfg(windows)]
+            Terminal::WindowsTerminal => {
+                let stats = crate::sys::recent(crate::sys::RECENT);
+                Ok(windows_terminal_panes(windows, &stats))
+            }
         }
     }
 
@@ -441,6 +503,10 @@ impl Terminal {
             (Terminal::Herdr, PaneHandle::Herdr { socket, pane }) => {
                 crate::mux::herdr::focus(socket, pane).await
             }
+            #[cfg(target_os = "linux")]
+            (Terminal::Zellij, PaneHandle::Zellij { session, pane }) => {
+                crate::mux::zellij::focus(session, *pane).await
+            }
             (
                 Terminal::HerdrApp,
                 PaneHandle::HerdrApp {
@@ -453,6 +519,10 @@ impl Terminal {
             (Terminal::AppleTerminal, PaneHandle::AppleTerminal { window, tty, .. }) => {
                 apple_terminal::focus(*window, tty).await
             }
+            #[cfg(target_os = "macos")]
+            (Terminal::Ghostty, PaneHandle::Ghostty { tty }) => ghostty::focus(tty).await,
+            #[cfg(target_os = "macos")]
+            (Terminal::ITerm2, PaneHandle::ITerm2 { tty }) => iterm2::focus(tty).await,
             _ => Err(io::Error::other("pane handle does not match terminal")),
         }
     }
@@ -516,6 +586,10 @@ impl Terminal {
             (Terminal::Herdr, PaneHandle::Herdr { socket, pane }) => {
                 crate::mux::herdr::is_focused(socket, pane).await
             }
+            #[cfg(target_os = "linux")]
+            (Terminal::Zellij, PaneHandle::Zellij { session, pane }) => {
+                crate::mux::zellij::is_focused(session, *pane).await
+            }
             (Terminal::HerdrApp, PaneHandle::HerdrApp { socket, pane, .. }) => {
                 herdr_app::is_focused(socket, pane).await
             }
@@ -523,18 +597,19 @@ impl Terminal {
             (Terminal::AppleTerminal, PaneHandle::AppleTerminal { window, tty, .. }) => {
                 apple_terminal::is_selected(*window, tty).await
             }
+            #[cfg(target_os = "macos")]
+            (Terminal::Ghostty, PaneHandle::Ghostty { tty }) => ghostty::is_focused(tty).await,
+            #[cfg(target_os = "macos")]
+            (Terminal::ITerm2, PaneHandle::ITerm2 { tty }) => iterm2::is_focused(tty).await,
             _ => Err(io::Error::other("pane handle does not match terminal")),
         }
     }
 }
 
 fn on_path(program: &str) -> bool {
-    use std::os::unix::fs::PermissionsExt;
     std::env::var_os("PATH").is_some_and(|paths| {
-        std::env::split_paths(&paths).any(|dir| {
-            std::fs::metadata(dir.join(program))
-                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-        })
+        let file = format!("{program}{}", std::env::consts::EXE_SUFFIX);
+        std::env::split_paths(&paths).any(|dir| crate::sys::is_executable(&dir.join(&file)))
     })
 }
 
@@ -571,6 +646,16 @@ pub fn running_apps() -> Vec<TerminalApp> {
     apps.extend(apple_terminal::running().map(|pid| TerminalApp {
         pid,
         class: "terminal",
+        windows: AppWindows::Scripted,
+    }));
+    apps.extend(ghostty::running().map(|pid| TerminalApp {
+        pid,
+        class: "ghostty",
+        windows: AppWindows::Scripted,
+    }));
+    apps.extend(iterm2::running().map(|pid| TerminalApp {
+        pid,
+        class: "iterm2",
         windows: AppWindows::Scripted,
     }));
     apps

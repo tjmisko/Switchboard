@@ -23,6 +23,10 @@ fn should_pass_the_lua_module_tests_when_lua_is_installed() {
     );
 }
 
+#[cfg_attr(
+    windows,
+    ignore = "install-hooks.sh is the Unix installer; Windows uses install.ps1"
+)]
 #[test]
 fn should_print_two_setup_lines_when_installing_the_wezterm_target() {
     let output = Command::new("bash")
@@ -37,6 +41,10 @@ fn should_print_two_setup_lines_when_installing_the_wezterm_target() {
     assert!(text.contains("format_window_title"));
 }
 
+#[cfg_attr(
+    windows,
+    ignore = "install-hooks.sh is the Unix installer; Windows uses install.ps1"
+)]
 #[test]
 fn should_not_touch_any_file_when_installing_the_wezterm_target() {
     let home = common::scratch(format!("switchboard-wez-{}", std::process::id()));

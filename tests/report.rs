@@ -50,6 +50,13 @@ fn should_map_heartbeat_to_no_action_when_event_is_heartbeat() {
 }
 
 #[test]
+fn should_map_interrupt_to_run_end_and_denial_to_attention_clear_when_reported() {
+    let action = |event: &str| provided(send(with("event", json!(event))).unwrap()).action;
+    assert_eq!(action("RunInterrupted"), Some(Action::RunEnd));
+    assert_eq!(action("ApprovalDenied"), Some(Action::AttentionClear));
+}
+
+#[test]
 fn should_reject_datagram_when_v_is_2_missing_a_string_or_a_float() {
     for v in [
         json!(2),
@@ -158,6 +165,10 @@ fn should_reject_event_when_it_is_internal_unknown_or_miscased() {
     for event in [
         "PreToolUse",
         "ToolStart",
+        "ToolEnd",
+        "ToolFailed",
+        "PermissionDenied",
+        "Interrupt",
         "Usage",
         "ChildSpawn",
         "ProcessDetect",
@@ -184,9 +195,11 @@ fn should_accept_every_report_event_name_when_spelled_exactly() {
         "SessionStart",
         "RunStart",
         "RunEnd",
+        "RunInterrupted",
         "RunFailed",
         "AttentionRaise",
         "AttentionClear",
+        "ApprovalDenied",
         "SessionEnd",
         "Heartbeat",
     ] {
@@ -570,6 +583,18 @@ async fn should_go_to_permission_then_back_to_working_when_attention_raise_then_
 }
 
 #[tokio::test]
+async fn should_go_back_to_working_when_a_reported_approval_is_denied() {
+    let mut rig = Rig::new(Switchboard::new());
+    rig.send(start(&rig, "aider", "a", "RunStart", 0)).await;
+    rig.send(start(&rig, "aider", "a", "AttentionRaise", 10))
+        .await;
+    assert_eq!(rig.rows().await[0].status, Status::Permission);
+    rig.send(start(&rig, "aider", "a", "ApprovalDenied", 20))
+        .await;
+    assert_eq!(rig.rows().await[0].status, Status::Working);
+}
+
+#[tokio::test]
 async fn should_end_the_row_when_a_keyless_session_end_arrives_and_mint_a_fresh_row_when_the_id_starts_again()
  {
     let mut rig = Rig::new(Switchboard::new());
@@ -942,6 +967,7 @@ fn should_bind_to_a_live_child_when_pid_and_starttime_match() {
     child.wait().unwrap();
 }
 
+#[cfg(unix)]
 #[test]
 fn should_not_bind_when_starttime_mismatches_the_pid_is_dead_foreign_or_invalid() {
     let mut child = spawn_sleep();
@@ -952,13 +978,28 @@ fn should_not_bind_when_starttime_mismatches_the_pid_is_dead_foreign_or_invalid(
     child.kill().unwrap();
     child.wait().unwrap();
     assert!(process::bind(aider(), pid, real, None, &[]).is_none());
-    let foreign = common::foreign_process();
-    assert!(process::bind(aider(), foreign.pid, starttime(foreign.pid), None, &[]).is_none());
     for pid in [0, -1, i32::MIN, i32::MAX] {
         assert!(process::bind(aider(), pid, 1, None, &[]).is_none(), "{pid}");
     }
+    let Some(foreign) = common::foreign_process() else {
+        eprintln!("skipped the foreign check: no process owned by another user is visible");
+        return;
+    };
+    assert!(process::bind(aider(), foreign.pid, starttime(foreign.pid), None, &[]).is_none());
 }
 
+#[cfg(unix)]
+#[test]
+fn should_find_a_process_owned_by_another_user_when_one_is_visible() {
+    let Some(foreign) = common::foreign_process() else {
+        return;
+    };
+    let own = rustix::process::getuid().as_raw();
+    assert_ne!(switchboard::sys::uid(foreign.pid), Some(own));
+    assert!(switchboard::sys::uid(foreign.pid).is_some());
+}
+
+#[cfg_attr(windows, ignore = "Windows has no zombie processes")]
 #[test]
 fn should_not_bind_when_the_process_is_a_zombie() {
     let mut child = spawn_sleep();

@@ -121,7 +121,7 @@ fn should_keep_the_agent_unchanged_when_only_usage_arrives() {
 
 #[tokio::test]
 async fn should_forward_usage_when_the_collector_receives_it() {
-    let (tx, rx) = tokio::net::UnixDatagram::pair().unwrap();
+    let (tx, rx) = switchboard::ipc::datagram_pair().unwrap();
     let (events, mut inbox) = tokio::sync::mpsc::channel(4);
     tokio::spawn(switchboard::collector::run(
         rx,
@@ -160,4 +160,20 @@ fn should_carry_the_provider_when_pi_usage_names_it() {
     assert_eq!(u.provider.as_deref(), Some("openrouter"));
     payload["provider"] = json!("");
     assert_eq!(usage_of(&payload, Some(key()), 100).unwrap().provider, None);
+}
+
+#[test]
+fn should_name_the_child_when_a_usage_payload_carries_an_agent_id() {
+    let mut payload = fixture();
+    assert_eq!(usage_of(&payload, Some(key()), 100).unwrap().child, None);
+    payload["agent_id"] = json!("call#0");
+    assert_eq!(
+        usage_of(&payload, Some(key()), 100)
+            .unwrap()
+            .child
+            .as_deref(),
+        Some("call#0")
+    );
+    payload["agent_id"] = json!("");
+    assert_eq!(usage_of(&payload, Some(key()), 100).unwrap().child, None);
 }

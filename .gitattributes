@@ -1,0 +1,3 @@
+# Fixtures and snapshots are compared byte for byte, so a Windows checkout keeps LF.
+* text=auto eol=lf
+web/dist/** linguist-generated=true

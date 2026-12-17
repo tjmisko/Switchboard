@@ -228,3 +228,15 @@ fn should_keep_claude_when_argv0_only_starts_with_a_search_tool_name() {
 fn should_not_skip_other_harnesses_when_argv0_is_a_search_tool_name() {
     assert!(interactive(Harness::Codex, &argv(&["rg"])));
 }
+
+#[test]
+fn should_keep_a_batch_verb_batch_when_a_harness_other_than_claude_passes_dash_p() {
+    assert!(!interactive(
+        Harness::Codex,
+        &argv(&["codex", "exec", "-p", "work"])
+    ));
+    assert!(!interactive(
+        Harness::Opencode,
+        &argv(&["opencode", "run", "--print"])
+    ));
+}

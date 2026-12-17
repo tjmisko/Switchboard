@@ -5,9 +5,7 @@ use std::path::{Path, PathBuf};
 fn agent_dir() -> PathBuf {
     std::env::var_os("PI_CODING_AGENT_DIR")
         .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".pi/agent")
-        })
+        .unwrap_or_else(|| crate::sys::home_dir().unwrap_or_default().join(".pi/agent"))
 }
 
 pub fn sessions() -> PathBuf {
@@ -53,4 +51,22 @@ pub fn transcript(base: &Path, session: &str, cwd: Option<&Path>) -> Option<Path
         .filter_map(Result::ok)
         .filter(|entry| entry.file_type().is_ok_and(|t| t.is_dir()))
         .find_map(|entry| find(&entry.path(), &suffix))
+}
+
+// A subagent saves its session in `<parent file without .jsonl>/subagents/`, named like any
+// other session file; its session id is its agent id.
+pub fn children(transcript: &Path) -> Vec<(String, PathBuf)> {
+    let Ok(entries) = std::fs::read_dir(transcript.with_extension("").join("subagents")) else {
+        return Vec::new();
+    };
+    entries
+        .take(4096)
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_type().is_ok_and(|t| t.is_file()))
+        .filter_map(|entry| {
+            let name = entry.file_name();
+            let (_, id) = name.to_str()?.strip_suffix(".jsonl")?.rsplit_once('_')?;
+            crate::transcript::safe_id(id).then(|| (id.to_owned(), entry.path()))
+        })
+        .collect()
 }

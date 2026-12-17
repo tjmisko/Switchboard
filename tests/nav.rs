@@ -19,6 +19,7 @@ fn joined(
     )
 }
 
+#[cfg_attr(windows, ignore = "the fixture names panes by Unix tty devices")]
 #[test]
 fn duplicate_window_numbers_require_the_gui_identity() {
     let panes = json!([{"tty_name":"/dev/null", "pane_id":0, "window_id":0}]);
@@ -82,6 +83,7 @@ fn waybar_selectors_reject_a_different_boot() {
     );
 }
 
+#[cfg_attr(windows, ignore = "the fixture names panes by Unix tty devices")]
 #[test]
 fn should_read_workspace_and_pane_position_when_the_window_is_resolved() {
     let panes = json!([{"tty_name":"/dev/null", "pane_id":3, "window_id":0, "tab_id":2, "left_col":68, "top_row":0}]);
@@ -96,6 +98,7 @@ fn should_read_workspace_and_pane_position_when_the_window_is_resolved() {
     assert_eq!((place.tab, place.col, place.row), (1, 68, 0));
 }
 
+#[cfg_attr(windows, ignore = "the fixture names panes by Unix tty devices")]
 #[test]
 fn should_leave_place_unknown_when_hyprland_omits_the_workspace() {
     let panes = json!([{"tty_name":"/dev/null", "pane_id":3, "window_id":0}]);
@@ -135,6 +138,7 @@ fn focused_ttys(
         .collect()
 }
 
+#[cfg_attr(windows, ignore = "the fixture names panes by Unix tty devices")]
 #[test]
 fn should_pick_the_gui_focused_pane_when_tabs_share_a_window() {
     for _ in 0..50 {
@@ -149,12 +153,14 @@ fn should_pick_the_gui_focused_pane_when_tabs_share_a_window() {
     }
 }
 
+#[cfg_attr(windows, ignore = "the fixture names panes by Unix tty devices")]
 #[test]
 fn should_report_two_focused_routes_when_the_fallback_is_ambiguous() {
     let routes = two_tabs_in_one_window(None, true);
     assert_eq!(focused_ttys(&routes).len(), 2);
 }
 
+#[cfg_attr(windows, ignore = "the fixture names panes by Unix tty devices")]
 #[test]
 fn should_report_no_focus_when_another_window_is_active() {
     let routes = two_tabs_in_one_window(Some(4), false);
@@ -171,12 +177,79 @@ fn should_parse_pane_state_when_the_command_is_well_formed() {
             gui: 4321,
             window: 9,
             pane: 3,
-            focused: true
+            focused: true,
+            seen_ms: None,
         })
     );
     assert_eq!(
         parse_pane_state("pane-state 4321 9 3 false").map(|s| s.focused),
         Some(false)
+    );
+}
+
+#[test]
+fn should_parse_seen_ms_when_pane_state_carries_a_fifth_word() {
+    use switchboard::nav::parse_pane_state;
+    assert_eq!(
+        parse_pane_state("pane-state 4321 9 3 true 1700000000250").and_then(|s| s.seen_ms),
+        Some(1_700_000_000_250)
+    );
+}
+
+#[test]
+fn should_reject_pane_state_when_seen_ms_is_not_a_plain_number() {
+    use switchboard::nav::parse_pane_state;
+    for bad in [
+        "pane-state 1 2 3 true -5",
+        "pane-state 1 2 3 true +5",
+        "pane-state 1 2 3 true 1.5",
+        "pane-state 1 2 3 true 1e3",
+        "pane-state 1 2 3 true ",
+        "pane-state 1 2 3 true 5 6",
+        "pane-state 1 2 3 true 99999999999999999999",
+    ] {
+        assert_eq!(parse_pane_state(bad), None, "{bad}");
+    }
+}
+
+#[test]
+fn should_count_a_pane_switch_when_the_focused_pane_of_a_window_changes() {
+    use switchboard::nav::{PaneFocus, parse_pane_state};
+    let mut focus = PaneFocus::default();
+    let state = |text| parse_pane_state(text).unwrap();
+    assert!(
+        !focus.switched(&state("pane-state 1 2 3 true")),
+        "first sight of a window"
+    );
+    assert!(focus.switched(&state("pane-state 1 2 4 true")));
+    assert!(focus.switched(&state("pane-state 1 2 3 true 1700000000250")));
+}
+
+#[test]
+fn should_not_count_a_pane_switch_when_a_window_regains_focus_with_the_same_pane() {
+    use switchboard::nav::{PaneFocus, parse_pane_state};
+    let mut focus = PaneFocus::default();
+    let state = |text| parse_pane_state(text).unwrap();
+    assert!(!focus.switched(&state("pane-state 1 2 3 true")));
+    assert!(!focus.switched(&state("pane-state 1 2 3 false")));
+    assert!(!focus.switched(&state("pane-state 1 2 3 true")));
+}
+
+#[test]
+fn should_not_count_a_pane_switch_when_focus_moves_to_another_window() {
+    use switchboard::nav::{PaneFocus, parse_pane_state};
+    let mut focus = PaneFocus::default();
+    let state = |text| parse_pane_state(text).unwrap();
+    assert!(!focus.switched(&state("pane-state 1 2 3 true")));
+    assert!(!focus.switched(&state("pane-state 1 5 6 true")));
+    assert!(
+        !focus.switched(&state("pane-state 9 2 7 true")),
+        "another GUI"
+    );
+    assert!(!focus.switched(&state("pane-state 1 2 3 true")));
+    assert!(
+        !focus.switched(&state("pane-state 1 2 8 false")),
+        "an unfocused report"
     );
 }
 
@@ -199,6 +272,7 @@ fn should_reject_pane_state_when_the_command_is_malformed() {
     }
 }
 
+#[cfg_attr(windows, ignore = "the fixture names panes by Unix tty devices")]
 #[test]
 fn should_find_the_tty_when_pane_state_names_a_routed_pane() {
     use switchboard::nav::{PaneState, pane_tty};
@@ -211,6 +285,7 @@ fn should_find_the_tty_when_pane_state_names_a_routed_pane() {
         window,
         pane,
         focused: true,
+        seen_ms: None,
     };
     assert_eq!(pane_tty(&routes, &state(100, 0, 3)), Some(tty));
     assert_eq!(pane_tty(&routes, &state(200, 0, 3)), None);
@@ -244,6 +319,7 @@ fn tty_of(
         .0
 }
 
+#[cfg_attr(windows, ignore = "the fixture names panes by Unix tty devices")]
 #[test]
 fn should_select_the_session_in_a_focused_window_when_the_compositor_reports_its_address() {
     let routes = two_window_routes("0x200", None);
@@ -254,17 +330,19 @@ fn should_select_the_session_in_a_focused_window_when_the_compositor_reports_its
     );
 }
 
+#[cfg_attr(windows, ignore = "the fixture names panes by Unix tty devices")]
 #[test]
-fn should_leave_the_selection_unchanged_when_the_address_matches_no_route() {
+fn should_clear_the_selection_when_the_address_matches_no_route() {
     let routes = two_window_routes("0x200", None);
     let current = tty_of(&routes, "0x100");
     assert_eq!(
         route_for_address(&routes, Some("0x999"), Some(current)),
-        Some(current)
+        None
     );
     assert_eq!(route_for_address(&routes, Some("0x999"), None), None);
 }
 
+#[cfg_attr(windows, ignore = "the fixture names panes by Unix tty devices")]
 #[test]
 fn should_prefer_the_pane_last_known_focused_when_several_routes_share_a_window() {
     for focused in [3, 4] {
@@ -281,6 +359,7 @@ fn should_prefer_the_pane_last_known_focused_when_several_routes_share_a_window(
     }
 }
 
+#[cfg_attr(windows, ignore = "the fixture names panes by Unix tty devices")]
 #[test]
 fn should_clear_the_selection_when_the_compositor_reports_no_active_window() {
     let routes = two_window_routes("0x200", None);
@@ -365,6 +444,7 @@ fn one_route() -> std::collections::HashMap<switchboard::model::location::Locati
     joined(panes, clients, Some(100), Some("/tmp/gui-sock-100"), None)
 }
 
+#[cfg_attr(windows, ignore = "the fixture names panes by Unix tty devices")]
 #[test]
 fn should_focus_with_the_last_good_route_when_the_refresh_is_stale() {
     let routes = one_route();

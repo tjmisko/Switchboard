@@ -1,6 +1,7 @@
 //! `switchboard setup`: checks an install and reports what is wrong.
 
 use crate::config;
+use crate::harness::HookMarker;
 use serde_json::{Value, json};
 use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpStream};
@@ -75,6 +76,7 @@ pub struct Facts {
     /// The dashboard address and whether it answered; None when no dashboard is configured.
     pub dashboard: Option<(SocketAddr, bool)>,
     pub unsupported_desktop: Option<String>,
+    pub desktop_missing: Option<String>,
 }
 
 pub fn evaluate(facts: &Facts) -> Vec<Finding> {
@@ -93,6 +95,10 @@ pub fn evaluate(facts: &Facts) -> Vec<Finding> {
     }
     if let Some(desktop) = &facts.unsupported_desktop {
         let detail = format!("{desktop}: focus is not supported there yet");
+        out.push(finding("desktop", Level::Warn, detail));
+    }
+    if let Some(missing) = &facts.desktop_missing {
+        let detail = format!("focus needs {missing}");
         out.push(finding("desktop", Level::Warn, detail));
     }
     out
@@ -302,10 +308,12 @@ pub fn release_of(exe: &Path) -> Option<(PathBuf, String)> {
     ))
 }
 
-pub fn hooked(name: &str, config: &Path) -> bool {
-    match name {
-        "Pi" => config.join("agent/extensions/switchboard.ts").exists(),
-        _ => std::fs::read_to_string(config).is_ok_and(|text| text.contains("switchboard-hook")),
+pub fn hooked(home: &Path, marker: HookMarker) -> bool {
+    match marker {
+        HookMarker::Exists(path) => home.join(path).exists(),
+        HookMarker::Contains(path, needle) => {
+            std::fs::read_to_string(home.join(path)).is_ok_and(|text| text.contains(needle))
+        }
     }
 }
 
@@ -374,18 +382,18 @@ async fn ask_health() -> Option<Health> {
 async fn gather() -> io::Result<Facts> {
     let exe = std::env::current_exe().and_then(std::fs::canonicalize)?;
     let installed = release_of(&exe).map(|(_, version)| version);
-    let home =
-        PathBuf::from(std::env::var_os("HOME").ok_or_else(|| io::Error::other("HOME is not set"))?);
+    let home = crate::sys::home_dir().ok_or_else(|| io::Error::other("HOME is not set"))?;
     let dashboard = config::listen_address()?.map(|address| (address, answers(address)));
     Ok(Facts {
         installed,
         health: ask_health().await,
-        daemon_pids: daemon_pids(&ps()?),
+        daemon_pids: running_daemons()?,
         agents: launch_agents(&home.join("Library/LaunchAgents")),
         shadows: shadows(&exe, std::env::var_os("PATH").unwrap_or_default()),
         harnesses: harnesses(&home),
         dashboard,
         unsupported_desktop: unsupported_desktop(),
+        desktop_missing: desktop_missing().await,
     })
 }
 
@@ -399,8 +407,46 @@ fn unsupported_desktop() -> Option<String> {
     None
 }
 
-fn ps() -> io::Result<String> {
-    let uid = rustix::process::getuid().as_raw().to_string();
+#[doc(hidden)]
+#[cfg(target_os = "linux")]
+pub async fn desktop_missing() -> Option<String> {
+    crate::wm::Wm::detect()?.missing().await.map(String::from)
+}
+
+#[doc(hidden)]
+#[cfg(not(target_os = "linux"))]
+pub async fn desktop_missing() -> Option<String> {
+    None
+}
+
+/// This user's daemons among `stats`: a `switchboard` program with no arguments.
+pub fn daemons_among(
+    stats: &[crate::sys::Stat],
+    ours: impl Fn(i32) -> bool,
+    cmdline: impl Fn(i32) -> Option<Vec<String>>,
+) -> Vec<u32> {
+    stats
+        .iter()
+        .filter(|stat| stat.comm == config::NAME && ours(stat.pid))
+        .filter(|stat| cmdline(stat.pid).is_some_and(|args| args.len() == 1))
+        .filter_map(|stat| u32::try_from(stat.pid).ok())
+        .collect()
+}
+
+// `ps` lists by user id; a system without user ids is asked through `sys`.
+fn running_daemons() -> io::Result<Vec<u32>> {
+    let Some(uid) = crate::sys::own_uid() else {
+        return Ok(daemons_among(
+            &crate::sys::processes(),
+            |pid| crate::sys::same_user(pid) == Some(true),
+            crate::sys::cmdline,
+        ));
+    };
+    Ok(daemon_pids(&ps(uid)?))
+}
+
+fn ps(uid: u32) -> io::Result<String> {
+    let uid = uid.to_string();
     let output = std::process::Command::new("ps")
         .args(["-U", &uid, "-o", "pid=,args="])
         .output()?;
@@ -423,28 +469,20 @@ fn launch_agents(dir: &Path) -> Vec<Agent> {
 
 fn shadows(exe: &Path, path: std::ffi::OsString) -> Vec<PathBuf> {
     std::env::split_paths(&path)
-        .map(|dir| dir.join("switchboard"))
+        .map(|dir| dir.join(format!("switchboard{}", std::env::consts::EXE_SUFFIX)))
         .filter(|candidate| candidate.is_file())
         .filter(|candidate| std::fs::canonicalize(candidate).ok().as_deref() != Some(exe))
         .collect()
 }
 
-fn harnesses(home: &Path) -> Vec<Harness> {
-    let known = [
-        (
-            "Claude Code",
-            home.join(".claude"),
-            home.join(".claude/settings.json"),
-        ),
-        ("Codex", home.join(".codex"), home.join(".codex/hooks.json")),
-        ("Pi", home.join(".pi"), home.join(".pi")),
-    ];
-    known
+pub fn harnesses(home: &Path) -> Vec<Harness> {
+    crate::harness::Harness::ALL
         .into_iter()
-        .filter(|(_, dir, _)| dir.is_dir())
-        .map(|(name, _, config)| Harness {
-            name,
-            hooked: hooked(name, &config),
+        .filter_map(|harness| harness.rules().setup)
+        .filter(|setup| home.join(setup.config_dir).is_dir())
+        .map(|setup| Harness {
+            name: setup.label,
+            hooked: hooked(home, setup.hook),
         })
         .collect()
 }

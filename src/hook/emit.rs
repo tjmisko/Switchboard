@@ -1,7 +1,7 @@
 //! Builds a hook record and sends it to the daemon.
 
 use crate::{
-    claude::{claude_provider, tasks::parse_all},
+    adapter,
     harness::{Custom, Harness},
     process::{self, ProcessKey},
     wire,
@@ -108,9 +108,7 @@ pub fn main() {
     {
         payload["session_id"] = format!("{}:{id}", source.as_str()).into();
     }
-    if harness == Harness::Claude && payload.get("provider").is_none() {
-        payload["provider"] = claude_provider(|name| std::env::var(name).ok()).into();
-    }
+    adapter::prepare_hook(harness, &mut payload);
     let key = root(harness, &customs).or_else(|| {
         if !harness.rules().roots_by_cwd {
             return None;
@@ -118,11 +116,12 @@ pub fn main() {
         let cwd = payload.get("cwd")?.as_str()?;
         root_by_cwd(harness, std::path::Path::new(cwd), &customs)
     });
-    let Ok(socket) = crate::wire::record_sender() else {
+    let Ok(socket) = crate::ipc::record_sender() else {
         return;
     };
     let _ = socket.set_nonblocking(true);
-    let events = parse_all(
+    let events = adapter::hook_events(
+        harness,
         &payload,
         &args[1],
         key,
@@ -132,7 +131,7 @@ pub fn main() {
         let Ok(bytes) = wire::encode(&record) else {
             continue;
         };
-        let _ = crate::wire::send_record(
+        let _ = crate::ipc::send_record(
             &socket,
             &bytes,
             &crate::config::hooks_socket(),

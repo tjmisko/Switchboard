@@ -25,11 +25,21 @@ function M.format_window_title(base_title, tab)
   return title .. ' ' .. marker
 end
 
+-- Windows has no tty names; the daemon finds a pane there by its WEZTERM_PANE.
+local WINDOWS = tostring(wezterm.target_triple or ''):find('windows', 1, true) ~= nil
+
 local function runtime_dir()
   local dir = os.getenv('SWITCHBOARD_RUNTIME_DIR')
   if not dir or dir == '' then
     local xdg = os.getenv('XDG_RUNTIME_DIR')
-    dir = (xdg and xdg ~= '') and (xdg .. '/switchboard') or ((os.getenv('HOME') or '') .. '/Library/Caches/switchboard')
+    local base = os.getenv('LOCALAPPDATA')
+    if xdg and xdg ~= '' then
+      dir = xdg .. '/switchboard'
+    elseif WINDOWS and base and base ~= '' then
+      dir = base .. '\\switchboard'
+    else
+      dir = (os.getenv('HOME') or '') .. '/Library/Caches/switchboard'
+    end
   end
   return dir
 end
@@ -62,7 +72,7 @@ function M.publish_panes(focused)
       for _, info in ipairs(tab:panes_with_info()) do
         local pane = info.pane
         local tty = pane:get_tty_name()
-        if tty then
+        if tty or WINDOWS then
           table.insert(panes, {
             window_id = window_id,
             tab_id = tab_id,
@@ -115,6 +125,16 @@ function M.raise(window, pane, value, token_file)
   return focused
 end
 
+local function now_ms()
+  local ok, ms = pcall(function()
+    return tonumber(wezterm.time.now():format('%s%3f'))
+  end)
+  if ok then
+    return ms
+  end
+  return nil
+end
+
 function M.setup(opts)
   if installed then
     return
@@ -126,6 +146,8 @@ function M.setup(opts)
   installed = true
 
   local last = {}
+  local seen = {}
+  local stamp_refused = false
   local focused_pane = nil
 
   local function report(window, pane)
@@ -140,17 +162,29 @@ function M.setup(opts)
     local pane_id = tostring(pane:pane_id())
     local focused = window:is_focused() and 'true' or 'false'
     local signature = pane_id .. ':' .. focused
+    local seen_before = seen[window_id]
+    local now = now_ms()
     if last[window_id] == signature then
+      seen[window_id] = now
       return
     end
-    local called, success = pcall(wezterm.run_child_process, {
-      bin, 'pane-state', tostring(GUI_PID), window_id, pane_id, focused,
-    })
+    local argv = { bin, 'pane-state', tostring(GUI_PID), window_id, pane_id, focused }
+    local stamped = seen_before ~= nil and not stamp_refused
+    if stamped then
+      argv[#argv + 1] = string.format('%d', seen_before)
+    end
+    local called, success, _, stderr = pcall(wezterm.run_child_process, argv)
+    if stamped and called and not success and tostring(stderr or ''):find('usage:', 1, true) then
+      -- An older daemon refuses the SEEN_MS word.
+      stamp_refused = true
+      called, success = pcall(wezterm.run_child_process, { table.unpack(argv, 1, #argv - 1) })
+    end
     if not called or not success then
       wezterm.log_error('switchboard pane-state failed')
       return
     end
     last[window_id] = signature
+    seen[window_id] = now
   end
 
   -- Report at once rather than at the next status tick (a second by default), so the

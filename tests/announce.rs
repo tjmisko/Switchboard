@@ -71,6 +71,7 @@ fn should_refuse_a_tty_path_when_the_device_is_not_a_pts() {
     assert_eq!(announce::tty_path(1024 + 1), None);
 }
 
+#[cfg_attr(windows, ignore = "Windows has no terminal device to write to")]
 #[test]
 fn should_write_the_sequence_when_the_target_is_our_own_file() {
     let dir = common::scratch(format!("switchboard-announce-{}", std::process::id()));
@@ -84,7 +85,7 @@ fn should_write_the_sequence_when_the_target_is_our_own_file() {
 
 #[test]
 fn should_fail_without_hanging_when_the_tty_does_not_exist() {
-    assert!(announce::write_to(&"/nonexistent/pts/9".into(), b"x").is_err());
+    assert!(announce::write_to(std::path::Path::new("/nonexistent/pts/9"), b"x").is_err());
 }
 
 const PLAIN_FOO: &[u8] = b"\x1b]1337;SetUserVar=SWITCHBOARD_SESSION=Zm9v\x07";

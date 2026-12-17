@@ -39,6 +39,12 @@ fn should_pick_up_the_mode_file_when_it_changes() {
         .expect("frame after the mode changed");
     assert_eq!(chips.labels.len(), 1);
 
+    #[cfg(not(target_os = "macos"))]
+    {
+        assert_eq!(present::set_mode("toggle").unwrap(), "lamps");
+        assert_eq!(board::current_mode(), Mode::Lamps);
+        assert!(board.poll(board::current_mode()).is_some());
+    }
     assert_eq!(present::set_mode("toggle").unwrap(), "circles");
     assert_eq!(board::current_mode(), Mode::Circles);
     assert!(board.poll(board::current_mode()).is_some());

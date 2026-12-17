@@ -9,6 +9,7 @@ use std::{
 use switchboard::{
     children::Closed,
     history::{self, Message},
+    model::events::ChildKind,
 };
 
 fn db_path(name: &str) -> PathBuf {
@@ -26,6 +27,7 @@ fn child(session: &str, id: &str, label: &str, start: i64, end: i64) -> Closed {
         start,
         end,
         suspect: false,
+        kind: switchboard::model::events::ChildKind::Plain,
     }
 }
 
@@ -124,7 +126,7 @@ fn should_keep_existing_rows_when_reopening_an_existing_database() {
     let version: i64 = conn
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 11);
+    assert_eq!(version, 12);
     assert_eq!(history::read(&conn, 0, 1000).unwrap().len(), 1);
 }
 
@@ -378,7 +380,7 @@ fn should_add_the_suspect_column_and_keep_rows_when_a_version_5_database_is_open
     let path = v5_path("migrate-v5");
     let conn = history::open(&path).unwrap();
     assert_eq!(suspect_columns(&conn), 1);
-    assert_eq!(version(&conn), 11);
+    assert_eq!(version(&conn), 12);
     let rows = history::read(&conn, 0, 1000).unwrap();
     assert_eq!(rows.len(), 2);
     assert!(rows.iter().all(|row| !row.suspect));
@@ -391,7 +393,7 @@ fn should_change_nothing_when_a_migrated_database_is_opened_again() {
     drop(history::open(&path).unwrap());
     let mut conn = history::open(&path).unwrap();
     assert_eq!(suspect_columns(&conn), 1);
-    assert_eq!(version(&conn), 11);
+    assert_eq!(version(&conn), 12);
     assert_eq!(history::read(&conn, 0, 1000).unwrap().len(), 2);
     history::write(
         &mut conn,
@@ -420,7 +422,7 @@ fn should_finish_the_migration_when_the_column_exists_but_the_version_is_still_5
     drop(old);
     let conn = history::open(&path).unwrap();
     assert_eq!(suspect_columns(&conn), 1);
-    assert_eq!(version(&conn), 11);
+    assert_eq!(version(&conn), 12);
 }
 
 #[test]
@@ -499,10 +501,118 @@ fn legacy(conn: &Connection, id: &str) -> Vec<bool> {
 #[test]
 fn should_mark_merged_subagent_rows_as_legacy_when_a_version_8_database_is_opened() {
     let conn = history::open(&v8_path("migrate-v8")).unwrap();
-    assert_eq!(version(&conn), 11);
+    assert_eq!(version(&conn), 12);
     assert_eq!(history::read(&conn, 0, 100_000).unwrap().len(), 3);
     assert_eq!(legacy(&conn, "kid"), [true]);
     assert_eq!(legacy(&conn, "wf_1"), [false]);
+}
+
+fn kinds(rows: &[Closed]) -> Vec<(&str, ChildKind)> {
+    rows.iter().map(|row| (row.id.as_str(), row.kind)).collect()
+}
+
+fn v11_path(name: &str) -> PathBuf {
+    let path = db_path(name);
+    drop(history::open(&path).unwrap());
+    let old = Connection::open(&path).unwrap();
+    old.execute_batch(
+        "ALTER TABLE subagents DROP COLUMN kind;
+        INSERT INTO subagents (session, id, type, start, end) VALUES
+            ('s', 'kid', 'implementer', 100, 200),
+            ('s', 'wf_9', 'workflow', 150, 300);
+        PRAGMA user_version = 11;",
+    )
+    .unwrap();
+    path
+}
+
+#[test]
+fn should_mark_workflow_rows_by_kind_when_a_version_8_database_is_opened() {
+    let conn = history::open(&v8_path("kind-v8")).unwrap();
+    let rows = history::read(&conn, 0, 100_000).unwrap();
+    assert_eq!(
+        kinds(&rows),
+        [
+            ("old", ChildKind::Plain),
+            ("kid", ChildKind::Plain),
+            ("wf_1", ChildKind::Workflow)
+        ]
+    );
+}
+
+#[test]
+fn should_add_the_kind_column_and_mark_workflow_rows_when_a_version_11_database_is_opened() {
+    let conn = history::open(&v11_path("kind-v11")).unwrap();
+    assert_eq!(version(&conn), 12);
+    let rows = history::read(&conn, 0, 1000).unwrap();
+    assert_eq!(
+        kinds(&rows),
+        [("kid", ChildKind::Plain), ("wf_9", ChildKind::Workflow)]
+    );
+}
+
+#[test]
+fn should_split_workflow_rows_from_children_when_a_migrated_version_11_database_is_read() {
+    let path = v11_path("kind-v11-stored");
+    drop(history::open(&path).unwrap());
+    let stored = history::read_stored_file(&path, 0, 1000);
+    assert_eq!(kinds(&stored.children), [("kid", ChildKind::Plain)]);
+    assert_eq!(stored.workflows.len(), 1);
+    assert_eq!(stored.workflows[0].id, "wf_9");
+    assert_eq!(stored.workflows[0].status, "unknown");
+}
+
+#[test]
+fn should_mark_workflow_rows_only_once_when_a_migrated_database_is_opened_again() {
+    let path = v11_path("kind-once");
+    let mut conn = history::open(&path).unwrap();
+    history::write(&mut conn, &[child("s", "wf_late", "plain", 400, 500)]).unwrap();
+    drop(conn);
+    let conn = history::open(&path).unwrap();
+    let rows = history::read(&conn, 0, 1000).unwrap();
+    assert_eq!(
+        kinds(&rows),
+        [
+            ("kid", ChildKind::Plain),
+            ("wf_9", ChildKind::Workflow),
+            ("wf_late", ChildKind::Plain)
+        ]
+    );
+}
+
+#[test]
+fn should_derive_the_kind_without_changing_the_file_when_a_version_11_database_is_read_only() {
+    let path = v11_path("kind-readonly");
+    let rows = history::read_file(&path, 0, 1000);
+    assert_eq!(
+        kinds(&rows),
+        [("kid", ChildKind::Plain), ("wf_9", ChildKind::Workflow)]
+    );
+    let conn = Connection::open(&path).unwrap();
+    assert_eq!(version(&conn), 11);
+}
+
+#[test]
+fn should_round_trip_the_kind_when_a_workflow_row_is_written_and_read() {
+    let mut conn = history::open(&db_path("kind-round-trip")).unwrap();
+    let run = Closed {
+        kind: ChildKind::Workflow,
+        ..child("s", "run", "build", 100, 200)
+    };
+    history::write(&mut conn, &[run.clone(), child("s", "kid", "a", 100, 200)]).unwrap();
+    let rows = history::read(&conn, 0, 1000).unwrap();
+    assert_eq!(rows, vec![child("s", "kid", "a", 100, 200), run]);
+}
+
+#[test]
+fn should_read_an_unknown_kind_as_plain_when_a_row_holds_one() {
+    let conn = history::open(&db_path("kind-unknown")).unwrap();
+    conn.execute_batch(
+        "INSERT INTO subagents (session, id, type, start, end, kind) VALUES ('s', 'c', 'a', 100, 200, 'later');",
+    )
+    .unwrap();
+    let rows = history::read(&conn, 0, 1000).unwrap();
+    assert_eq!(kinds(&rows), [("c", ChildKind::Plain)]);
 }
 
 #[test]
@@ -681,7 +791,7 @@ fn should_replace_legacy_rows_with_bursts_and_add_waits_when_rebuilding_from_tra
         .unwrap();
     }
     let mut conn = history::open(&path).unwrap();
-    let report = history::rebuild::rebuild(&mut conn, &projects, t + 86_400_000).unwrap();
+    let report = rebuild(&mut conn, &projects, t + 86_400_000).unwrap();
     assert_eq!(
         (
             report.sessions,
@@ -737,9 +847,9 @@ fn should_change_nothing_when_rebuilding_twice() {
     let t = 1_793_880_000_000;
     let mut conn = history::open(&path).unwrap();
     conn.execute("INSERT INTO subagents (session, id, type, start, end, legacy) VALUES ('s', 'kid', 'x', ?1, ?2, 1)", [t, t + 1_000_000]).unwrap();
-    history::rebuild::rebuild(&mut conn, &projects, t + 86_400_000).unwrap();
+    rebuild(&mut conn, &projects, t + 86_400_000).unwrap();
     let once = history::read(&conn, 0, i64::MAX).unwrap();
-    let again = history::rebuild::rebuild(&mut conn, &projects, t + 86_400_000).unwrap();
+    let again = rebuild(&mut conn, &projects, t + 86_400_000).unwrap();
     assert_eq!(again.children, 0);
     assert_eq!(history::read(&conn, 0, i64::MAX).unwrap(), once);
 }
@@ -767,31 +877,101 @@ fn should_not_mark_a_registered_workflow_worker_as_legacy_when_migrating() {
     assert_eq!(legacy(&conn, "kid"), [true]);
 }
 
-#[test]
-fn should_clear_legacy_without_rewriting_when_the_transcript_is_a_workflow_worker() {
-    let path = db_path("rebuild-worker");
-    let projects = path.parent().unwrap().join("projects");
+const COPIED_PROMPT: &str = "{\"type\":\"attachment\",\"isSidechain\":true,\"timestamp\":\"2026-11-05T11:00:00Z\",\"attachment\":{\"type\":\"queued_command\",\"prompt\":\"start the run\",\"forwardedIntent\":{\"source\":\"unattributed\"}}}\n";
+
+fn worker_run(projects: &Path) -> PathBuf {
     let run = projects.join("-tmp-project/s/subagents/workflows/wf_1");
     std::fs::create_dir_all(&run).unwrap();
     std::fs::write(projects.join("-tmp-project/s.jsonl"), "").unwrap();
     std::fs::write(
-        run.join("agent-worker.jsonl"),
-        jsonl(&[("user", "2026-11-05T12:00:00Z", "{\"content\":\"go\"}")]),
+        run.join("agent-worker.meta.json"),
+        "{\"agentType\":\"workflow-subagent\"}",
     )
     .unwrap();
+    std::fs::write(
+        run.join("agent-worker.jsonl"),
+        COPIED_PROMPT.to_owned()
+            + &jsonl(&[
+                ("user", "2026-11-05T12:00:00Z", "{\"content\":\"go\"}"),
+                (
+                    "assistant",
+                    "2026-11-05T12:03:00Z",
+                    "{\"stop_reason\":\"end_turn\",\"content\":[]}",
+                ),
+                ("user", "2026-11-05T12:30:00Z", "{\"content\":\"again\"}"),
+                (
+                    "assistant",
+                    "2026-11-05T12:32:00Z",
+                    "{\"stop_reason\":\"end_turn\",\"content\":[]}",
+                ),
+            ]),
+    )
+    .unwrap();
+    run
+}
+
+const NOON: i64 = 1_793_880_000_000;
+
+#[test]
+fn should_rewrite_a_legacy_workflow_worker_row_into_its_bursts_when_rebuilding() {
+    let path = db_path("rebuild-worker");
+    let projects = path.parent().unwrap().join("projects");
+    worker_run(&projects);
     let mut conn = history::open(&path).unwrap();
-    conn.execute("INSERT INTO subagents (session, id, type, start, end, legacy) VALUES ('s', 'worker', 'w', 100, 9000, 1)", []).unwrap();
-    let report = history::rebuild::rebuild(&mut conn, &projects, 10_000).unwrap();
+    conn.execute("INSERT INTO subagents (session, id, type, start, end, legacy) VALUES ('s', 'worker', 'workflow-subagent', 100, 9000, 1)", []).unwrap();
+    let report = rebuild(&mut conn, &projects, NOON + DAY).unwrap();
     assert_eq!((report.workers, report.missing), (1, 0));
     assert_eq!(
         history::read(&conn, 0, i64::MAX).unwrap(),
-        vec![child("s", "worker", "w", 100, 9000)]
+        vec![
+            child("s", "worker", "workflow-subagent", NOON, NOON + 180_000),
+            child(
+                "s",
+                "worker",
+                "workflow-subagent",
+                NOON + 1_800_000,
+                NOON + 1_920_000
+            ),
+        ]
     );
-    assert_eq!(legacy(&conn, "worker"), [false]);
+    assert_eq!(legacy(&conn, "worker"), [false, false]);
 }
 
 #[test]
-fn should_replace_stored_tool_waits_and_purge_journaled_ones_when_rebuilding() {
+fn should_replace_a_worker_row_that_started_at_a_copied_coordinator_prompt_when_rebuilding() {
+    let path = db_path("rebuild-worker-copied");
+    let projects = path.parent().unwrap().join("projects");
+    worker_run(&projects);
+    let mut conn = history::open(&path).unwrap();
+    let copied = NOON - 3_600_000;
+    conn.execute(
+        "INSERT INTO subagents (session, id, type, start, end) VALUES ('s', 'worker', 'workflow-subagent', ?1, ?2)",
+        [copied, NOON + 1_920_000],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO workflows (session, id, name, start, last_activity, end, status) VALUES ('s', 'wf_1', 'run', ?1, ?2, ?2, 'completed')",
+        [copied, NOON + 1_920_000],
+    )
+    .unwrap();
+    rebuild(&mut conn, &projects, NOON + DAY).unwrap();
+    let starts: Vec<i64> = history::read(&conn, 0, i64::MAX)
+        .unwrap()
+        .iter()
+        .map(|row| row.start)
+        .collect();
+    assert_eq!(starts, [NOON, NOON + 1_800_000]);
+    let run_start: i64 = conn
+        .query_row("SELECT start FROM workflows WHERE id = 'wf_1'", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(run_start, NOON);
+}
+
+#[test]
+fn should_replace_stored_tool_waits_and_purge_only_the_rebuilt_sessions_journaled_ones_when_rebuilding()
+ {
     let path = db_path("rebuild-waits");
     let projects = path.parent().unwrap().join("projects");
     let project = projects.join("-tmp-project");
@@ -825,7 +1005,31 @@ fn should_replace_stored_tool_waits_and_purge_journaled_ones_when_rebuilding() {
         [],
     )
     .unwrap();
-    history::rebuild::rebuild(&mut conn, &projects, t + 86_400_000).unwrap();
+    for session in ["s", "codex-session"] {
+        let wait = switchboard::model::events::Event {
+            at: 1,
+            kind: switchboard::model::events::EventKind::ToolWaitObserved(
+                switchboard::model::events::ToolWait {
+                    key: switchboard::process::ProcessKey {
+                        pid: 1,
+                        starttime: 2,
+                        boot: 3,
+                    }
+                    .into(),
+                    session: session.into(),
+                    writer: String::new(),
+                    start: t,
+                    end: Some(t + 1),
+                },
+            ),
+        };
+        conn.execute(
+            "INSERT INTO events (at, kind, key, bytes) VALUES (1, 14, NULL, ?1)",
+            [switchboard::wire::encode(&wait).unwrap()],
+        )
+        .unwrap();
+    }
+    rebuild(&mut conn, &projects, t + 86_400_000).unwrap();
     let waits: Vec<_> = history::read_stored(&conn, 0, i64::MAX)
         .unwrap()
         .tool_waits
@@ -838,7 +1042,10 @@ fn should_replace_stored_tool_waits_and_purge_journaled_ones_when_rebuilding() {
             row.get(0)
         })
         .unwrap();
-    assert_eq!(journaled, 0);
+    assert_eq!(
+        journaled, 1,
+        "a session the rebuild never read keeps its journaled waits"
+    );
 }
 
 fn tool_call(
@@ -968,7 +1175,7 @@ fn should_add_the_tool_calls_table_and_keep_rows_when_a_version_9_database_is_op
         .unwrap();
     }
     let mut conn = history::open(&path).unwrap();
-    assert_eq!(version(&conn), 11);
+    assert_eq!(version(&conn), 12);
     assert_eq!(history::read(&conn, 0, 1000).unwrap().len(), 1);
     history::write_calls(&mut conn, &[tool_call("", "a", 1, 2, "ls")]).unwrap();
     assert_eq!(stored_calls(&conn).len(), 1);
@@ -1042,7 +1249,7 @@ fn should_replace_stored_tool_calls_with_those_from_root_and_subagent_transcript
         &[tool_call("", "stale", t, t + 1_000_000, "old")],
     )
     .unwrap();
-    let report = history::rebuild::rebuild(&mut conn, &projects, t + 86_400_000).unwrap();
+    let report = rebuild(&mut conn, &projects, t + 86_400_000).unwrap();
     assert_eq!(report.calls, 2);
     let rows = stored_calls(&conn);
     assert_eq!(
@@ -1062,7 +1269,7 @@ fn should_replace_stored_tool_calls_with_those_from_root_and_subagent_transcript
         )
         .unwrap();
     assert_eq!(category, "cargo test");
-    history::rebuild::rebuild(&mut conn, &projects, t + 86_400_000).unwrap();
+    rebuild(&mut conn, &projects, t + 86_400_000).unwrap();
     assert_eq!(stored_calls(&conn), rows);
 }
 
@@ -1156,4 +1363,50 @@ fn should_return_empty_wait_inputs_when_the_history_file_is_missing() {
     let path = db_path("wait-inputs-missing");
     let inputs = history::read_wait_inputs_file(&path, 0, 1000);
     assert!(inputs.calls.is_empty());
+}
+
+fn rebuild(
+    conn: &mut Connection,
+    projects: &Path,
+    now: i64,
+) -> rusqlite::Result<history::rebuild::Report> {
+    let mut report = history::rebuild::Report::default();
+    switchboard::claude::rebuild::rebuild(conn, projects, now, &mut report)?;
+    Ok(report)
+}
+
+#[test]
+fn should_store_a_workflow_workers_tool_waits_and_calls_when_rebuilding() {
+    let path = db_path("rebuild-worker-waits");
+    let projects = path.parent().unwrap().join("projects");
+    let run = worker_run(&projects);
+    std::fs::write(run.join("agent-worker.jsonl"), jsonl(&[
+        ("user", "2026-11-05T12:00:00Z", "{\"content\":\"go\"}"),
+        ("assistant", "2026-11-05T12:01:00Z", "{\"stop_reason\":\"tool_use\",\"content\":[{\"type\":\"tool_use\",\"id\":\"toolu_w\",\"name\":\"Bash\",\"input\":{\"command\":\"cargo test\"}}]}"),
+        ("user", "2026-11-05T12:09:00Z", "{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"toolu_w\",\"content\":\"ok\"}]}"),
+        ("assistant", "2026-11-05T12:10:00Z", "{\"stop_reason\":\"end_turn\",\"content\":[]}"),
+    ])).unwrap();
+    let mut conn = history::open(&path).unwrap();
+    conn.execute(
+        "INSERT INTO workflows (session, id, name, start, last_activity, end, status) VALUES ('s', 'wf_1', 'run', ?1, ?1, ?1, 'completed')",
+        [NOON],
+    )
+    .unwrap();
+    let report = rebuild(&mut conn, &projects, NOON + DAY).unwrap();
+    assert_eq!((report.waits, report.calls), (1, 1));
+    let waits: Vec<_> = history::read_stored(&conn, 0, i64::MAX)
+        .unwrap()
+        .tool_waits
+        .into_iter()
+        .map(|w| (w.writer, (w.start - NOON) / 60_000, (w.end - NOON) / 60_000))
+        .collect();
+    assert_eq!(waits, [("worker".to_string(), 1, 9)]);
+    let calls: Vec<(String, String)> = conn
+        .prepare("SELECT writer, id FROM tool_calls")
+        .unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(calls, [("worker".to_string(), "toolu_w".to_string())]);
 }
