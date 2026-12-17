@@ -305,8 +305,17 @@ fn should_match_the_start_time_ps_reports_when_reading_a_child_stat() {
         .args(["-o", "lstart=", "-p", &child.id().to_string()])
         .env("TZ", "UTC")
         .env("LC_ALL", "C")
-        .output()
-        .unwrap();
+        .output();
+    // A sandbox may refuse to run ps, which is setuid root.
+    let lstart = match lstart {
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+            eprintln!("skipped: ps could not run here: {error}");
+            child.kill().unwrap();
+            child.wait().unwrap();
+            return;
+        }
+        lstart => lstart.unwrap(),
+    };
     let lstart = String::from_utf8_lossy(&lstart.stdout).trim().to_owned();
     let date = Command::new("/bin/date")
         .args(["-j", "-f", "%a %b %e %T %Y", &lstart, "+%s"])
