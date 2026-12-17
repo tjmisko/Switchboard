@@ -215,7 +215,20 @@ pub fn identify<'a>(pid: i32, comm: &str, customs: &'a [Custom]) -> Option<Ident
 
 pub const DAEMON: [&str; 3] = ["app-server", "--daemon", "--daemonize"];
 
+/// Claude Code runs its bundled search tools by re-executing its own binary with
+/// one of these as `argv[0]`. On macOS comm is the executable's file name, so each
+/// call still reads as `claude`.
+pub const CLAUDE_SEARCH_TOOLS: [&str; 3] = ["ugrep", "rg", "bfs"];
+
 pub fn interactive(harness: Harness, args: &[String]) -> bool {
+    let argv0_name = args
+        .first()
+        .map(|arg0| arg0.rsplit('/').next().unwrap_or(arg0));
+    if harness == Harness::Claude
+        && argv0_name.is_some_and(|name| CLAUDE_SEARCH_TOOLS.contains(&name))
+    {
+        return false;
+    }
     if args.iter().any(|arg| DAEMON.contains(&arg.as_str())) {
         return false;
     }
