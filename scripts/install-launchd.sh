@@ -40,31 +40,41 @@ bin=${1:-$(command -v switchboard || true)}
 [ -x "$bin" ] || { echo "no switchboard binary; run scripts/install or pass its path" >&2; exit 1; }
 mkdir -p "$agents"
 # launchd runs a small launcher that holds the privacy grants (see the comment in
-# switchboard-launch.c). The grant pins the launcher's exact binary, so it is replaced only
+# switchboard-launch.c). A grant pins the launcher's exact build, so it is replaced only
 # when its source changes: any other build of the same source, such as a release's after
 # a local one, would void the grant while System Settings still shows it on.
 support="$HOME/Library/Application Support/switchboard"
-launcher=$support/switchboard-launch
-mkdir -p "$support"
-shipped=$repo/scripts/switchboard-launch
+app=$support/Switchboard.app
+launcher=$app/Contents/MacOS/switchboard-launch
+shipped=$repo/scripts/Switchboard.app
 source=$repo/scripts/switchboard-launch.c
-grant="grant it Accessibility in System Settings > Privacy & Security"
-if [ -x "$launcher" ]; then
-  grant="$grant; if an older switchboard-launch is listed, remove it with - and add this one again"
-fi
-if [ -x "$launcher" ] && cmp -s "$source" "$support/switchboard-launch.c"; then
-  :
-elif [ -x "$shipped" ]; then
-  cp "$shipped" "$launcher.new"
-  mv -f "$launcher.new" "$launcher"
+info=$repo/scripts/switchboard-launch.plist
+lsregister=${SWITCHBOARD_LSREGISTER:-/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister}
+mkdir -p "$support"
+if [ ! -x "$launcher" ] || ! cmp -s "$source" "$support/switchboard-launch.c" || ! cmp -s "$info" "$app/Contents/Info.plist"; then
+  staged=$support/.Switchboard.app.new
+  rm -rf "$staged"
+  if [ -d "$shipped" ]; then
+    cp -R "$shipped" "$staged"
+  else
+    "$repo/scripts/build-launcher" "$staged"
+  fi
+  rm -rf "$app"
+  mv "$staged" "$app"
   cp "$source" "$support/switchboard-launch.c"
-  echo "installed $launcher; $grant"
-else
-  cc -O2 -o "$launcher" "$source"
-  codesign --force --sign - --identifier com.switchboard.launch "$launcher"
-  cp "$source" "$support/switchboard-launch.c"
-  echo "built $launcher; $grant"
+  echo "installed $app"
+  # tccutil finds the bundle through Launch Services. A grant for the replaced build no
+  # longer applies but stays listed as on, and stops macOS asking for the new one.
+  "$lsregister" -f "$app" || true
+  for service in Accessibility AppleEvents; do
+    tccutil reset "$service" com.switchboard.launch >/dev/null 2>&1 || true
+  done
 fi
+# The bare launcher that releases up to 0.2.1 installed.
+rm -f "$support/switchboard-launch"
+# Without the grant, the daemon asks for it at start, which also adds Switchboard to the
+# list in System Settings. It asks once per build unless this marker is gone.
+rm -f "${SWITCHBOARD_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/switchboard}/ax-prompted"
 # com.switchboard.keys is replaced by com.switchboard.ui, which registers the hotkeys itself.
 unload com.switchboard.keys
 rm -f "$agents/com.switchboard.keys.plist"
@@ -76,7 +86,7 @@ fi
 for pair in "${pairs[@]}"; do
   example=${pair%%:*} label=${pair#*:}
   sed -e "s#/Users/YOU/Projects/switchboard/target/release/switchboard#$bin#" \
-    -e "s#/Users/YOU/Library/Application Support/switchboard/switchboard-launch#$launcher#" -e "s#/Users/YOU#$HOME#" \
+    -e "s#/Users/YOU/Library/Application Support/switchboard/Switchboard.app/Contents/MacOS/switchboard-launch#$launcher#" -e "s#/Users/YOU#$HOME#" \
     -e "s#<string>Aqua</string>#<string>$session</string>#" \
     "$repo/examples/$example.plist" >| "$agents/$label.plist"
   plutil -lint -s "$agents/$label.plist"
@@ -85,4 +95,3 @@ for pair in "${pairs[@]}"; do
   echo "loaded $label from $agents/$label.plist"
 done
 echo "logs: ~/Library/Logs/switchboard.log and ~/Library/Logs/switchboard-ui.log"
-echo "Accessibility belongs to $launcher, not to switchboard"

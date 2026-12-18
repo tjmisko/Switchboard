@@ -41,7 +41,7 @@ case $1 in
 print) [ -n "$NO_GUI" ] && exit 1; [ -e "{self.loaded}/${{2##*/}}" ] ;;
 bootout) [ -n "$NO_GUI" ] && exit 5; rm -f "{self.loaded}/${{2##*/}}" ;;
 esac''')
-        self.stub("tccutil", f'echo "tccutil $*" >> {self.log}')
+        self.stub("tccutil", f'echo "tccutil $*" >> {self.log}; [ -d "$HOME/Library/Application Support/switchboard/Switchboard.app" ]')
         self.stub("pgrep", "exit 1")
         self.systemd(session=True, loaded=())
 
@@ -96,7 +96,7 @@ exit 0''')
             self.write(self.home / f"Library/LaunchAgents/{label}.plist", "<plist/>")
             self.write(self.loaded / label)
         support = self.home / "Library/Application Support/switchboard"
-        self.write(support / "switchboard-launch")
+        self.write(support / "Switchboard.app/Contents/MacOS/switchboard-launch")
         self.write(support / "switchboard-launch.c")
         self.write(self.home / "Library/Caches/switchboard/live.json", "{}")
         self.write(self.home / "Library/Logs/switchboard.log", "log")
@@ -154,6 +154,8 @@ exit 0''')
         self.assert_gone(state, config)
         self.assertIn("tccutil reset Accessibility com.switchboard.launch", self.calls())
         self.assertIn("tccutil reset AppleEvents com.switchboard.launch", self.calls())
+        # tccutil only knows a bundle that is still on disk.
+        self.assertIn("reset Accessibility and Automation grants", result.stdout)
 
     def test_should_purge_the_xdg_state_and_config_dirs_when_they_are_set(self):
         state = self.write(self.base / "xdg-state/switchboard/history.sqlite").parent
@@ -170,8 +172,8 @@ exit 0''')
         self.assertIn("nothing to remove", result.stdout)
         self.assertEqual(sorted(p.name for p in self.home.iterdir()), [])
         self.assertNotIn("bootout", self.calls())
-        # Grants outlive a launcher deleted by hand.
-        self.assertIn("tccutil reset Accessibility com.switchboard.launch", self.calls())
+        # Grants outlive a launcher deleted by hand, and macOS cannot reset those.
+        self.assertIn("could not reset the privacy grants", result.stdout)
 
     def test_should_report_nothing_to_remove_when_run_a_second_time(self):
         self.install_darwin()

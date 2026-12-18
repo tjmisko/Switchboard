@@ -126,18 +126,18 @@ jobs:
       - name: Build
         run: |
           BUILD_REVISION=$REVISION cargo build --release --locked --bins --target "$TARGET"
-          cc -O2 -arch "$ARCH" -o switchboard-launch scripts/switchboard-launch.c
-          codesign --force --sign - --identifier com.switchboard.launch switchboard-launch
+          scripts/build-launcher Switchboard.app -arch "$ARCH"
           for b in switchboard switchboard-hook; do
             codesign --force --sign - "target/$TARGET/release/$b"
           done
 
       - name: Check
         run: |
-          for f in target/$TARGET/release/switchboard target/$TARGET/release/switchboard-hook switchboard-launch; do
+          for f in target/$TARGET/release/switchboard target/$TARGET/release/switchboard-hook Switchboard.app/Contents/MacOS/switchboard-launch; do
             lipo -archs "$f" | grep -qx "$ARCH"
             codesign --verify "$f"
           done
+          codesign --verify --strict Switchboard.app
           if [ "$ARCH" = "$(uname -m)" ]; then
             for b in switchboard switchboard-hook; do
               test "$("target/$TARGET/release/$b" --version)" = "$b $VERSION+$REVISION"
@@ -151,7 +151,7 @@ jobs:
           dir=dist/$name
           mkdir -p "$dir/scripts" "$dir/examples" "$dir/integrations/wezterm" "$dir/integrations/pi"
           cp target/$TARGET/release/switchboard target/$TARGET/release/switchboard-hook "$dir/"
-          cp switchboard-launch scripts/install scripts/install-launchd.sh scripts/install-hooks.sh scripts/uninstall scripts/switchboard-launch.c "$dir/scripts/"
+          cp -R Switchboard.app scripts/build-launcher scripts/install scripts/install-launchd.sh scripts/install-hooks.sh scripts/uninstall scripts/switchboard-launch.c scripts/switchboard-launch.plist "$dir/scripts/"
           cp examples/switchboard.plist examples/switchboard-ui.plist examples/claude-hooks.json examples/codex-hooks.json "$dir/examples/"
           cp integrations/wezterm/switchboard.lua "$dir/integrations/wezterm/"
           cp integrations/pi/switchboard.ts "$dir/integrations/pi/"

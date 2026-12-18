@@ -235,20 +235,24 @@ remove_runtime() {
 }
 
 reset_grants() {
-    local service
+    local service done=0
     [[ $os == Darwin ]] || return 0
-    command -v tccutil >/dev/null 2>&1 || { warn "no tccutil; remove switchboard-launch from Privacy & Security yourself"; return 0; }
-    # Grants outlive the launcher they name, so reset them even when no files are left.
+    command -v tccutil >/dev/null 2>&1 || { warn "no tccutil; remove Switchboard from Privacy & Security yourself"; return 0; }
     # Not counted as a change: there is no way to ask whether a grant exists.
     for service in Accessibility AppleEvents; do
         if ((dry)); then
             echo "would: tccutil reset $service $launcher_id"
             continue
         fi
-        # tccutil fails when there is no grant to reset, which is fine.
-        tccutil reset "$service" "$launcher_id" >/dev/null 2>&1 </dev/null || true
+        # It fails when the launcher is gone, or is the bare one that releases up to 0.2.1 installed.
+        tccutil reset "$service" "$launcher_id" >/dev/null 2>&1 </dev/null && done=1
     done
-    ((dry)) || echo "reset Accessibility and Automation grants for $launcher_id"
+    ((dry)) && return 0
+    if ((done)); then
+        echo "reset Accessibility and Automation grants for $launcher_id"
+    else
+        echo "note: macOS could not reset the privacy grants; if Switchboard or switchboard-launch is still listed in System Settings > Privacy & Security, remove it there"
+    fi
 }
 
 purge_or_keep() {
@@ -260,7 +264,6 @@ purge_or_keep() {
             echo "kept: $dir (--purge removes it)"
         fi
     done
-    ((purge)) && reset_grants
     return 0
 }
 
@@ -326,6 +329,8 @@ main() {
     remove_services
     remove_hooks
     remove_program
+    # tccutil finds the launcher's bundle on disk, so this runs before the files go.
+    ((purge)) && reset_grants
     remove_runtime
     purge_or_keep
     warn_overrides

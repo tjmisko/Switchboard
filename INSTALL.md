@@ -77,7 +77,7 @@ Waybar unit and library.
 
 Config (`~/.config/switchboard`) and history (`~/.local/state/switchboard`) stay.
 `--purge` removes them too and resets the Accessibility and Automation grants of
-`switchboard-launch`, so a reinstall starts from scratch. `--dry-run` lists what
+`Switchboard.app`, so a reinstall starts from scratch. `--dry-run` lists what
 would go. `--prefix DIR` matches an install made with one.
 
 It never edits `wezterm.lua`: it prints the lines that load `switchboard.lua`.
@@ -102,7 +102,8 @@ Linux adds:
 $prefix/share/systemd/user/switchboard.service
 ```
 
-macOS adds `scripts/install-launchd.sh`, `scripts/switchboard-launch.c` and
+macOS adds `scripts/install-launchd.sh`, `scripts/build-launcher`,
+`scripts/switchboard-launch.{c,plist}`, the built `scripts/Switchboard.app` and
 `examples/{switchboard,switchboard-ui}.plist` to the release; `--restart` loads the
 LaunchAgents from them.
 
