@@ -30,7 +30,7 @@ case "$1 $2" in
 "setup --wait-accessibility")
     case ${{FAKE_ACCESS:-granted}} in
     granted) echo "Accessibility: granted"; exit 0 ;;
-    later) [ "$3" = 300 ] && {{ echo "Accessibility: granted"; exit 0; }} ;;
+    later) [ "$3" = 120 ] && {{ echo "Accessibility: granted"; exit 0; }} ;;
     esac
     echo "Accessibility: not granted after $3s" >&2; exit 1 ;;
 esac
@@ -55,7 +55,7 @@ class InstallShTest(unittest.TestCase):
         self.platform("Linux", "x86_64")
         # Never reach the real user manager or launchd.
         self.systemd(bus=True)
-        for name in ("launchctl", "plutil", "codesign", "cc"):
+        for name in ("launchctl", "plutil", "codesign", "cc", "tccutil", "lsregister"):
             self.stub(name, f'echo "{name} $*" >> {self.log}\n[ "$1" = print ] && exit 1\nexit 0')
         self.stub("sysctl", "exit 1")
 
@@ -92,9 +92,14 @@ class InstallShTest(unittest.TestCase):
             shutil.copy(REPO / "scripts/install", root / "scripts/install")
             shutil.copytree(REPO / "systemd", root / "systemd")
         else:
-            for name in ("install", "install-launchd.sh", "switchboard-launch.c"):
+            for name in ("install", "install-launchd.sh", "build-launcher", "switchboard-launch.c", "switchboard-launch.plist"):
                 shutil.copy(REPO / "scripts" / name, root / "scripts" / name)
-            launcher = root / "scripts/switchboard-launch"
+            contents = root / "scripts/Switchboard.app/Contents"
+            (contents / "MacOS").mkdir(parents=True)
+            (contents / "_CodeSignature").mkdir()
+            (contents / "_CodeSignature/CodeResources").write_text("signed\n")
+            shutil.copy(REPO / "scripts/switchboard-launch.plist", contents / "Info.plist")
+            launcher = contents / "MacOS/switchboard-launch"
             launcher.write_text("prebuilt launcher\n")
             launcher.chmod(0o755)
             for name in ("switchboard.plist", "switchboard-ui.plist"):
@@ -120,6 +125,7 @@ class InstallShTest(unittest.TestCase):
     def env(self, extra):
         env = {k: v for k, v in os.environ.items() if not k.startswith("SWITCHBOARD_") and k not in ("XDG_CACHE_HOME", "XDG_CONFIG_HOME")}
         env.update(HOME=str(self.home), PATH=f"{self.stubs}:{os.environ['PATH']}")
+        env["SWITCHBOARD_LSREGISTER"] = str(self.stubs / "lsregister")
         env.setdefault("SWITCHBOARD_DOWNLOAD_URL", self.download.as_uri())
         env.update(extra)
         return env
@@ -346,7 +352,7 @@ class InstallShTest(unittest.TestCase):
         self.assertNotIn("restart", calls)
         self.assertLess(calls.index("daemon-reload"), calls.index("enable --now"))
         self.assertNotIn("next:", result.stdout)
-        self.assertIn(f"running: {FULL}", result.stdout)
+        self.assertIn(f"Installed switchboard {FULL}", result.stdout)
 
     @needs_flock
     def test_should_fail_when_the_service_does_not_run_the_new_release(self):
@@ -492,14 +498,14 @@ class InstallShTest(unittest.TestCase):
                     self.assertEqual(os.readlink(self.local / "bin" / b), f"{root}/current/{b}")
                 for name in ("switchboard.lua", "switchboard.ts", "scripts/install-hooks.sh", "scripts/install-launchd.sh", "examples/claude-hooks.json"):
                     self.assertTrue((root / "current" / name).exists(), name)
-                launcher = self.home / "Library/Application Support/switchboard/switchboard-launch"
+                launcher = self.home / "Library/Application Support/switchboard/Switchboard.app/Contents/MacOS/switchboard-launch"
                 self.assertEqual(launcher.read_text(), "prebuilt launcher\n")
                 plist = (self.home / "Library/LaunchAgents/com.switchboard.daemon.plist").read_text()
                 self.assertIn(f"<string>{self.local}/bin/switchboard</string>", plist)
                 self.assertIn("launchctl bootstrap", self.calls())
                 self.assertNotIn("cc ", self.calls())
                 self.assertNotIn("systemctl", self.calls())
-                self.assertIn(f"running: {FULL}", result.stdout)
+                self.assertIn(f"Installed switchboard {FULL}", result.stdout)
                 self.assertIn(f"  {self.installed_hooks()} claude", result.stdout)
                 self.assertEqual(self.leftovers(), [])
 
@@ -517,8 +523,6 @@ class InstallShTest(unittest.TestCase):
         result = self.run_script("--no-hooks")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(sorted(p.name for p in releases.iterdir()), sorted([FULL, *old[2:], "notes"]))
-        self.assertIn(f"pruned: {old[0]}", result.stdout)
-        self.assertIn(f"pruned: {old[1]}", result.stdout)
 
     def test_should_forward_flags_to_scripts_install_when_on_darwin(self):
         self.platform("Darwin", "arm64")
@@ -544,31 +548,77 @@ class InstallShTest(unittest.TestCase):
         self.release(target="aarch64-apple-darwin")
         self.stub("launchctl", f'echo "launchctl $*" >> {self.log}\n[ "$1" = print ] && {{ [ "$2" = "gui/$(id -u)" ] && exit 0; exit 1; }}\nexit 0')
         self.stub("open", f'echo "open $*" >> {self.log}')
+        self.stub("sw_vers", "echo 27.2.1")
 
-    def launcher(self):
-        return self.home / "Library/Application Support/switchboard/switchboard-launch"
-
-    def test_should_open_accessibility_settings_and_the_launcher_then_wait_when_access_is_not_granted(self):
+    def test_should_open_the_settings_pane_then_wait_for_one_switch_when_access_is_not_granted(self):
         self.darwin_desktop()
         result = self.run_script("--no-hooks", FAKE_ACCESS="later")
         self.assertEqual(result.returncode, 0, result.stderr)
         calls = self.calls()
         self.assertIn("open x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility\n", calls)
-        self.assertIn(f"open -R {self.launcher()}\n", calls)
-        self.assertIn("switchboard setup --wait-accessibility 300\n", calls)
-        self.assertIn("Waiting up to 5 minutes", result.stdout)
-        # A toggle left on for an older launcher build looks granted but is not.
-        self.assertIn("already on, remove it with -", result.stdout)
-        self.assertLess(calls.index("--wait-accessibility 300"), calls.index("setup --check"))
+        # Settings opens over a Finder window, so there is nothing to drag from.
+        self.assertNotIn("open -R", calls)
+        self.assertIn("Turn on Switchboard in the window", result.stdout)
+        self.assertNotIn("press -", result.stdout)
+        self.assertIn("Accessibility: granted", result.stdout)
+        self.assertLess(calls.index("--wait-accessibility 120"), calls.index("setup --check"))
         self.assertIn("open http://127.0.0.1:8788\n", calls)
 
-    def test_should_fail_and_skip_the_check_when_accessibility_is_not_granted_within_five_minutes(self):
+    def test_should_name_the_pane_as_this_macos_does_when_access_is_not_granted(self):
+        self.darwin_desktop()
+        cases = {"27.2.1": "Device Control and Data Access", "28.0": "Device Control and Data Access", "26.4": "Accessibility", "11.7.1": "Accessibility", "": "Accessibility", "beta": "Accessibility"}
+        for version, pane in cases.items():
+            with self.subTest(version=version):
+                self.stub("sw_vers", f"echo {version}")
+                result = self.run_script("--no-hooks", FAKE_ACCESS="later")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(f"Privacy & Security > {pane}.", result.stdout)
+
+    def test_should_finish_the_install_when_accessibility_is_not_granted_in_time(self):
         self.darwin_desktop()
         result = self.run_script("--no-hooks", FAKE_ACCESS="denied")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Accessibility: not granted yet", result.stdout)
+        self.assertIn("setup --check", self.calls())
+        self.assertIn("Switchboard is ready", result.stdout)
+
+    def test_should_name_the_bare_launcher_when_the_release_has_no_bundle(self):
+        self.darwin_desktop()
+        # Releases up to 0.2.1: this install.sh comes from main and may run before the next one.
+        support = self.home / "Library/Application Support/switchboard"
+        script = self.base / "build/switchboard-aarch64-apple-darwin/scripts/install-launchd.sh"
+        script.write_text(script.read_text() + f'\nrm -r "{support}/Switchboard.app"\n')
+        name = "switchboard-aarch64-apple-darwin"
+        archive = self.download / f"{name}.tar.gz"
+        with tarfile.open(archive, "w:gz") as tar:
+            tar.add(self.base / "build" / name, arcname=name)
+        (self.download / "SHA256SUMS").write_text(f"{hashlib.sha256(archive.read_bytes()).hexdigest()}  {name}.tar.gz\n")
+        result = self.run_script("--no-hooks", FAKE_ACCESS="later")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Turn on switchboard-launch", result.stdout)
+        self.assertIn(f"paste: {support}/switchboard-launch", result.stdout)
+
+    def test_should_use_color_only_when_on_a_terminal_that_wants_it(self):
+        self.darwin_desktop()
+        _, out = self.run_on_tty([], "--no-hooks", TERM="xterm")
+        self.assertIn("\x1b[32mok", out)
+        for extra in ({"TERM": "dumb"}, {"TERM": "xterm", "NO_COLOR": "1"}):
+            with self.subTest(extra=extra):
+                _, out = self.run_on_tty([], "--no-hooks", **extra)
+                self.assertNotIn("\x1b[", out)
+        self.assertNotIn("\x1b[", self.run_script("--no-hooks", TERM="xterm").stdout)
+
+    @needs_flock
+    def test_should_show_the_inner_install_output_only_when_it_fails(self):
+        self.release()
+        result = self.run_script("--no-hooks")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn(f"current: {FULL}", result.stdout)
+        real = shutil.which("readlink")
+        self.stub("readlink", f'case "$1" in /proc/*) echo /old/releases/0.0.1+old/switchboard ;; *) exec {real} "$@" ;; esac')
+        result = self.run_script("--no-hooks", SWITCHBOARD_RESTART_TIMEOUT="1")
         self.assertEqual(result.returncode, 1)
-        self.assertIn(f"Accessibility was not granted. Turn on {self.launcher()}", result.stderr)
-        self.assertIn("remove it with - and add it again", result.stderr)
-        self.assertNotIn("setup --check", self.calls())
+        self.assertIn(f"current: {FULL}", result.stderr)
 
     def test_should_not_open_settings_when_accessibility_is_already_granted(self):
         self.darwin_desktop()

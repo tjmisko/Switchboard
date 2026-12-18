@@ -212,7 +212,8 @@ fn accessibility_finding(health: Option<&Health>) -> Option<Finding> {
         false => Some(finding(
             "access",
             Level::Warn,
-            "Accessibility not granted; focus raises the whole app, not the window",
+            "not granted, so focus raises the whole app, not the window; turn on Switchboard in System Settings > \
+             Privacy & Security > Accessibility (Device Control and Data Access on macOS 27)",
         )),
     }
 }

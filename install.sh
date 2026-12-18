@@ -13,7 +13,19 @@ set -eu
 
 die() { echo "install.sh: $*" >&2; exit 1; }
 note() { echo "install.sh: $*" >&2; }
+# Progress lines match `switchboard setup --check`: a 4-column tag, then the text.
+ok() { echo "${green}ok  $plain $*"; }
+skip() { echo "${dim}skip$plain $*"; }
+title() { printf '\n%s\n' "$bold$*$plain"; }
 need() { command -v "$1" >/dev/null 2>&1 || die "needs $1"; }
+
+# Color only on a terminal that wants it.
+style() {
+    bold='' dim='' green='' plain=''
+    if [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-dumb}" != dumb ]; then
+        bold=$(printf '\033[1m') dim=$(printf '\033[2m') green=$(printf '\033[32m') plain=$(printf '\033[0m')
+    fi
+}
 
 detect() {
     os=$(uname -s)
@@ -67,7 +79,7 @@ download() {
     trap 'rm -rf "$tmp"' EXIT
     trap 'exit 1' HUP INT TERM
 
-    echo "install.sh: downloading $base/$name.tar.gz"
+    echo "${dim}downloading $base/$name.tar.gz$plain"
     curl -fsSL -o "$tmp/$name.tar.gz" "$base/$name.tar.gz" </dev/null || die "download failed: $base/$name.tar.gz"
     curl -fsSL -o "$tmp/SHA256SUMS" "$base/SHA256SUMS" </dev/null || die "download failed: $base/SHA256SUMS"
 
@@ -80,6 +92,7 @@ download() {
     dir=$tmp/$name
     [ -f "$dir/REVISION" ] || die "archive has no REVISION"
     revision=$(cat "$dir/REVISION")
+    ok "Downloaded $name, checksum verified"
 }
 
 # The revision after the + in the installed `switchboard --version`.
@@ -92,7 +105,18 @@ installed_revision() {
 
 install_release() {
     [ -x "$dir/scripts/install" ] || die "archive has no scripts/install"
-    bash "$dir/scripts/install" --from "$dir" --revision "$revision" --no-next --restart "$@" </dev/null
+    set -- --from "$dir" --revision "$revision" --no-next --restart "$@"
+    if [ "$dry" = 1 ]; then
+        bash "$dir/scripts/install" "$@" </dev/null
+        return
+    fi
+    # Its step-by-step output matters only when it fails. Warnings go to stderr, which stays.
+    if ! bash "$dir/scripts/install" "$@" </dev/null >"$tmp/install.log"; then
+        cat "$tmp/install.log" >&2
+        die "the install failed; see above"
+    fi
+    v=$("$prefix/bin/switchboard" --version </dev/null)
+    ok "Installed $v in $prefix"
 }
 
 # Runs the installed copy of scripts/uninstall, else the one in the release archive.
@@ -143,30 +167,49 @@ hooked() {
     esac
 }
 
-# macOS raises the exact terminal window only with the Accessibility grant, which
-# belongs to the launcher. Opens the settings pane and the launcher's folder, then waits.
+gui_login() { launchctl print "gui/$(id -u)" >/dev/null 2>&1; }
+
+# macOS raises the exact terminal window only with the Accessibility grant, which only the
+# user can give. The daemon asked for it when it started, which put Switchboard in the
+# list, so this opens the list and waits for the switch. Switchboard works without it.
 accessibility() {
-    if ! launchctl print "gui/$(id -u)" >/dev/null 2>&1; then
-        echo "Accessibility: no desktop login; grant it from the desktop later, then run: $bin setup --check"
+    if ! gui_login; then
+        skip "Accessibility: no desktop login; grant it from the desktop later, then run: $bin setup --check"
         return 0
     fi
     if "$bin" setup --wait-accessibility 5 >/dev/null 2>&1; then
-        echo "Accessibility: already granted"
+        ok "Accessibility: already granted"
         return 0
     fi
-    launcher="$HOME/Library/Application Support/switchboard/switchboard-launch"
-    cat <<EOF
+    # macOS 27 renamed the pane.
+    pane=Accessibility
+    major=$(sw_vers -productVersion 2>/dev/null | cut -d. -f1)
+    case $major in
+    '' | *[!0-9]*) ;;
+    *) [ "$major" -lt 27 ] || pane="Device Control and Data Access" ;;
+    esac
+    support="$HOME/Library/Application Support/switchboard"
 
-Switchboard needs Accessibility to raise the exact terminal window.
-Opening System Settings > Privacy & Security > Accessibility, and Finder at switchboard-launch.
-Turn on switchboard-launch in the list. If it is not listed, drag it in from the Finder window.
-If it is already on, remove it with - and drag it in again: the entry is for an older build.
-Waiting up to 5 minutes...
-EOF
+    title "One switch to turn on"
+    echo "Switchboard needs it to bring the right terminal window to the front."
+    echo
+    if [ -d "$support/Switchboard.app" ]; then
+        echo "  Turn on ${bold}Switchboard$plain in the window that opens."
+    else
+        # Releases up to 0.2.1 have a bare launcher, whose old grant macOS cannot reset.
+        echo "  Turn on ${bold}switchboard-launch$plain in the window that opens."
+        echo "  If it is already on, select it and press -. If it is not listed, press +,"
+        echo "  then Cmd+Shift+G, and paste: $support/switchboard-launch"
+    fi
+    echo
+    echo "${dim}It is System Settings > Privacy & Security > $pane."
+    echo "Waiting 2 minutes. You can also turn it on later.$plain"
     open "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility" </dev/null || true
-    open -R "$launcher" </dev/null || true
-    "$bin" setup --wait-accessibility 300 </dev/null ||
-        die "Accessibility was not granted. Turn on $launcher in System Settings (if it is already on, remove it with - and add it again), then run: $bin setup --check"
+    if "$bin" setup --wait-accessibility 120 >/dev/null 2>&1 </dev/null; then
+        ok "Accessibility: granted"
+        return 0
+    fi
+    skip "Accessibility: not granted yet; until it is, Switchboard raises the whole app, not the window"
 }
 
 finish() {
@@ -174,12 +217,13 @@ finish() {
     if [ "$(uname -s)" = Darwin ]; then
         accessibility
     fi
-    echo
+    title "Health check"
     "$bin" setup --check </dev/null || die "setup is not complete; fix the FAIL lines above, then run: $bin setup --check"
     url=$("$bin" setup --dashboard-url </dev/null || true)
+    title "Switchboard is ready"
     if [ -n "$url" ]; then
         echo "Dashboard: $url"
-        if [ "$update" = 0 ] && [ "$(uname -s)" = Darwin ] && launchctl print "gui/$(id -u)" >/dev/null 2>&1; then
+        if [ "$update" = 0 ] && [ "$(uname -s)" = Darwin ] && gui_login; then
             open "$url" </dev/null || true
         fi
     fi
@@ -209,12 +253,13 @@ offer_hooks() {
         [ -d "$config" ] || continue
         found=1
         if hooked "$harness" "$path"; then
-            echo "$label hooks: already installed"
+            ok "$label hooks: already installed"
             continue
         fi
         if ask "Install Switchboard hooks for $label? This edits $path."; then
             if hook "$harness" "$path"; then
                 fresh_hooks=1
+                ok "$label hooks: installed"
                 continue
             fi
             note "hooks for $label failed"
@@ -230,8 +275,8 @@ offer_hooks() {
     fi
     if [ -n "$later" ]; then
         case $hooks:$tty in
-        no:*) echo "Skipped hooks; nothing in your configs was changed." ;;
-        ask:0) echo "No terminal to ask on; nothing in your configs was changed." ;;
+        no:*) skip "Skipped hooks; nothing in your configs was changed." ;;
+        ask:0) skip "No terminal to ask on; nothing in your configs was changed." ;;
         esac
         if [ "$found" = 0 ]; then
             echo "No Claude Code, Codex or Pi config found."
@@ -244,6 +289,7 @@ offer_hooks() {
 }
 
 main() {
+    style
     repo=${SWITCHBOARD_REPO:-tjmisko/switchboard}
     version=${SWITCHBOARD_VERSION:-}
     version=${version#v}
@@ -289,7 +335,7 @@ main() {
     detect
     download
     if [ "$update" = 1 ] && [ "$(installed_revision)" = "$revision" ]; then
-        echo "install.sh: already up to date ($revision)"
+        ok "Switchboard is already up to date ($revision)"
         return 0
     fi
     install_release "$@"
