@@ -7,7 +7,7 @@
   <key>ProgramArguments</key>
   <array>
     <!-- holds the Accessibility and Automation grants; see scripts/switchboard-launch.c -->
-    <string>/Users/YOU/Library/Application Support/switchboard/switchboard-launch</string>
+    <string>/Users/YOU/Library/Application Support/switchboard/Switchboard.app/Contents/MacOS/switchboard-launch</string>
     <string>/Users/YOU/Projects/switchboard/target/release/switchboard</string>
     <string>ui</string>
   </array>

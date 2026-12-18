@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Build Switchboard.app, the bundle around switchboard-launch that holds the macOS privacy grants.
+#   build-launcher APP [CC_FLAGS...]
+# It is a bundle because System Settings lists it by name and tccutil resets a grant only
+# by bundle identifier. Its Info.plist is part of the signature a grant pins, so keep
+# anything that changes between releases, such as the version, out of it.
+set -euo pipefail
+here=$(CDPATH='' cd "$(dirname "$0")" && pwd)
+app=${1:?usage: build-launcher APP [CC_FLAGS...]}
+shift
+mkdir -p "$app/Contents/MacOS"
+cp "$here/switchboard-launch.plist" "$app/Contents/Info.plist"
+cc -O2 "$@" -o "$app/Contents/MacOS/switchboard-launch" "$here/switchboard-launch.c"
+codesign --force --sign - "$app"

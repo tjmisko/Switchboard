@@ -48,7 +48,7 @@ class InstallTest(unittest.TestCase):
         (self.repo / "examples").mkdir()
         for name in ("claude-hooks.json", "codex-hooks.json", "switchboard.plist", "switchboard-ui.plist"):
             shutil.copy(REPO / "examples" / name, self.repo / "examples" / name)
-        for name in ("install-launchd.sh", "switchboard-launch.c"):
+        for name in ("install-launchd.sh", "build-launcher", "switchboard-launch.c", "switchboard-launch.plist"):
             shutil.copy(REPO / "scripts" / name, self.repo / "scripts" / name)
         run("git", "init", "-q", cwd=self.repo)
         self.commit()
@@ -538,7 +538,7 @@ done
         self.darwin()
         result = self.put("aaa")
         rel = self.root / "releases/0.1.0+aaa"
-        for name in ("scripts/install-launchd.sh", "scripts/switchboard-launch.c", "examples/switchboard.plist", "examples/switchboard-ui.plist"):
+        for name in ("scripts/install-launchd.sh", "scripts/build-launcher", "scripts/switchboard-launch.c", "scripts/switchboard-launch.plist", "examples/switchboard.plist", "examples/switchboard-ui.plist"):
             self.assertEqual((rel / name).read_bytes(), (self.repo / name).read_bytes(), name)
         self.assertFalse((self.prefix / "share/systemd").exists())
         self.assertFalse((self.prefix / "lib").exists())
@@ -547,11 +547,17 @@ done
 
     def test_should_ship_a_prebuilt_launcher_when_the_tree_has_one_on_darwin(self):
         self.darwin()
-        launcher = self.repo / "scripts/switchboard-launch"
-        launcher.write_text("prebuilt\n")
-        launcher.chmod(0o755)
+        bundle = "scripts/Switchboard.app/Contents"
+        for name in ("Info.plist", "_CodeSignature/CodeResources", "MacOS/switchboard-launch"):
+            path = self.repo / bundle / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("prebuilt\n")
+        path.chmod(0o755)
         self.put("aaa")
-        shipped = self.root / "releases/0.1.0+aaa/scripts/switchboard-launch"
+        contents = self.root / "releases/0.1.0+aaa" / bundle
+        self.assertTrue((contents / "Info.plist").is_file())
+        self.assertTrue((contents / "_CodeSignature/CodeResources").is_file())
+        shipped = contents / "MacOS/switchboard-launch"
         self.assertEqual(shipped.read_text(), "prebuilt\n")
         self.assertEqual(shipped.stat().st_mode & 0o777, 0o755)
 

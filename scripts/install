@@ -336,9 +336,9 @@ if [[ ! -d $rel ]]; then
     done
     files=(scripts/install scripts/install-hooks.sh scripts/uninstall examples/claude-hooks.json examples/codex-hooks.json)
     if [[ $os == Darwin ]]; then
-        files+=(scripts/install-launchd.sh scripts/switchboard-launch.c examples/switchboard.plist examples/switchboard-ui.plist)
+        files+=(scripts/install-launchd.sh scripts/build-launcher scripts/switchboard-launch.c scripts/switchboard-launch.plist examples/switchboard.plist examples/switchboard-ui.plist)
         # A release archive ships a prebuilt launcher; a checkout builds one.
-        [[ -f $repo/scripts/switchboard-launch ]] && files+=(scripts/switchboard-launch)
+        [[ -d $repo/scripts/Switchboard.app ]] && files+=(scripts/Switchboard.app/Contents/{Info.plist,MacOS/switchboard-launch,_CodeSignature/CodeResources})
     fi
     for f in "${files[@]}"; do
         [[ -f $repo/$f ]] || die "missing release file: $repo/$f"
