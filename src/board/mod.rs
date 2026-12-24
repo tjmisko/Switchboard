@@ -66,8 +66,14 @@ pub type Act = Box<dyn Fn(Action)>;
 pub const MAX_SEGMENTS: usize = 10;
 /// Pixel scale of the rasterized image; the menu bar is a Retina surface.
 pub const SCALE: f64 = 2.;
-/// Menu bar space for chip labels, as `SWITCHBOARD_BAR_WIDTH` is for Waybar.
-const BOARD_WIDTH: f64 = 720.;
+/// Menu bar space for the whole item, as `SWITCHBOARD_BAR_WIDTH` is for Waybar. macOS
+/// hides an item that does not fit beside the front app's menus, so this leaves slack
+/// on a 1440-point screen.
+const BOARD_WIDTH: f64 = 600.;
+/// Padding the menu bar button adds on each side of the image.
+const ITEM_PAD: f64 = 4.;
+/// Space macOS keeps on each side of the item, beyond the length it is given.
+const ITEM_MARGIN: f64 = 8.;
 
 // Sizes are in points.
 const HEIGHT: f64 = 22.;
@@ -518,7 +524,7 @@ pub fn render_in(
             .collect();
         let fitted = fit_measured(
             &labels,
-            label_budget(BOARD_WIDTH),
+            label_budget(BOARD_WIDTH) - 2. * (ITEM_PAD + ITEM_MARGIN),
             2. * CHIP_PAD + GAP,
             measure,
         );
@@ -1422,7 +1428,7 @@ mod tests {
         let model = up(vec![session(&"a".repeat(200), "idle", false)]);
         let frame = render(&model, Mode::Chips, 2., &chars);
         let text = &frame.labels[0].text;
-        let used = chars(text) + 2. * CHIP_PAD + GAP;
+        let used = chars(text) + 2. * CHIP_PAD + GAP + 2. * (ITEM_PAD + ITEM_MARGIN);
         assert!(text.ends_with('…'));
         assert!(
             used <= BOARD_WIDTH && used + chars("a") > BOARD_WIDTH,
@@ -1431,8 +1437,21 @@ mod tests {
     }
 
     #[test]
+    fn should_keep_the_padded_item_within_its_width_when_chip_labels_are_long() {
+        for count in [1, 2, 3, 7, MAX_SEGMENTS] {
+            let sessions = (0..count)
+                .map(|_| session(&"a".repeat(200), "idle", false))
+                .collect();
+            let frame = render(&up(sessions), Mode::Chips, 2., &chars);
+            let item = frame.width_points() + 2. * (ITEM_PAD + ITEM_MARGIN);
+            assert!(item <= BOARD_WIDTH, "{count} chips: {item}");
+        }
+    }
+
+    #[test]
     fn should_drop_the_trailing_space_when_a_chip_label_is_cut_after_a_word() {
-        let fits = ((BOARD_WIDTH - 2. * CHIP_PAD - GAP) / chars("a")) as usize;
+        let fits =
+            ((BOARD_WIDTH - 2. * (ITEM_MARGIN + ITEM_PAD + CHIP_PAD) - GAP) / chars("a")) as usize;
         let word = "a".repeat(fits - 1);
         let model = up(vec![session(&format!("{word} bbbbbbbb"), "idle", false)]);
         let frame = render(&model, Mode::Chips, 2., &chars);

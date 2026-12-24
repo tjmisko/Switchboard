@@ -3,8 +3,8 @@
 //! Objective-C dispatch and Core Foundation ownership come from `sys::macos`.
 
 use super::{
-    Act, Action, Board, CHIP_FONT, Entry, Frame, Image, Label, Poll, SCALE, dot, ease_out, hit,
-    wire,
+    Act, Action, Board, CHIP_FONT, Entry, Frame, ITEM_PAD, Image, Label, Poll, SCALE, dot,
+    ease_out, hit, wire,
 };
 use crate::sys::macos::appkit::{
     self, Id, class, class_addMethod, ns_string, objc_allocateClassPair, objc_registerClassPair,
@@ -107,8 +107,6 @@ const RIGHT_MOUSE_UP_MASK: u64 = 1 << 4;
 const RIGHT_MOUSE_DOWN: usize = 3;
 const RIGHT_MOUSE_UP: usize = 4;
 const CONTROL_KEY: usize = 1 << 18;
-/// Space on each side of the image inside the status button.
-const BUTTON_PAD: f64 = 4.;
 const REFRESH_SECONDS: f64 = 0.25;
 /// How long the status item eases between widths, and how often it steps meanwhile.
 const TRANSITION_SECONDS: f64 = 0.15;
@@ -428,7 +426,7 @@ fn show_width(width: Option<f64>) {
         if !made.is_null() {
             release(made);
         }
-        let length = image.width as f64 / scale + 2. * BUTTON_PAD;
+        let length = image.width as f64 / scale + 2. * ITEM_PAD;
         send!((); item, "setLength:", length => f64);
     }
 }
@@ -520,7 +518,7 @@ extern "C" fn status_clicked(_this: Id, _selector: Id, button: Id) {
             let in_button = send!(Point; button, "convertPoint:fromView:", in_window => Point, std::ptr::null_mut() => Id);
             (
                 matches!(kind, RIGHT_MOUSE_DOWN | RIGHT_MOUSE_UP) || flags & CONTROL_KEY != 0,
-                in_button.x - BUTTON_PAD,
+                in_button.x - ITEM_PAD,
             )
         };
         let target = with_ui(|ui| {
