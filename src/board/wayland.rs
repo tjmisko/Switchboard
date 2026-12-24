@@ -894,7 +894,6 @@ impl Bar {
             Some("switchboard"),
             output.as_ref(),
         );
-        layer.set_anchor(self.edge | Anchor::LEFT | Anchor::RIGHT);
         layer.set_keyboard_interactivity(KeyboardInteractivity::None);
         let (fractional, viewport) = match (&self.fractions, &self.viewporter) {
             (Some(fractions), Some(viewporter)) => (
@@ -1027,6 +1026,10 @@ impl Bar {
         if asked != panel.asked {
             panel.asked = asked;
             panel.waiting = true;
+            // Unmapping resets the anchor.
+            panel
+                .layer
+                .set_anchor(self.edge | Anchor::LEFT | Anchor::RIGHT);
             panel.layer.set_size(asked.0, asked.1);
             panel.layer.set_exclusive_zone(asked.1 as i32);
             panel.layer.commit();
@@ -1073,6 +1076,8 @@ impl Bar {
         panel.asked = (0, 0);
         panel.waiting = false;
         panel.shown = None;
+        // Hyprland keeps an unmapped layer's zone reserved.
+        panel.layer.set_exclusive_zone(0);
         let surface = panel.layer.wl_surface().clone();
         surface.attach(None, 0, 0);
         surface.commit();
