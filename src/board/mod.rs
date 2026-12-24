@@ -12,7 +12,10 @@ use crate::{
     model::status::{Status, Tone},
     present::{self, Cell, Feed, Projects},
 };
-use std::{io, net::SocketAddr, path::PathBuf, sync::mpsc, time::SystemTime};
+use std::{
+    cell::Cell as StepCell, io, net::SocketAddr, path::PathBuf, rc::Rc, sync::mpsc,
+    time::SystemTime,
+};
 
 #[cfg(target_os = "macos")]
 mod macos;
@@ -486,6 +489,19 @@ pub fn render_in(
     scale: f64,
     measure: &dyn Fn(&str) -> f64,
 ) -> Frame {
+    let width = label_budget(BOARD_WIDTH);
+    render_within(palette, model, mode, scale, width, measure)
+}
+
+// `render_in` with chip labels cut so the whole item takes at most `width` points.
+fn render_within(
+    palette: &Palette,
+    model: &Model,
+    mode: Mode,
+    scale: f64,
+    width: f64,
+    measure: &dyn Fn(&str) -> f64,
+) -> Frame {
     struct Cell {
         text: String,
         style: Style,
@@ -524,7 +540,7 @@ pub fn render_in(
             .collect();
         let fitted = fit_measured(
             &labels,
-            label_budget(BOARD_WIDTH) - 2. * (ITEM_PAD + ITEM_MARGIN),
+            width - 2. * (ITEM_PAD + ITEM_MARGIN),
             2. * CHIP_PAD + GAP,
             measure,
         );
@@ -1015,15 +1031,141 @@ pub fn menu_in(
     entries
 }
 
+/// How much of the board's width each shrink step keeps; the step after these draws circles.
+const FIT_WIDTHS: [f64; 3] = [1., 0.75, 0.5];
+const FIT_CIRCLES: usize = FIT_WIDTHS.len();
+/// How long the item must stay hidden before it shrinks, so a redraw is not taken for one.
+const FIT_HIDDEN_SECONDS: f64 = 0.5;
+/// Hidden this long as circles, the item is hidden for a reason other than its width.
+const FIT_GIVE_UP_SECONDS: f64 = 2.;
+/// How long the step found for an app is trusted before the full width is tried again.
+const FIT_TRUST_SECONDS: f64 = 600.;
+
+/// What the menu bar says about the item once it has settled at a width.
+#[derive(Debug, Clone, Copy)]
+pub struct Seen {
+    pub visible: bool,
+    /// The x of the item's right edge on screen.
+    pub right: f64,
+    /// The pid of the app in front.
+    pub front: i32,
+    pub display: i32,
+}
+
+/// Finds the widest board the menu bar shows. macOS hides an item that does not fit
+/// beside the front app's menus and does not say how much space there is, so this
+/// shrinks a hidden board step by step and remembers the step that fits each app.
+///
+/// A hidden item still counts as visible when it is wide enough to reach the items on
+/// its right. It is parked against the menus then, so its right edge is past the one a
+/// shown item always has. Circles are drawn first to learn that edge.
+#[derive(Debug)]
+pub struct Fit {
+    step: usize,
+    front: i32,
+    display: i32,
+    edge: Option<f64>,
+    hidden_since: Option<f64>,
+    gave_up: bool,
+    /// The step for each front app, by pid, and when it was found.
+    known: std::collections::HashMap<i32, (usize, f64)>,
+}
+
+impl Default for Fit {
+    fn default() -> Fit {
+        Fit {
+            step: FIT_CIRCLES,
+            front: 0,
+            display: 0,
+            edge: None,
+            hidden_since: None,
+            gave_up: false,
+            known: std::collections::HashMap::new(),
+        }
+    }
+}
+
+impl Fit {
+    pub fn step(&self) -> usize {
+        self.step
+    }
+
+    /// Take in how the item drawn at `step` looks at `now` seconds; `step` is then the
+    /// one to draw next.
+    pub fn observe(&mut self, seen: Seen, now: f64) {
+        self.known
+            .retain(|_, (_, found)| now - *found < FIT_TRUST_SECONDS);
+        let drawn = self.step;
+        if seen.display != self.display {
+            *self = Fit {
+                display: seen.display,
+                front: seen.front,
+                ..Fit::default()
+            };
+        } else if seen.front != self.front {
+            self.front = seen.front;
+            self.hidden_since = None;
+            self.gave_up = false;
+            if self.edge.is_some() {
+                self.step = self.known.get(&seen.front).map_or(0, |(step, _)| *step);
+            }
+        }
+        if self.step != drawn {
+            return;
+        }
+        if self.step == FIT_CIRCLES {
+            self.observe_circles(seen, now);
+            return;
+        }
+        let past = self.edge.map_or(0., |edge| seen.right - edge);
+        if seen.visible && past.abs() <= 1. {
+            self.hidden_since = None;
+            return;
+        }
+        if now - *self.hidden_since.get_or_insert(now) < FIT_HIDDEN_SECONDS {
+            return;
+        }
+        self.hidden_since = None;
+        // Visible but short of the edge: items came in on the right, so learn it again.
+        if seen.visible && past < 0. {
+            self.step = FIT_CIRCLES;
+            return;
+        }
+        self.step += 1;
+        self.known.insert(self.front, (self.step, now));
+    }
+
+    // Circles teach the edge. When it moved, or the item was hidden by a full-screen app
+    // or a locked screen, what was found before may be wrong, so try the full width.
+    fn observe_circles(&mut self, seen: Seen, now: f64) {
+        if !seen.visible {
+            if now - *self.hidden_since.get_or_insert(now) >= FIT_GIVE_UP_SECONDS {
+                self.gave_up = true;
+                self.known.remove(&self.front);
+            }
+            return;
+        }
+        self.hidden_since = None;
+        let moved = self.edge.is_none_or(|edge| (seen.right - edge).abs() > 1.);
+        self.edge = Some(seen.right);
+        if std::mem::take(&mut self.gave_up) || moved {
+            self.step = 0;
+            self.known.remove(&self.front);
+        }
+    }
+}
+
 /// What a drawn frame depends on: feed version, display mode, publisher identity, and
 /// when the project names last changed, so a rename redraws.
-/// Focus is rewritten without a new version, so the focused session is part of it too.
+/// Focus is rewritten without a new version, so the focused session is part of it too,
+/// and so is the `Fit` step.
 type Shown = (
     Option<u64>,
     Mode,
     Option<(i32, u64)>,
     Option<SystemTime>,
     Option<String>,
+    usize,
 );
 
 /// Re-reads `live.json` when it changes and renders when what is drawn changes.
@@ -1036,6 +1178,7 @@ pub struct Board {
     stamp: Option<crate::sys::FileStamp>,
     latest: Feed,
     shown: Option<Shown>,
+    step: Rc<StepCell<usize>>,
 }
 
 impl Board {
@@ -1054,6 +1197,7 @@ impl Board {
             stamp: None,
             latest: Feed::default(),
             shown: None,
+            step: Rc::default(),
         }
     }
 
@@ -1061,6 +1205,11 @@ impl Board {
     pub fn at_scale(mut self, scale: f64) -> Board {
         self.scale = scale;
         self
+    }
+
+    /// The `Fit` step to draw at, for the platform to set.
+    pub fn step(&self) -> Rc<StepCell<usize>> {
+        self.step.clone()
     }
 
     fn refresh_view(&mut self) {
@@ -1090,6 +1239,7 @@ impl Board {
                 .iter()
                 .find(|row| row.focused)
                 .map(|row| row.selector.clone()),
+            self.step.get(),
         );
         if self.shown.as_ref() == Some(&key) {
             return None;
@@ -1098,7 +1248,18 @@ impl Board {
         let now = chrono::Utc::now().timestamp_millis();
         let cells = present::cells(&self.latest, &Projects::load(), now);
         let model = model(&cells, owner.is_some());
-        let mut frame = render(&model, mode, self.scale, &*self.measure);
+        let (drawn, share) = match FIT_WIDTHS.get(self.step.get()) {
+            Some(share) => (mode, *share),
+            None => (Mode::Circles, 1.),
+        };
+        let mut frame = render_within(
+            &Palette::DEFAULT,
+            &model,
+            drawn,
+            self.scale,
+            label_budget(BOARD_WIDTH) * share,
+            &*self.measure,
+        );
         frame.menu = menu(&model, mode, self.attention.as_deref(), self.dashboard);
         Some(frame)
     }
@@ -1144,7 +1305,7 @@ mod tests {
     use crate::bar::palette::style;
     use crate::process;
     use serde_json::json;
-    use std::{cell::RefCell, rc::Rc};
+    use std::cell::RefCell;
 
     fn session(label: &str, status: &str, focused: bool) -> Session {
         Session {
@@ -1446,6 +1607,171 @@ mod tests {
             let item = frame.width_points() + 2. * (ITEM_PAD + ITEM_MARGIN);
             assert!(item <= BOARD_WIDTH, "{count} chips: {item}");
         }
+    }
+
+    // A menu bar as macOS behaves: an item that does not fit between the menus and the
+    // `edge` is parked at the menus, and counts as visible when it reaches past the edge.
+    #[derive(Clone, Copy)]
+    struct MenuBar {
+        front: i32,
+        display: i32,
+        menus: f64,
+        edge: f64,
+        full_screen: bool,
+    }
+
+    const WEZTERM: MenuBar = MenuBar {
+        front: 1,
+        display: 1,
+        menus: 375.,
+        edge: 1089.,
+        full_screen: false,
+    };
+
+    impl MenuBar {
+        fn width(step: usize) -> f64 {
+            [616., 466., 316., 90.][step]
+        }
+
+        fn shows(&self, step: usize) -> bool {
+            !self.full_screen && self.menus + Self::width(step) + 30. <= self.edge
+        }
+
+        fn widest(&self) -> usize {
+            (0..=FIT_CIRCLES)
+                .find(|&step| self.shows(step))
+                .unwrap_or(FIT_CIRCLES)
+        }
+
+        // Observe every 0.2 seconds from `from` to `to`; returns how often the step changed.
+        fn watch(&self, fit: &mut Fit, from: f64, to: f64) -> usize {
+            let mut changes = 0;
+            for tick in 0..((to - from) / 0.2) as usize {
+                let step = fit.step();
+                let shown = self.shows(step);
+                let parked = self.menus + Self::width(step);
+                let seen = Seen {
+                    visible: shown || (!self.full_screen && parked > self.edge),
+                    right: if shown { self.edge } else { parked },
+                    front: self.front,
+                    display: self.display,
+                };
+                fit.observe(seen, from + tick as f64 * 0.2);
+                changes += usize::from(fit.step() != step);
+            }
+            changes
+        }
+    }
+
+    #[test]
+    fn should_settle_at_the_widest_step_that_shows_when_menus_take_the_space() {
+        for menus in (100..1000).step_by(10) {
+            let bar = MenuBar {
+                menus: f64::from(menus),
+                ..WEZTERM
+            };
+            let mut fit = Fit::default();
+            bar.watch(&mut fit, 0., 10.);
+            assert_eq!(fit.step(), bar.widest(), "{menus}");
+            assert_eq!(bar.watch(&mut fit, 10., 60.), 0, "{menus} keeps changing");
+        }
+    }
+
+    #[test]
+    fn should_start_as_circles_when_the_edge_is_not_known() {
+        assert_eq!(Fit::default().step(), FIT_CIRCLES);
+    }
+
+    #[test]
+    fn should_keep_its_width_when_it_is_hidden_only_for_a_moment() {
+        let mut fit = Fit::default();
+        WEZTERM.watch(&mut fit, 0., 10.);
+        let hidden = MenuBar {
+            full_screen: true,
+            ..WEZTERM
+        };
+        hidden.watch(&mut fit, 10., 10.41);
+        WEZTERM.watch(&mut fit, 10.4, 10.81);
+        hidden.watch(&mut fit, 10.8, 11.21);
+        assert_eq!(fit.step(), 0);
+    }
+
+    #[test]
+    fn should_return_to_the_step_that_fit_when_an_app_comes_back_to_the_front() {
+        let crowded = MenuBar {
+            front: 2,
+            menus: 650.,
+            ..WEZTERM
+        };
+        let mut fit = Fit::default();
+        WEZTERM.watch(&mut fit, 0., 10.);
+        assert_eq!(crowded.watch(&mut fit, 10., 20.), 2, "shrinks twice");
+        assert_eq!(WEZTERM.watch(&mut fit, 20., 30.), 1, "grows at once");
+        assert_eq!(fit.step(), 0);
+        assert_eq!(crowded.watch(&mut fit, 30., 40.), 1, "goes straight back");
+        assert_eq!(fit.step(), crowded.widest());
+        WEZTERM.watch(&mut fit, 40., 50.);
+        let later = 50. + FIT_TRUST_SECONDS;
+        assert_eq!(
+            crowded.watch(&mut fit, later, later + 10.),
+            2,
+            "tries again"
+        );
+    }
+
+    #[test]
+    fn should_recover_when_a_full_screen_app_or_locked_screen_hid_it() {
+        let hidden = MenuBar {
+            full_screen: true,
+            ..WEZTERM
+        };
+        let mut fit = Fit::default();
+        WEZTERM.watch(&mut fit, 0., 10.);
+        hidden.watch(&mut fit, 10., 60.);
+        assert_eq!(fit.step(), FIT_CIRCLES);
+        WEZTERM.watch(&mut fit, 60., 70.);
+        assert_eq!(fit.step(), 0);
+        assert_eq!(WEZTERM.watch(&mut fit, 70., 120.), 0);
+    }
+
+    #[test]
+    fn should_settle_again_when_the_edge_or_the_display_changes() {
+        for edge in [800., 1000., 1200.] {
+            for display in [1, 2] {
+                let changed = MenuBar {
+                    edge,
+                    display,
+                    ..WEZTERM
+                };
+                let mut fit = Fit::default();
+                WEZTERM.watch(&mut fit, 0., 10.);
+                changed.watch(&mut fit, 10., 20.);
+                assert_eq!(fit.step(), changed.widest(), "{edge} {display}");
+                assert_eq!(changed.watch(&mut fit, 20., 60.), 0);
+            }
+        }
+    }
+
+    #[test]
+    fn should_draw_narrower_then_as_circles_when_the_fit_step_grows() {
+        let path = scratch("fit");
+        write_view(&path, 1, std::process::id() as i32);
+        // "proj" fits the full width but not three quarters of it
+        let wide = |text: &str| text.chars().filter(|c| *c != '…').count() as f64 * 110.;
+        let mut board = Board::new(path, None, false, Box::new(wide));
+        let step = board.step();
+        let full = board.poll(Mode::Chips).expect("first frame");
+        assert_eq!(full.labels[0].text, "proj");
+        step.set(1);
+        let narrower = board.poll(Mode::Chips).expect("a new step redraws");
+        assert_eq!(narrower.labels[0].text, "pro…");
+        assert!(board.poll(Mode::Chips).is_none());
+        step.set(FIT_CIRCLES);
+        let circles = board.poll(Mode::Chips).expect("circles");
+        assert!(circles.labels.is_empty() && circles.mode == Mode::Circles);
+        assert_eq!(circles.targets, full.targets);
+        // the menu still offers the mode after the chosen one
+        assert_eq!(titles(&circles.menu), titles(&full.menu));
     }
 
     #[test]

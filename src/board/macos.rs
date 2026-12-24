@@ -3,8 +3,8 @@
 //! Objective-C dispatch and Core Foundation ownership come from `sys::macos`.
 
 use super::{
-    Act, Action, Board, CHIP_FONT, Entry, Frame, ITEM_PAD, Image, Label, Poll, SCALE, dot,
-    ease_out, hit, wire,
+    Act, Action, Board, CHIP_FONT, Entry, Fit, Frame, ITEM_MARGIN, ITEM_PAD, Image, Label, Mode,
+    Poll, SCALE, Seen, current_mode, dot, ease_out, hit, wire,
 };
 use crate::sys::macos::appkit::{
     self, Id, class, class_addMethod, ns_string, objc_allocateClassPair, objc_registerClassPair,
@@ -14,9 +14,10 @@ use crate::sys::macos::cf::{self, CfRef};
 use crate::sys::macos::hotkeys::install_hotkeys;
 use crate::sys::macos::open_url;
 use crate::{config, keys};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::io;
+use std::rc::Rc;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -107,6 +108,8 @@ const RIGHT_MOUSE_UP_MASK: u64 = 1 << 4;
 const RIGHT_MOUSE_DOWN: usize = 3;
 const RIGHT_MOUSE_UP: usize = 4;
 const CONTROL_KEY: usize = 1 << 18;
+/// `NSWindowOcclusionStateVisible`.
+const OCCLUSION_VISIBLE: usize = 1 << 1;
 const REFRESH_SECONDS: f64 = 0.25;
 /// How long the status item eases between widths, and how often it steps meanwhile.
 const TRANSITION_SECONDS: f64 = 0.15;
@@ -308,6 +311,9 @@ struct Ui {
     transition: Option<Transition>,
     /// The timer stepping `transition`; null when none runs.
     transition_timer: CfRef,
+    fit: Fit,
+    /// The step the next frame is drawn at, shared with the `Board`.
+    step: Rc<Cell<usize>>,
 }
 
 /// An eased change of the item's width, started at a `CFAbsoluteTime`.
@@ -340,10 +346,56 @@ fn with_ui<T>(body: impl FnOnce(&mut Ui) -> T) -> Option<T> {
     UI.with_borrow_mut(|ui| ui.as_mut().map(body))
 }
 
+/// Tell `Fit` how the item looks on screen, so the next frame is one the menu bar has
+/// room for. Circles cannot shrink, and an item mid-change or under its menu says nothing.
+fn observe_fit() {
+    let Some((button, length, settled)) = with_ui(|ui| {
+        let settled = ui.frame.is_some() && !ui.menu_open && ui.transition.is_none();
+        (ui.button, ui.shown_width + 2. * ITEM_PAD, settled)
+    }) else {
+        return;
+    };
+    if current_mode() == Mode::Circles {
+        with_ui(|ui| {
+            ui.fit = Fit::default();
+            ui.step.set(ui.fit.step());
+        });
+        return;
+    }
+    if !settled {
+        return;
+    }
+    // SAFETY: AppKit calls on the main thread with the button `show` retained; a message
+    // to a null object returns 0. The clock is only read.
+    let (seen, now) = unsafe {
+        let window = send!(Id; button, "window");
+        let occlusion = send!(usize; window, "occlusionState");
+        let origin = Point { x: 0., y: 0. };
+        let left = send!(Point; window, "convertPointToScreen:", origin => Point).x;
+        let screen = send!(Id; window, "screen");
+        let facts = send!(Id; screen, "deviceDescription");
+        let number = send!(Id; facts, "objectForKey:", ns_string("NSScreenNumber") => Id);
+        let workspace = send!(Id; class(c"NSWorkspace"), "sharedWorkspace");
+        let front = send!(Id; workspace, "frontmostApplication");
+        let seen = Seen {
+            visible: occlusion & OCCLUSION_VISIBLE != 0,
+            right: left + length + 2. * ITEM_MARGIN,
+            front: send!(i32; front, "processIdentifier"),
+            display: send!(i32; number, "intValue"),
+        };
+        (seen, cf::CFAbsoluteTimeGetCurrent())
+    };
+    with_ui(|ui| {
+        ui.fit.observe(seen, now);
+        ui.step.set(ui.fit.step());
+    });
+}
+
 /// Poll for a new frame and put it on the status item. State is read and written
 /// inside `with_ui`; AppKit is called outside it, since a call can re-enter a callback.
 fn refresh() {
     with_pool(|| {
+        observe_fit();
         let Some((button, mut frame, menu_open)) =
             with_ui(|ui| Some((ui.button, (ui.poll)()?, ui.menu_open))).flatten()
         else {
@@ -650,6 +702,7 @@ pub fn show(
     on_press: impl Fn(usize) + 'static,
     poll: Poll,
     act: Act,
+    step: Rc<Cell<usize>>,
 ) -> io::Result<()> {
     if !hotkeys.is_empty() {
         match install_hotkeys("switchboard ui", hotkeys, on_press) {
@@ -679,6 +732,8 @@ pub fn show(
         send!((); button, "setTarget:", target => Id);
         send!((); button, "setAction:", sel_registerName(c"statusClicked:".as_ptr()) => Id);
         send!(isize; button, "sendActionOn:", LEFT_MOUSE_UP_MASK | RIGHT_MOUSE_UP_MASK => u64);
+        let fit = Fit::default();
+        step.set(fit.step());
         UI.set(Some(Ui {
             poll,
             act: act.into(),
@@ -691,6 +746,8 @@ pub fn show(
             shown_width: 0.,
             transition: None,
             transition_timer: std::ptr::null(),
+            fit,
+            step,
         }));
         refresh();
         let timer = cf::CFRunLoopTimerCreate(
@@ -726,6 +783,7 @@ pub fn run() -> io::Result<()> {
         dashboard.is_some(),
         Box::new(text_width),
     );
+    let step = board.step();
     let (poll, act) = wire(
         board,
         commands.clone(),
@@ -741,13 +799,13 @@ pub fn run() -> io::Result<()> {
             let _ = commands.try_send(binding.command.clone());
         }
     };
-    show(&hotkeys, on_press, poll, act)
+    show(&hotkeys, on_press, poll, act, step)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::board::{Mode, Model, Session, render};
+    use crate::board::{Model, Session, render};
 
     #[test]
     fn should_ease_between_widths_and_finish_when_the_duration_passes() {
