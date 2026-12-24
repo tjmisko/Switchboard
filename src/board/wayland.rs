@@ -1954,7 +1954,7 @@ mod tests {
     #[test]
     fn should_keep_todays_sizes_when_the_board_scale_is_one() {
         let polled = frame(Mode::Circles, &["a", "b"]);
-        assert_eq!(logical(&polled, 1.), (34, 21));
+        assert_eq!(logical(&polled, 1.), (35, 22));
         assert_eq!(
             logical(&polled, 1.),
             (polled.width_points() as u32, HEIGHT as u32)
@@ -1971,10 +1971,10 @@ mod tests {
     #[test]
     fn should_scale_the_surface_and_gaps_when_the_board_scale_is_set() {
         let polled = frame(Mode::Circles, &["a", "b"]);
-        // 34 by 21 points
-        assert_eq!(logical(&polled, 1.5), (51, 32));
-        assert_eq!(logical(&polled, 2.), (68, 42));
-        assert_eq!(logical(&polled, 1.25), (43, 27));
+        // 35 by 22 points
+        assert_eq!(logical(&polled, 1.5), (53, 33));
+        assert_eq!(logical(&polled, 2.), (70, 44));
+        assert_eq!(logical(&polled, 1.25), (44, 28));
         assert_eq!((zoomed(POPUP_GAP, 1.5), zoomed(POPUP_GAP, 2.)), (6, 8));
         assert_eq!(
             (strip_height(1.5, CHIP_FONT), strip_height(2., CHIP_FONT)),

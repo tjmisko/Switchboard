@@ -70,13 +70,13 @@ pub const SCALE: f64 = 2.;
 const BOARD_WIDTH: f64 = 720.;
 
 // Sizes are in points.
-const HEIGHT: f64 = 21.;
-const GAP: f64 = 4.;
+const HEIGHT: f64 = 22.;
+const GAP: f64 = 5.;
 const CIRCLE: f64 = 15.;
 const CIRCLE_BORDER: f64 = 2.5;
-const CHIP_PAD: f64 = 7.;
+const CHIP_PAD: f64 = 9.;
 const CHIP_BORDER: f64 = 1.5;
-const CHIP_RADIUS: f64 = 5.;
+const CHIP_RADIUS: f64 = 6.;
 pub const CHIP_FONT: f64 = 12.;
 const DIM: f64 = 0.4;
 
@@ -484,15 +484,17 @@ pub fn render_in(
         text: String,
         style: Style,
         opacity: f64,
+        project: usize,
     }
     let placeholder = (!model.up)
         .then_some("Switchboard down")
         .or(model.sessions.is_empty().then_some("no sessions"));
-    let cells: Vec<Cell> = match placeholder {
+    let mut cells: Vec<Cell> = match placeholder {
         Some(text) => vec![Cell {
             text: text.into(),
             style: palette.style(Status::Unknown, false),
             opacity: DIM,
+            project: 0,
         }],
         None => model
             .sessions
@@ -502,9 +504,28 @@ pub fn render_in(
                 text: s.short.clone(),
                 style: palette.style(s.status, s.focused),
                 opacity: if s.dim { DIM } else { 1. },
+                project: s.project,
             })
             .collect(),
     };
+    // Chips are cut by their measured width, so each ends where the font says it fits.
+    if mode != Mode::Circles && placeholder.is_none() {
+        let labels: Vec<String> = model
+            .sessions
+            .iter()
+            .take(MAX_SEGMENTS)
+            .map(|s| s.label.clone())
+            .collect();
+        let fitted = fit_measured(
+            &labels,
+            label_budget(BOARD_WIDTH),
+            2. * CHIP_PAD + GAP,
+            measure,
+        );
+        for (cell, text) in cells.iter_mut().zip(fitted) {
+            cell.text = text;
+        }
+    }
     let widths: Vec<f64> = cells
         .iter()
         .map(|cell| match mode {
@@ -539,7 +560,7 @@ pub fn render_in(
                 x: segment.x + CHIP_PAD,
                 text: cell.text.clone(),
                 color: [r, g, b, (cell.opacity * 255.).round() as u8],
-                bold: 0,
+                bold: cell.project,
             });
         }
     }
@@ -1394,6 +1415,42 @@ mod tests {
         assert_eq!(frame.labels[0].x, CHIP_PAD);
         assert_eq!(frame.labels[0].text, "ab");
         assert_eq!(frame.labels[0].color[3], 255);
+    }
+
+    #[test]
+    fn should_keep_every_character_that_fits_when_a_chip_label_is_too_long() {
+        let model = up(vec![session(&"a".repeat(200), "idle", false)]);
+        let frame = render(&model, Mode::Chips, 2., &chars);
+        let text = &frame.labels[0].text;
+        let used = chars(text) + 2. * CHIP_PAD + GAP;
+        assert!(text.ends_with('…'));
+        assert!(
+            used <= BOARD_WIDTH && used + chars("a") > BOARD_WIDTH,
+            "{used}"
+        );
+    }
+
+    #[test]
+    fn should_drop_the_trailing_space_when_a_chip_label_is_cut_after_a_word() {
+        let fits = ((BOARD_WIDTH - 2. * CHIP_PAD - GAP) / chars("a")) as usize;
+        let word = "a".repeat(fits - 1);
+        let model = up(vec![session(&format!("{word} bbbbbbbb"), "idle", false)]);
+        let frame = render(&model, Mode::Chips, 2., &chars);
+        assert_eq!(frame.labels[0].text, format!("{word}…"));
+    }
+
+    #[test]
+    fn should_mark_the_project_name_when_rendering_chips() {
+        let named = Session {
+            project: 4,
+            ..session("proj task", "idle", false)
+        };
+        let frame = render(&up(vec![named]), Mode::Chips, 2., &chars);
+        assert_eq!(frame.labels[0].bold, 4);
+        assert_eq!(
+            render(&up(vec![]), Mode::Chips, 2., &chars).labels[0].bold,
+            0
+        );
     }
 
     #[test]
