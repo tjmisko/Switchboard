@@ -1,5 +1,5 @@
 //! The board, in the macOS menu bar or on a Wayland layer surface: one circle or
-//! chip per session. Everything here is portable (model, layout, hit-testing,
+//! bar per session. Everything here is portable (model, layout, hit-testing,
 //! rasterizing, menu) and draws its rows from `present::cells`, as `bar` does,
 //! so the board and every status bar agree on labels and statuses. `macos.rs`
 //! and `wayland.rs` put a `Frame` on screen.
@@ -83,53 +83,53 @@ const HEIGHT: f64 = 22.;
 const GAP: f64 = 5.;
 const CIRCLE: f64 = 15.;
 const CIRCLE_BORDER: f64 = 2.5;
-const CHIP_PAD: f64 = 9.;
-const CHIP_BORDER: f64 = 1.5;
-const CHIP_RADIUS: f64 = 6.;
-pub const CHIP_FONT: f64 = 12.;
+const BAR_PAD: f64 = 9.;
+const BAR_BORDER: f64 = 1.5;
+const BAR_RADIUS: f64 = 6.;
+pub const BAR_FONT: f64 = 12.;
 const DIM: f64 = 0.4;
 
 // The Linux strip, after the Waybar style; sizes are in points.
 pub const STRIP_HEIGHT: f64 = 30.;
 const STRIP_RULE: [u8; 3] = [0x45, 0x47, 0x5a];
 const STRIP_RULE_ALPHA: f64 = 0.45;
-const STRIP_CHIP_MARGIN: f64 = 3.;
-const STRIP_CHIP_PAD: f64 = 10.;
-const STRIP_CHIP_PAD_Y: f64 = 4.;
-const STRIP_CHIP_EDGE: f64 = 1.;
-const STRIP_CHIP_REMOTE_EDGE: f64 = 3.;
-const STRIP_CHIP_RADIUS: f64 = 8.;
-const STRIP_CHIP_REST: f64 = 0.95;
-const STRIP_CHIP_DIM: f64 = 0.4;
-const STRIP_CHIP_GLOW_INNER: f64 = 6.;
-const STRIP_CHIP_GLOW_OUTER: f64 = 3.;
-// Idle and attention chips: a resting edge of the border color this far over the
+const STRIP_BAR_MARGIN: f64 = 3.;
+const STRIP_BAR_PAD: f64 = 10.;
+const STRIP_BAR_PAD_Y: f64 = 4.;
+const STRIP_BAR_EDGE: f64 = 1.;
+const STRIP_BAR_REMOTE_EDGE: f64 = 3.;
+const STRIP_BAR_RADIUS: f64 = 8.;
+const STRIP_BAR_REST: f64 = 0.95;
+const STRIP_BAR_DIM: f64 = 0.4;
+const STRIP_BAR_GLOW_INNER: f64 = 6.;
+const STRIP_BAR_GLOW_OUTER: f64 = 3.;
+// Idle and attention bars: a resting edge of the border color this far over the
 // fill.
-const STRIP_CHIP_REST_EDGE: f64 = 0.35;
-const STRIP_LAMP: f64 = 10.;
-const STRIP_LAMP_TEXT: [u8; 3] = [0xcd, 0xd6, 0xf4];
-const STRIP_LAMP_GAP: f64 = 6.;
+const STRIP_BAR_REST_EDGE: f64 = 0.35;
 const STRIP_DOT: f64 = 10.;
-const STRIP_DOT_MARGIN: f64 = 7.;
-const STRIP_DOT_RING: f64 = 2.;
-const STRIP_DOT_REST: f64 = 0.7;
-const STRIP_DOT_DIM: f64 = 0.3;
-const STRIP_DOT_GLOW: f64 = 6.;
-const STRIP_DOT_GLOW_SPREAD: f64 = 1.;
+const STRIP_DOT_TEXT: [u8; 3] = [0xcd, 0xd6, 0xf4];
+const STRIP_DOT_GAP: f64 = 6.;
+const STRIP_CIRCLE: f64 = 10.;
+const STRIP_CIRCLE_MARGIN: f64 = 7.;
+const STRIP_CIRCLE_RING: f64 = 2.;
+const STRIP_CIRCLE_REST: f64 = 0.7;
+const STRIP_CIRCLE_DIM: f64 = 0.3;
+const STRIP_CIRCLE_GLOW: f64 = 6.;
+const STRIP_CIRCLE_GLOW_SPREAD: f64 = 1.;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     Circles,
-    Chips,
-    Lamps,
+    Bars,
+    Dots,
 }
 
 impl Mode {
     pub fn parse(text: &str) -> Option<Mode> {
         match text {
             "circles" => Some(Mode::Circles),
-            "chips" => Some(Mode::Chips),
-            "lamps" => Some(Mode::Lamps),
+            "bars" => Some(Mode::Bars),
+            "dots" => Some(Mode::Dots),
             _ => None,
         }
     }
@@ -148,7 +148,7 @@ pub struct Session {
     pub selector: String,
     /// The whole label, for the menu.
     pub label: String,
-    /// The label fitted to the bar, for chips.
+    /// The label fitted to the bar, for bars.
     pub short: String,
     pub status: Status,
     pub focused: bool,
@@ -200,7 +200,7 @@ pub fn model(cells: &[Cell], up: bool) -> Model {
     Model { up, sessions }
 }
 
-// Points for chip labels: `SWITCHBOARD_BOARD_WIDTH` when set, else `width`.
+// Points for bar labels: `SWITCHBOARD_BOARD_WIDTH` when set, else `width`.
 fn label_budget(width: f64) -> f64 {
     std::env::var("SWITCHBOARD_BOARD_WIDTH")
         .ok()
@@ -477,7 +477,7 @@ impl Frame {
     }
 }
 
-/// Draw the board. `measure` gives the width in points of chip text.
+/// Draw the board. `measure` gives the width in points of bar text.
 pub fn render(model: &Model, mode: Mode, scale: f64, measure: &dyn Fn(&str) -> f64) -> Frame {
     render_in(&Palette::DEFAULT, model, mode, scale, measure)
 }
@@ -493,7 +493,7 @@ pub fn render_in(
     render_within(palette, model, mode, scale, width, measure)
 }
 
-// `render_in` with chip labels cut so the whole item takes at most `width` points.
+// `render_in` with bar labels cut so the whole item takes at most `width` points.
 fn render_within(
     palette: &Palette,
     model: &Model,
@@ -530,7 +530,7 @@ fn render_within(
             })
             .collect(),
     };
-    // Chips are cut by their measured width, so each ends where the font says it fits.
+    // Bars are cut by their measured width, so each ends where the font says it fits.
     if mode != Mode::Circles && placeholder.is_none() {
         let labels: Vec<String> = model
             .sessions
@@ -541,7 +541,7 @@ fn render_within(
         let fitted = fit_measured(
             &labels,
             width - 2. * (ITEM_PAD + ITEM_MARGIN),
-            2. * CHIP_PAD + GAP,
+            2. * BAR_PAD + GAP,
             measure,
         );
         for (cell, text) in cells.iter_mut().zip(fitted) {
@@ -552,7 +552,7 @@ fn render_within(
         .iter()
         .map(|cell| match mode {
             Mode::Circles => CIRCLE,
-            Mode::Chips | Mode::Lamps => measure(&cell.text) + 2. * CHIP_PAD,
+            Mode::Bars | Mode::Dots => measure(&cell.text) + 2. * BAR_PAD,
         })
         .collect();
     let (segments, total) = layout(&widths, GAP);
@@ -564,7 +564,7 @@ fn render_within(
     for (cell, segment) in cells.iter().zip(&segments) {
         let (side, border, radius) = match mode {
             Mode::Circles => (CIRCLE, CIRCLE_BORDER, CIRCLE / 2.),
-            Mode::Chips | Mode::Lamps => (HEIGHT, CHIP_BORDER, CHIP_RADIUS),
+            Mode::Bars | Mode::Dots => (HEIGHT, BAR_BORDER, BAR_RADIUS),
         };
         image.draw(&Shape {
             x: segment.x * scale,
@@ -579,7 +579,7 @@ fn render_within(
         if mode != Mode::Circles {
             let [r, g, b] = palette.text;
             labels.push(Label {
-                x: segment.x + CHIP_PAD,
+                x: segment.x + BAR_PAD,
                 text: cell.text.clone(),
                 color: [r, g, b, (cell.opacity * 255.).round() as u8],
                 bold: cell.project,
@@ -622,14 +622,14 @@ pub struct Strip {
     pub bottom: bool,
 }
 
-// A strip chip's height: a line of `font`-point text, its padding and border.
-fn chip_height(font: f64) -> f64 {
-    (font * 7. / 6. - 1e-9).ceil() + 2. * (STRIP_CHIP_PAD_Y + STRIP_CHIP_EDGE)
+// A strip bar's height: a line of `font`-point text, its padding and border.
+fn bar_height(font: f64) -> f64 {
+    (font * 7. / 6. - 1e-9).ceil() + 2. * (STRIP_BAR_PAD_Y + STRIP_BAR_EDGE)
 }
 
 // The strip's height in points for `font`-point labels, never below `STRIP_HEIGHT`.
-pub fn bar_height(font: f64) -> f64 {
-    (chip_height(font) + 2. * STRIP_CHIP_MARGIN).max(STRIP_HEIGHT)
+pub fn strip_points(font: f64) -> f64 {
+    (bar_height(font) + 2. * STRIP_BAR_MARGIN).max(STRIP_HEIGHT)
 }
 
 // Where a row `row` points wide starts so it is centered in `width`, on a whole pixel
@@ -641,11 +641,11 @@ fn center_offset(width: f64, row: f64, scale: f64) -> f64 {
     ((width - row) / 2. * scale).round() / scale
 }
 
-// The drawn chip or dot inside a strip segment, without its margins.
+// The drawn bar or circle inside a strip segment, without its margins.
 pub fn strip_box(mode: Mode, segment: Segment) -> Segment {
     let margin = match mode {
-        Mode::Circles => STRIP_DOT_MARGIN,
-        Mode::Chips | Mode::Lamps => STRIP_CHIP_MARGIN,
+        Mode::Circles => STRIP_CIRCLE_MARGIN,
+        Mode::Bars | Mode::Dots => STRIP_BAR_MARGIN,
     };
     Segment {
         x: segment.x + margin,
@@ -658,7 +658,7 @@ pub fn strip_hidden(model: &Model) -> bool {
     model.up && model.sessions.is_empty()
 }
 
-// The board as the Linux strip: the row on a bar the strip's width, chips and dots
+// The board as the Linux strip: the row on a background the strip's width, all three modes
 // styled after the Waybar bars.
 pub fn render_strip(
     palette: &Palette,
@@ -700,8 +700,8 @@ pub fn render_strip(
             })
             .collect(),
     };
-    let lamp = match mode {
-        Mode::Lamps => STRIP_LAMP + STRIP_LAMP_GAP,
+    let dot = match mode {
+        Mode::Dots => STRIP_DOT + STRIP_DOT_GAP,
         _ => 0.,
     };
     if mode != Mode::Circles && placeholder.is_none() {
@@ -711,20 +711,20 @@ pub fn render_strip(
             .take(MAX_SEGMENTS)
             .map(|s| s.label.clone())
             .collect();
-        let overhead = 2. * (STRIP_CHIP_PAD + STRIP_CHIP_EDGE + STRIP_CHIP_MARGIN) + lamp;
+        let overhead = 2. * (STRIP_BAR_PAD + STRIP_BAR_EDGE + STRIP_BAR_MARGIN) + dot;
         let fitted = fit_measured(&labels, label_budget(strip.width), overhead, measure);
         for (cell, text) in cells.iter_mut().zip(fitted) {
             cell.text = text;
         }
     }
     let any_focused = cells.iter().any(|cell| cell.focused);
-    let chip_box = |text: &str| measure(text) + 2. * (STRIP_CHIP_PAD + STRIP_CHIP_EDGE);
+    let bar_box = |text: &str| measure(text) + 2. * (STRIP_BAR_PAD + STRIP_BAR_EDGE);
     let widths: Vec<f64> = cells
         .iter()
         .map(|cell| match mode {
-            Mode::Circles => STRIP_DOT + 2. * STRIP_DOT_MARGIN,
-            Mode::Chips => chip_box(&cell.text) + 2. * STRIP_CHIP_MARGIN,
-            Mode::Lamps => chip_box(&cell.text) + lamp + 2. * STRIP_CHIP_MARGIN,
+            Mode::Circles => STRIP_CIRCLE + 2. * STRIP_CIRCLE_MARGIN,
+            Mode::Bars => bar_box(&cell.text) + 2. * STRIP_BAR_MARGIN,
+            Mode::Dots => bar_box(&cell.text) + dot + 2. * STRIP_BAR_MARGIN,
         })
         .collect();
     let (mut segments, row) = layout(&widths, 0.);
@@ -754,15 +754,15 @@ pub fn render_strip(
         match mode {
             Mode::Circles => {
                 let opacity = if cell.dim {
-                    STRIP_DOT_DIM
+                    STRIP_CIRCLE_DIM
                 } else if any_focused && !cell.focused {
-                    STRIP_DOT_REST
+                    STRIP_CIRCLE_REST
                 } else {
                     1.
                 };
-                let side = STRIP_DOT * scale;
+                let side = STRIP_CIRCLE * scale;
                 let rect = [
-                    (segment.x + STRIP_DOT_MARGIN) * scale,
+                    (segment.x + STRIP_CIRCLE_MARGIN) * scale,
                     (image.height as f64 - side) / 2.,
                     side,
                     side,
@@ -774,12 +774,13 @@ pub fn render_strip(
                     } else {
                         0.7
                     };
-                    let (blur, spread) = (STRIP_DOT_GLOW * scale, STRIP_DOT_GLOW_SPREAD * scale);
+                    let (blur, spread) =
+                        (STRIP_CIRCLE_GLOW * scale, STRIP_CIRCLE_GLOW_SPREAD * scale);
                     image.shade(rect, side / 2., blur + spread, edge, |d| {
                         strength * falloff(d - spread, blur) * (1. - cover(d, 0.))
                     });
                 }
-                let ring = STRIP_DOT_RING * scale;
+                let ring = STRIP_CIRCLE_RING * scale;
                 image.shade(rect, side / 2., 0., edge, |d| {
                     let body = if cell.remote {
                         cover(d, 0.) - cover(d, ring)
@@ -789,23 +790,23 @@ pub fn render_strip(
                     opacity * body
                 });
             }
-            Mode::Lamps => {
-                let opacity = if cell.dim { STRIP_CHIP_DIM } else { 1. };
-                let chip = chip_height(strip.font);
+            Mode::Dots => {
+                let opacity = if cell.dim { STRIP_BAR_DIM } else { 1. };
+                let bar = bar_height(strip.font);
                 if focus {
                     let rect = [
-                        (segment.x + STRIP_CHIP_MARGIN) * scale,
-                        ((strip.height - chip) / 2. * scale).round(),
-                        (segment.width - 2. * STRIP_CHIP_MARGIN) * scale,
-                        chip * scale,
+                        (segment.x + STRIP_BAR_MARGIN) * scale,
+                        ((strip.height - bar) / 2. * scale).round(),
+                        (segment.width - 2. * STRIP_BAR_MARGIN) * scale,
+                        bar * scale,
                     ];
-                    let line = STRIP_CHIP_EDGE * scale;
-                    image.shade(rect, STRIP_CHIP_RADIUS * scale, 0., shades.focus, |d| {
+                    let line = STRIP_BAR_EDGE * scale;
+                    image.shade(rect, STRIP_BAR_RADIUS * scale, 0., shades.focus, |d| {
                         cover(d, 0.) - cover(d, line)
                     });
                 }
-                let side = STRIP_LAMP * scale;
-                let left = segment.x + STRIP_CHIP_MARGIN + STRIP_CHIP_EDGE + STRIP_CHIP_PAD;
+                let side = STRIP_DOT * scale;
+                let left = segment.x + STRIP_BAR_MARGIN + STRIP_BAR_EDGE + STRIP_BAR_PAD;
                 let rect = [
                     (left * scale).round(),
                     ((image.height as f64 - side) / 2.).round(),
@@ -823,31 +824,31 @@ pub fn render_strip(
                 });
                 let ink = match (cell.dim, focus) {
                     (true, _) => palette.muted.border,
-                    (false, true) => STRIP_LAMP_TEXT,
+                    (false, true) => STRIP_DOT_TEXT,
                     (false, false) => palette.muted.focus,
                 };
                 let [r, g, b] = ink;
                 labels.push(Label {
-                    x: left + lamp,
+                    x: left + dot,
                     text: cell.text.clone(),
                     color: [r, g, b, (opacity * 255.).round() as u8],
                     bold: cell.project,
                 });
             }
-            Mode::Chips => {
-                let opacity = if cell.dim { STRIP_CHIP_DIM } else { 1. };
-                let chip = chip_height(strip.font);
+            Mode::Bars => {
+                let opacity = if cell.dim { STRIP_BAR_DIM } else { 1. };
+                let bar = bar_height(strip.font);
                 let rect = [
-                    (segment.x + STRIP_CHIP_MARGIN) * scale,
-                    (strip.height - chip) / 2. * scale,
-                    (segment.width - 2. * STRIP_CHIP_MARGIN) * scale,
-                    chip * scale,
+                    (segment.x + STRIP_BAR_MARGIN) * scale,
+                    (strip.height - bar) / 2. * scale,
+                    (segment.width - 2. * STRIP_BAR_MARGIN) * scale,
+                    bar * scale,
                 ];
-                let radius = STRIP_CHIP_RADIUS * scale;
+                let radius = STRIP_BAR_RADIUS * scale;
                 let quiet = matches!(cell.status.tone(), Tone::Idle | Tone::Attention) && !cell.dim;
                 let edge_color = match (focus, quiet) {
                     (true, _) => shades.focus,
-                    (false, true) => mix(shades.fill, shades.border, STRIP_CHIP_REST_EDGE),
+                    (false, true) => mix(shades.fill, shades.border, STRIP_BAR_REST_EDGE),
                     (false, false) => shades.border,
                 };
                 let (inner, outer) = match cell.status.tone() {
@@ -856,21 +857,21 @@ pub fn render_strip(
                     _ => (0.35, 0.55),
                 };
                 let edge = if cell.remote {
-                    STRIP_CHIP_REMOTE_EDGE
+                    STRIP_BAR_REMOTE_EDGE
                 } else {
-                    STRIP_CHIP_EDGE
+                    STRIP_BAR_EDGE
                 } * scale;
                 if focus {
-                    let blur = STRIP_CHIP_GLOW_OUTER * scale;
+                    let blur = STRIP_BAR_GLOW_OUTER * scale;
                     image.shade(rect, radius, blur, shades.focus, |d| {
                         outer * falloff(d, blur) * (1. - cover(d, 0.))
                     });
                 }
-                let rest = if focus { 1. } else { STRIP_CHIP_REST };
+                let rest = if focus { 1. } else { STRIP_BAR_REST };
                 image.shade(rect, radius, 0., shades.fill, |d| {
                     opacity * rest * cover(d, edge)
                 });
-                let line = STRIP_CHIP_EDGE * scale;
+                let line = STRIP_BAR_EDGE * scale;
                 image.shade(rect, radius, 0., edge_color, |d| {
                     let ring = cover(d, 0.) - cover(d, line);
                     let second = if cell.remote {
@@ -881,7 +882,7 @@ pub fn render_strip(
                     opacity * (ring + second)
                 });
                 if focus {
-                    let blur = STRIP_CHIP_GLOW_INNER * scale;
+                    let blur = STRIP_BAR_GLOW_INNER * scale;
                     image.shade(rect, radius, 0., shades.focus, |d| {
                         inner * falloff(-d - edge, blur) * cover(d, edge)
                     });
@@ -893,7 +894,7 @@ pub fn render_strip(
                 };
                 let [r, g, b] = ink;
                 labels.push(Label {
-                    x: segment.x + STRIP_CHIP_MARGIN + STRIP_CHIP_EDGE + STRIP_CHIP_PAD,
+                    x: segment.x + STRIP_BAR_MARGIN + STRIP_BAR_EDGE + STRIP_BAR_PAD,
                     text: cell.text.clone(),
                     color: [r, g, b, (opacity * 255.).round() as u8],
                     bold: cell.project,
@@ -1019,9 +1020,9 @@ pub fn menu_in(
     ));
     entries.push(item(
         match mode {
-            Mode::Circles => "Show chips",
-            Mode::Chips => "Show lamps",
-            Mode::Lamps => "Show circles",
+            Mode::Circles => "Show bars",
+            Mode::Bars => "Show dots",
+            Mode::Dots => "Show circles",
         },
         Some(Action::ToggleMode),
     ));
@@ -1570,26 +1571,26 @@ mod tests {
     }
 
     #[test]
-    fn should_size_chips_by_their_text_when_rendering_chips() {
+    fn should_size_bars_by_their_text_when_rendering_bars() {
         let model = up(vec![
             session("ab", "idle", false),
             session("abcdef", "idle", false),
         ]);
-        let frame = render(&model, Mode::Chips, 2., &chars);
-        assert_eq!(frame.segments[0].width, 12. + 2. * CHIP_PAD);
-        assert_eq!(frame.segments[1].width, 36. + 2. * CHIP_PAD);
+        let frame = render(&model, Mode::Bars, 2., &chars);
+        assert_eq!(frame.segments[0].width, 12. + 2. * BAR_PAD);
+        assert_eq!(frame.segments[1].width, 36. + 2. * BAR_PAD);
         assert_eq!(frame.labels.len(), 2);
-        assert_eq!(frame.labels[0].x, CHIP_PAD);
+        assert_eq!(frame.labels[0].x, BAR_PAD);
         assert_eq!(frame.labels[0].text, "ab");
         assert_eq!(frame.labels[0].color[3], 255);
     }
 
     #[test]
-    fn should_keep_every_character_that_fits_when_a_chip_label_is_too_long() {
+    fn should_keep_every_character_that_fits_when_a_bar_label_is_too_long() {
         let model = up(vec![session(&"a".repeat(200), "idle", false)]);
-        let frame = render(&model, Mode::Chips, 2., &chars);
+        let frame = render(&model, Mode::Bars, 2., &chars);
         let text = &frame.labels[0].text;
-        let used = chars(text) + 2. * CHIP_PAD + GAP + 2. * (ITEM_PAD + ITEM_MARGIN);
+        let used = chars(text) + 2. * BAR_PAD + GAP + 2. * (ITEM_PAD + ITEM_MARGIN);
         assert!(text.ends_with('…'));
         assert!(
             used <= BOARD_WIDTH && used + chars("a") > BOARD_WIDTH,
@@ -1598,14 +1599,14 @@ mod tests {
     }
 
     #[test]
-    fn should_keep_the_padded_item_within_its_width_when_chip_labels_are_long() {
+    fn should_keep_the_padded_item_within_its_width_when_bar_labels_are_long() {
         for count in [1, 2, 3, 7, MAX_SEGMENTS] {
             let sessions = (0..count)
                 .map(|_| session(&"a".repeat(200), "idle", false))
                 .collect();
-            let frame = render(&up(sessions), Mode::Chips, 2., &chars);
+            let frame = render(&up(sessions), Mode::Bars, 2., &chars);
             let item = frame.width_points() + 2. * (ITEM_PAD + ITEM_MARGIN);
-            assert!(item <= BOARD_WIDTH, "{count} chips: {item}");
+            assert!(item <= BOARD_WIDTH, "{count} bars: {item}");
         }
     }
 
@@ -1760,14 +1761,14 @@ mod tests {
         let wide = |text: &str| text.chars().filter(|c| *c != '…').count() as f64 * 110.;
         let mut board = Board::new(path, None, false, Box::new(wide));
         let step = board.step();
-        let full = board.poll(Mode::Chips).expect("first frame");
+        let full = board.poll(Mode::Bars).expect("first frame");
         assert_eq!(full.labels[0].text, "proj");
         step.set(1);
-        let narrower = board.poll(Mode::Chips).expect("a new step redraws");
+        let narrower = board.poll(Mode::Bars).expect("a new step redraws");
         assert_eq!(narrower.labels[0].text, "pro…");
-        assert!(board.poll(Mode::Chips).is_none());
+        assert!(board.poll(Mode::Bars).is_none());
         step.set(FIT_CIRCLES);
-        let circles = board.poll(Mode::Chips).expect("circles");
+        let circles = board.poll(Mode::Bars).expect("circles");
         assert!(circles.labels.is_empty() && circles.mode == Mode::Circles);
         assert_eq!(circles.targets, full.targets);
         // the menu still offers the mode after the chosen one
@@ -1775,34 +1776,34 @@ mod tests {
     }
 
     #[test]
-    fn should_drop_the_trailing_space_when_a_chip_label_is_cut_after_a_word() {
+    fn should_drop_the_trailing_space_when_a_bar_label_is_cut_after_a_word() {
         let fits =
-            ((BOARD_WIDTH - 2. * (ITEM_MARGIN + ITEM_PAD + CHIP_PAD) - GAP) / chars("a")) as usize;
+            ((BOARD_WIDTH - 2. * (ITEM_MARGIN + ITEM_PAD + BAR_PAD) - GAP) / chars("a")) as usize;
         let word = "a".repeat(fits - 1);
         let model = up(vec![session(&format!("{word} bbbbbbbb"), "idle", false)]);
-        let frame = render(&model, Mode::Chips, 2., &chars);
+        let frame = render(&model, Mode::Bars, 2., &chars);
         assert_eq!(frame.labels[0].text, format!("{word}…"));
     }
 
     #[test]
-    fn should_mark_the_project_name_when_rendering_chips() {
+    fn should_mark_the_project_name_when_rendering_bars() {
         let named = Session {
             project: 4,
             ..session("proj task", "idle", false)
         };
-        let frame = render(&up(vec![named]), Mode::Chips, 2., &chars);
+        let frame = render(&up(vec![named]), Mode::Bars, 2., &chars);
         assert_eq!(frame.labels[0].bold, 4);
         assert_eq!(
-            render(&up(vec![]), Mode::Chips, 2., &chars).labels[0].bold,
+            render(&up(vec![]), Mode::Bars, 2., &chars).labels[0].bold,
             0
         );
     }
 
     #[test]
-    fn should_fade_the_chip_text_when_the_session_is_dim() {
+    fn should_fade_the_bar_text_when_the_session_is_dim() {
         let model = up(vec![session("a", "suspended", false)]);
         assert_eq!(
-            render(&model, Mode::Chips, 2., &chars).labels[0].color[3],
+            render(&model, Mode::Bars, 2., &chars).labels[0].color[3],
             102
         );
     }
@@ -1817,10 +1818,10 @@ mod tests {
         assert!(circles.segments.is_empty() && circles.targets.is_empty());
         assert!(circles.image.width > 0);
         assert_eq!(circles.tooltip, "Switchboard is not running");
-        let chips = render(&down, Mode::Chips, 2., &chars);
-        assert_eq!(chips.labels[0].text, "Switchboard down");
+        let bars = render(&down, Mode::Bars, 2., &chars);
+        assert_eq!(bars.labels[0].text, "Switchboard down");
         assert_eq!(
-            render(&up(vec![]), Mode::Chips, 2., &chars).labels[0].text,
+            render(&up(vec![]), Mode::Bars, 2., &chars).labels[0].text,
             "no sessions"
         );
     }
@@ -1869,7 +1870,7 @@ mod tests {
                 "b  ·  working",
                 "-",
                 "Attention  (ctrl+alt+a)",
-                "Show chips",
+                "Show bars",
                 "Open dashboard"
             ]
         );
@@ -1887,8 +1888,8 @@ mod tests {
     #[test]
     fn should_offer_the_other_mode_when_building_the_menu() {
         let model = up(vec![]);
-        assert!(titles(&menu(&model, Mode::Chips, None, false)).contains(&"Show lamps".into()));
-        assert!(titles(&menu(&model, Mode::Lamps, None, false)).contains(&"Show circles".into()));
+        assert!(titles(&menu(&model, Mode::Bars, None, false)).contains(&"Show dots".into()));
+        assert!(titles(&menu(&model, Mode::Dots, None, false)).contains(&"Show circles".into()));
         let plain = titles(&menu(&model, Mode::Circles, None, false));
         assert!(plain.contains(&"Attention".into()));
         assert!(!plain.contains(&"Open dashboard".into()));
@@ -1970,12 +1971,12 @@ mod tests {
         let first = board.poll(Mode::Circles).expect("first frame");
         assert_eq!(first.segments.len(), 1);
         assert!(board.poll(Mode::Circles).is_none());
-        let chips = board.poll(Mode::Chips).expect("mode change");
-        assert_eq!(chips.labels.len(), 1);
-        assert!(board.poll(Mode::Chips).is_none());
+        let bars = board.poll(Mode::Bars).expect("mode change");
+        assert_eq!(bars.labels.len(), 1);
+        assert!(board.poll(Mode::Bars).is_none());
         write_view(&path, 2, std::process::id() as i32);
-        assert!(board.poll(Mode::Chips).is_some());
-        assert!(board.poll(Mode::Chips).is_none());
+        assert!(board.poll(Mode::Bars).is_some());
+        assert!(board.poll(Mode::Bars).is_none());
     }
 
     #[test]
@@ -1983,17 +1984,17 @@ mod tests {
         let path = scratch("focus");
         write_view(&path, 1, std::process::id() as i32);
         let mut board = Board::new(path.clone(), None, false, Box::new(chars));
-        assert!(board.poll(Mode::Chips).is_some());
+        assert!(board.poll(Mode::Bars).is_some());
         let text = std::fs::read_to_string(&path).unwrap();
         let mut view: serde_json::Value = serde_json::from_str(&text).unwrap();
         view["targets"][0]["focused"] = true.into();
         let focused = view.to_string();
         std::fs::write(&path, &focused).unwrap();
-        let frame = board.poll(Mode::Chips).expect("focus change");
+        let frame = board.poll(Mode::Bars).expect("focus change");
         assert!(frame.model.sessions[0].focused);
-        assert!(board.poll(Mode::Chips).is_none());
+        assert!(board.poll(Mode::Bars).is_none());
         std::fs::write(&path, &text).unwrap();
-        let frame = board.poll(Mode::Chips).expect("focus moved away");
+        let frame = board.poll(Mode::Bars).expect("focus moved away");
         assert!(!frame.model.sessions[0].focused);
     }
 
@@ -2054,7 +2055,7 @@ mod tests {
         Strip {
             width,
             height: STRIP_HEIGHT,
-            font: CHIP_FONT,
+            font: BAR_FONT,
             bottom: true,
         }
     }
@@ -2099,7 +2100,7 @@ mod tests {
 
     #[test]
     fn should_draw_no_placeholder_on_the_strip_when_there_are_no_sessions() {
-        for mode in [Mode::Circles, Mode::Chips, Mode::Lamps] {
+        for mode in [Mode::Circles, Mode::Bars, Mode::Dots] {
             let frame = on_strip(&up(vec![]), mode);
             assert!(frame.labels.is_empty(), "{mode:?}");
             assert!(frame.segments.is_empty() && frame.targets.is_empty());
@@ -2109,14 +2110,14 @@ mod tests {
             sessions: vec![],
         };
         assert_eq!(
-            on_strip(&down, Mode::Chips).labels[0].text,
+            on_strip(&down, Mode::Bars).labels[0].text,
             "Switchboard down"
         );
     }
 
     #[test]
     fn should_fill_the_strip_with_the_background_and_a_rule_when_rendering_the_strip() {
-        let frame = on_strip(&up(vec![session("a", "idle", false)]), Mode::Chips);
+        let frame = on_strip(&up(vec![session("a", "idle", false)]), Mode::Bars);
         assert_eq!((frame.image.width, frame.image.height), (800, 60));
         let background = opaque(Palette::DEFAULT.background);
         assert_eq!(frame.image.pixel(799, 30), background);
@@ -2126,7 +2127,7 @@ mod tests {
         let top = render_strip(
             &Palette::DEFAULT,
             &up(vec![]),
-            Mode::Chips,
+            Mode::Bars,
             2.,
             Strip {
                 bottom: false,
@@ -2139,15 +2140,15 @@ mod tests {
     }
 
     #[test]
-    fn should_glow_around_the_focused_chip_only_when_rendering_chips() {
+    fn should_glow_around_the_focused_bar_only_when_rendering_bars() {
         let model = up(vec![
             session("a", "working", true),
             session("b", "working", false),
         ]);
-        let frame = on_strip(&model, Mode::Chips);
+        let frame = on_strip(&model, Mode::Bars);
         let background = opaque(Palette::DEFAULT.background);
         let middle = STRIP_HEIGHT / 2.;
-        // a point into the 3 point margin, left of each chip
+        // a point into the 3 point margin, left of each bar
         let margin = |index: usize| at(&frame, frame.segments[index].x + 2., middle);
         assert_ne!(margin(0), background);
         assert_eq!(margin(1), background);
@@ -2156,7 +2157,7 @@ mod tests {
                 session("a", "working", false),
                 session("b", "working", false),
             ]),
-            Mode::Chips,
+            Mode::Bars,
         );
         assert_eq!(at(&none, none.segments[0].x + 2., middle), background);
         // the glow fades out within the margin: the strip's edge rows barely change
@@ -2170,35 +2171,35 @@ mod tests {
     }
 
     #[test]
-    fn should_fill_the_focused_chip_fully_and_rest_the_others_when_rendering_chips() {
+    fn should_fill_the_focused_bar_fully_and_rest_the_others_when_rendering_bars() {
         let model = up(vec![
             session("abcdef", "working", true),
             session("abcdef", "working", false),
         ]);
-        let frame = on_strip(&model, Mode::Chips);
+        let frame = on_strip(&model, Mode::Bars);
         let fill = Palette::DEFAULT.working.fill;
         let center = |index: usize| {
             let segment = frame.segments[index];
             at(&frame, segment.x + segment.width / 2., STRIP_HEIGHT / 2.)
         };
         assert_eq!(center(0), opaque(fill));
-        assert_eq!(center(1), over(fill, STRIP_CHIP_REST));
+        assert_eq!(center(1), over(fill, STRIP_BAR_REST));
         // the focused border is the focus color, the resting one the border color
         let edge = |index: usize| {
             let segment = frame.segments[index];
             at(
                 &frame,
                 segment.x + segment.width / 2.,
-                STRIP_CHIP_MARGIN + 0.25,
+                STRIP_BAR_MARGIN + 0.25,
             )
         };
         assert_eq!(edge(0)[..3], Palette::DEFAULT.working.focus);
         assert_eq!(edge(1)[..3], Palette::DEFAULT.working.border);
     }
 
-    // An idle or attention chip's edge at rest: its border color over its fill.
+    // An idle or attention bar's edge at rest: its border color over its fill.
     fn resting(shades: crate::bar::palette::Shades) -> [u8; 3] {
-        mix(shades.fill, shades.border, STRIP_CHIP_REST_EDGE)
+        mix(shades.fill, shades.border, STRIP_BAR_REST_EDGE)
     }
 
     // The user's Waybar colors.
@@ -2220,25 +2221,25 @@ mod tests {
         0.2126 * f64::from(pixel[0]) + 0.7152 * f64::from(pixel[1]) + 0.0722 * f64::from(pixel[2])
     }
 
-    // A chip's top edge and its middle, at scale 2.
+    // A bar's top edge and its middle, at scale 2.
     fn edge_and_fill(frame: &Frame, index: usize) -> ([u8; 4], [u8; 4]) {
         let segment = frame.segments[index];
         let x = segment.x + segment.width / 2.;
         (
-            at(frame, x, STRIP_CHIP_MARGIN + 0.25),
+            at(frame, x, STRIP_BAR_MARGIN + 0.25),
             at(frame, x, STRIP_HEIGHT / 2.),
         )
     }
 
     #[test]
-    fn should_make_the_focused_edge_twice_as_strong_when_the_chip_is_idle_or_attention() {
+    fn should_make_the_focused_edge_twice_as_strong_when_the_bar_is_idle_or_attention() {
         for palette in [Palette::DEFAULT, waybar_palette()] {
             for status in ["idle", "permission"] {
                 let model = up(vec![
                     session("abcdefgh", status, true),
                     session("abcdefgh", status, false),
                 ]);
-                let frame = render_strip(&palette, &model, Mode::Chips, 2., strip(400.), &chars);
+                let frame = render_strip(&palette, &model, Mode::Bars, 2., strip(400.), &chars);
                 let contrast = |index: usize| {
                     let (edge, fill) = edge_and_fill(&frame, index);
                     (luminance(edge) - luminance(fill)).abs()
@@ -2262,7 +2263,7 @@ mod tests {
             session("abcdef", "idle", false),
             session("abcdef", "permission", false),
         ]);
-        let frame = render_strip(&palette, &model, Mode::Chips, 2., strip(400.), &chars);
+        let frame = render_strip(&palette, &model, Mode::Bars, 2., strip(400.), &chars);
         assert_eq!(edge_and_fill(&frame, 0).0[..3], resting(palette.idle));
         assert_eq!(edge_and_fill(&frame, 1).0[..3], resting(palette.attention));
         // the labels keep full strength
@@ -2271,19 +2272,19 @@ mod tests {
 
     #[test]
     fn should_draw_a_one_point_focus_edge_inside_the_box_when_idle_is_focused() {
-        let plain = on_strip(&up(vec![session("abc", "idle", false)]), Mode::Chips);
-        let focused = on_strip(&up(vec![session("abc", "idle", true)]), Mode::Chips);
+        let plain = on_strip(&up(vec![session("abc", "idle", false)]), Mode::Bars);
+        let focused = on_strip(&up(vec![session("abc", "idle", true)]), Mode::Bars);
         assert_eq!(plain.segments, focused.segments);
         assert_eq!(plain.labels[0].x, focused.labels[0].x);
         let segment = focused.segments[0];
         let x = segment.x + segment.width / 2.;
         let focus = Palette::DEFAULT.idle.focus;
-        assert_eq!(at(&focused, x, STRIP_CHIP_MARGIN + 0.25)[..3], focus);
-        assert_ne!(at(&focused, x, STRIP_CHIP_MARGIN + 1.25)[..3], focus);
+        assert_eq!(at(&focused, x, STRIP_BAR_MARGIN + 0.25)[..3], focus);
+        assert_ne!(at(&focused, x, STRIP_BAR_MARGIN + 1.25)[..3], focus);
     }
 
     #[test]
-    fn should_draw_working_and_muted_chips_as_before_when_focus_changes() {
+    fn should_draw_working_and_muted_bars_as_before_when_focus_changes() {
         for (status, shades) in [
             ("working", Palette::DEFAULT.working),
             ("unknown", Palette::DEFAULT.muted),
@@ -2292,19 +2293,19 @@ mod tests {
                 session("abcdef", status, true),
                 session("abcdef", status, false),
             ]);
-            let frame = on_strip(&model, Mode::Chips);
+            let frame = on_strip(&model, Mode::Bars);
             let pixel = |index: usize, y: f64| {
                 let segment = frame.segments[index];
                 at(&frame, segment.x + segment.width / 2., y)
             };
-            let top = STRIP_CHIP_MARGIN;
+            let top = STRIP_BAR_MARGIN;
             // a 1 point edge: the full border at rest, the focus color when focused
             assert_eq!(pixel(1, top + 0.25)[..3], shades.border, "{status}");
             assert_eq!(pixel(0, top + 0.25)[..3], shades.focus, "{status}");
             assert_ne!(pixel(0, top + 1.25)[..3], shades.focus, "{status}");
             assert_eq!(
                 pixel(1, STRIP_HEIGHT / 2.),
-                over(shades.fill, STRIP_CHIP_REST)
+                over(shades.fill, STRIP_BAR_REST)
             );
             assert_eq!(pixel(0, STRIP_HEIGHT / 2.), opaque(shades.fill));
             assert!(frame.labels.iter().all(|label| label.color[3] == 255));
@@ -2312,26 +2313,23 @@ mod tests {
     }
 
     #[test]
-    fn should_keep_chip_widths_and_hits_when_focus_or_remote_changes() {
-        let plain = on_strip(&up(vec![session("abc", "idle", false)]), Mode::Chips);
-        let focused = on_strip(&up(vec![session("abc", "idle", true)]), Mode::Chips);
-        let far = on_strip(
-            &up(vec![remote(session("abc", "idle", false))]),
-            Mode::Chips,
-        );
+    fn should_keep_bar_widths_and_hits_when_focus_or_remote_changes() {
+        let plain = on_strip(&up(vec![session("abc", "idle", false)]), Mode::Bars);
+        let focused = on_strip(&up(vec![session("abc", "idle", true)]), Mode::Bars);
+        let far = on_strip(&up(vec![remote(session("abc", "idle", false))]), Mode::Bars);
         assert_eq!(plain.segments, focused.segments);
         assert_eq!(plain.segments, far.segments);
         assert_eq!(plain.labels[0].x, far.labels[0].x);
         assert_eq!(
             plain.segments[0].width,
-            18. + 2. * STRIP_CHIP_MARGIN + 2. * (STRIP_CHIP_PAD + STRIP_CHIP_EDGE)
+            18. + 2. * STRIP_BAR_MARGIN + 2. * (STRIP_BAR_PAD + STRIP_BAR_EDGE)
         );
         let model = up(vec![
             session("ab", "idle", false),
             session("abcdef", "working", true),
             session("a", "idle", false),
         ]);
-        let frame = on_strip(&model, Mode::Chips);
+        let frame = on_strip(&model, Mode::Bars);
         for (index, segment) in frame.segments.iter().enumerate() {
             assert_eq!(
                 hit(&frame.segments, segment.x + segment.width / 2.),
@@ -2343,14 +2341,14 @@ mod tests {
     }
 
     #[test]
-    fn should_draw_a_double_border_when_a_chip_is_remote() {
+    fn should_draw_a_double_border_when_a_bar_is_remote() {
         let frame = on_strip(
             &up(vec![remote(session("abcdef", "idle", false))]),
-            Mode::Chips,
+            Mode::Bars,
         );
         let shades = Palette::DEFAULT.idle;
         let x = frame.segments[0].x + frame.segments[0].width / 2.;
-        let top = STRIP_CHIP_MARGIN;
+        let top = STRIP_BAR_MARGIN;
         // both lines in the muted resting edge
         let edge = resting(shades);
         assert_eq!(at(&frame, x, top + 0.25)[..3], edge);
@@ -2358,20 +2356,20 @@ mod tests {
         assert_eq!(at(&frame, x, top + 2.25)[..3], edge);
         assert_eq!(
             at(&frame, x, top + 4.)[..3],
-            over(shades.fill, STRIP_CHIP_REST)[..3]
+            over(shades.fill, STRIP_BAR_REST)[..3]
         );
     }
 
     #[test]
-    fn should_draw_a_suspended_chip_faded_without_glow_when_it_is_focused() {
-        let frame = on_strip(&up(vec![session("abcdef", "suspended", true)]), Mode::Chips);
+    fn should_draw_a_suspended_bar_faded_without_glow_when_it_is_focused() {
+        let frame = on_strip(&up(vec![session("abcdef", "suspended", true)]), Mode::Bars);
         let background = opaque(Palette::DEFAULT.background);
         let segment = frame.segments[0];
         assert_eq!(at(&frame, segment.x + 2., STRIP_HEIGHT / 2.), background);
         let fill = Palette::DEFAULT.muted.fill;
         assert_eq!(
             at(&frame, segment.x + segment.width / 2., STRIP_HEIGHT / 2.),
-            over(fill, STRIP_CHIP_DIM * STRIP_CHIP_REST)
+            over(fill, STRIP_BAR_DIM * STRIP_BAR_REST)
         );
         let [r, g, b] = Palette::DEFAULT.muted.border;
         assert_eq!(frame.labels[0].color, [r, g, b, 102]);
@@ -2392,7 +2390,7 @@ mod tests {
             Mode::Circles,
         );
         assert_eq!(center(&focused, 0), opaque(edge));
-        assert_eq!(center(&focused, 1), over(edge, STRIP_DOT_REST));
+        assert_eq!(center(&focused, 1), over(edge, STRIP_CIRCLE_REST));
         let none = on_strip(
             &up(vec![
                 session("a", "working", false),
@@ -2418,7 +2416,10 @@ mod tests {
         let beside = |index: usize| at(&frame, frame.segments[index].x + 4., STRIP_HEIGHT / 2.);
         assert_ne!(beside(0), background);
         assert_eq!(beside(1), background);
-        assert_eq!(frame.segments[0].width, STRIP_DOT + 2. * STRIP_DOT_MARGIN);
+        assert_eq!(
+            frame.segments[0].width,
+            STRIP_CIRCLE + 2. * STRIP_CIRCLE_MARGIN
+        );
         for y in [0, 59] {
             assert_eq!(frame.image.pixel(10, y), frame.image.pixel(60, y), "{y}");
         }
@@ -2434,7 +2435,7 @@ mod tests {
         let middle = STRIP_HEIGHT / 2.;
         let x = segment.x + segment.width / 2.;
         assert_eq!(at(&frame, x, middle), opaque(Palette::DEFAULT.background));
-        let ring = at(&frame, segment.x + STRIP_DOT_MARGIN + 1., middle);
+        let ring = at(&frame, segment.x + STRIP_CIRCLE_MARGIN + 1., middle);
         assert_eq!(ring, opaque(Palette::DEFAULT.idle.border));
     }
 
@@ -2445,7 +2446,7 @@ mod tests {
         let middle = STRIP_HEIGHT / 2.;
         assert_eq!(
             at(&frame, segment.x + segment.width / 2., middle),
-            over(Palette::DEFAULT.muted.border, STRIP_DOT_DIM)
+            over(Palette::DEFAULT.muted.border, STRIP_CIRCLE_DIM)
         );
         assert_eq!(
             at(&frame, segment.x + 4., middle),
@@ -2476,7 +2477,7 @@ mod tests {
         let frame = render_strip(
             &Palette::DEFAULT,
             &labelled(&labels),
-            Mode::Chips,
+            Mode::Bars,
             1.,
             strip(1280.),
             &chars,
@@ -2494,7 +2495,7 @@ mod tests {
         let frame = render_strip(
             &Palette::DEFAULT,
             &labelled(&names),
-            Mode::Chips,
+            Mode::Bars,
             1.,
             strip(1280.),
             &chars,
@@ -2520,25 +2521,25 @@ mod tests {
     }
 
     #[test]
-    fn should_fit_the_chip_font_in_the_bar_height_when_the_font_size_grows() {
-        assert_eq!(bar_height(12.), STRIP_HEIGHT);
-        assert_eq!(bar_height(16.), 35.);
-        assert_eq!(bar_height(20.), 40.);
-        assert_eq!(bar_height(8.), STRIP_HEIGHT);
-        assert_eq!(chip_height(12.), 24.);
+    fn should_fit_the_bar_font_in_the_strip_points_when_the_font_size_grows() {
+        assert_eq!(strip_points(12.), STRIP_HEIGHT);
+        assert_eq!(strip_points(16.), 35.);
+        assert_eq!(strip_points(20.), 40.);
+        assert_eq!(strip_points(8.), STRIP_HEIGHT);
+        assert_eq!(bar_height(12.), 24.);
         for size in [8., 12., 15., 16., 20., 32.] {
-            let chip = chip_height(size);
+            let bar = bar_height(size);
             assert!(
-                chip >= size + 2. * (STRIP_CHIP_PAD_Y + STRIP_CHIP_EDGE),
+                bar >= size + 2. * (STRIP_BAR_PAD_Y + STRIP_BAR_EDGE),
                 "{size}"
             );
-            assert!(bar_height(size) >= chip + 2. * STRIP_CHIP_MARGIN, "{size}");
+            assert!(strip_points(size) >= bar + 2. * STRIP_BAR_MARGIN, "{size}");
         }
     }
 
     fn sized(model: &Model, mode: Mode, font: f64) -> Frame {
         let strip = Strip {
-            height: bar_height(font),
+            height: strip_points(font),
             font,
             ..strip(400.)
         };
@@ -2546,13 +2547,13 @@ mod tests {
     }
 
     #[test]
-    fn should_center_the_taller_chip_in_the_taller_bar_when_the_font_size_is_set() {
+    fn should_center_the_taller_bar_in_the_taller_bar_when_the_font_size_is_set() {
         let model = up(vec![session("abcdef", "idle", false)]);
-        let frame = sized(&model, Mode::Chips, 20.);
+        let frame = sized(&model, Mode::Bars, 20.);
         assert_eq!(frame.image.height, 80);
         let background = opaque(Palette::DEFAULT.background);
         let x = frame.segments[0].x + frame.segments[0].width / 2.;
-        // 40 point bar, 34 point chip: 3 points above and below
+        // 40 point bar, 34 point bar: 3 points above and below
         assert_eq!(at(&frame, x, 2.5), background);
         let edge = resting(Palette::DEFAULT.idle);
         assert_eq!(at(&frame, x, 3.25)[..3], edge);
@@ -2566,7 +2567,7 @@ mod tests {
         let frame = sized(&model, Mode::Circles, 20.);
         assert_eq!(frame.image.height, 80);
         let segment = frame.segments[0];
-        assert_eq!(segment.width, STRIP_DOT + 2. * STRIP_DOT_MARGIN);
+        assert_eq!(segment.width, STRIP_CIRCLE + 2. * STRIP_CIRCLE_MARGIN);
         let x = segment.x + segment.width / 2.;
         let edge = opaque(Palette::DEFAULT.idle.border);
         let background = opaque(Palette::DEFAULT.background);
@@ -2586,26 +2587,26 @@ mod tests {
         let frame = render_strip(
             &Palette::DEFAULT,
             &model,
-            Mode::Chips,
+            Mode::Bars,
             1.,
             strip(1920.),
             &chars,
         );
-        // 40 and 64 points of chips, centered in 1920
+        // 40 and 64 points of bars, centered in 1920
         let row: f64 = frame.segments.iter().map(|s| s.width).sum();
         assert_eq!(row, 104.);
         assert_eq!(frame.segments[0].x, 908.);
         assert_eq!(frame.segments[1].x, 948.);
         assert_eq!(
             frame.labels[0].x,
-            908. + STRIP_CHIP_MARGIN + STRIP_CHIP_EDGE + STRIP_CHIP_PAD
+            908. + STRIP_BAR_MARGIN + STRIP_BAR_EDGE + STRIP_BAR_PAD
         );
         let second = frame.segments[1];
         assert_eq!(hit(&frame.segments, second.x + second.width / 2.), Some(1));
         for x in [0., 10., 907.] {
             assert_eq!(hit(&frame.segments, x), None, "{x}");
         }
-        // the left margin is bare strip, the chip starts at the offset
+        // the left margin is bare strip, the bar starts at the offset
         let background = opaque(Palette::DEFAULT.background);
         assert_eq!(frame.image.pixel(10, 15), background);
         assert_eq!(
@@ -2632,12 +2633,12 @@ mod tests {
         assert!((fractional - 591.5).abs() <= 0.5, "{fractional}");
         assert_eq!(center_offset(100., 150., 1.), 0.);
         assert_eq!(center_offset(100., 100., 2.), 0.);
-        // ten chips cannot shrink below 100 points, so the row overflows
+        // ten bars cannot shrink below 100 points, so the row overflows
         let model = up((0..10).map(|_| session("abcdef", "idle", false)).collect());
         let wide = render_strip(
             &Palette::DEFAULT,
             &model,
-            Mode::Chips,
+            Mode::Bars,
             1.,
             strip(100.),
             &chars,
@@ -2654,7 +2655,7 @@ mod tests {
             width: 60.,
         };
         assert_eq!(
-            strip_box(Mode::Chips, segment),
+            strip_box(Mode::Bars, segment),
             Segment {
                 x: 103.,
                 width: 54.
@@ -2674,13 +2675,13 @@ mod tests {
             }
         );
         assert_eq!(
-            strip_box(Mode::Chips, Segment { x: 0., width: 2. }).width,
+            strip_box(Mode::Bars, Segment { x: 0., width: 2. }).width,
             0.
         );
     }
 
-    // What `unchanged_tones` draws with 10 pt chip padding.
-    const FINGERPRINT_CHIP_PAD_10: u64 = 0x87c3_1b2f_b5a0_137c;
+    // What `unchanged_tones` draws with 10 pt bar padding.
+    const FINGERPRINT_BAR_PAD_10: u64 = 0x87c3_1b2f_b5a0_137c;
 
     // FNV-1a over the frames' pixels.
     fn fingerprint(frames: &[Frame]) -> u64 {
@@ -2693,7 +2694,7 @@ mod tests {
         hash
     }
 
-    // Working and muted chips, local and remote, with each focus state, at three scales.
+    // Working and muted bars, local and remote, with each focus state, at three scales.
     fn unchanged_tones() -> Vec<Frame> {
         let mut frames = Vec::new();
         for status in ["working", "unknown"] {
@@ -2707,7 +2708,7 @@ mod tests {
                     frames.push(render_strip(
                         &Palette::DEFAULT,
                         &model,
-                        Mode::Chips,
+                        Mode::Bars,
                         scale,
                         strip(400.),
                         &chars,
@@ -2719,9 +2720,9 @@ mod tests {
     }
 
     #[test]
-    fn should_draw_working_and_muted_chips_pixel_for_pixel_when_chips_have_10_point_padding() {
+    fn should_draw_working_and_muted_bars_pixel_for_pixel_when_bars_have_10_point_padding() {
         let frames = unchanged_tones();
-        assert_eq!(fingerprint(&frames), FINGERPRINT_CHIP_PAD_10);
+        assert_eq!(fingerprint(&frames), FINGERPRINT_BAR_PAD_10);
     }
 
     #[test]

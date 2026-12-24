@@ -101,7 +101,7 @@ async fn should_read_back_every_field_the_daemon_writes_when_a_row_goes_through_
 }
 
 #[test]
-fn should_give_the_waybar_slot_and_the_menu_bar_chip_the_same_label_for_a_row() {
+fn should_give_the_waybar_slot_and_the_menu_bar_item_the_same_label_for_a_row() {
     let view = json!({"targets":[{"boot":"00000000000000000000000000000001", "pid":42, "starttime":100,
         "title":"fix <the> parser", "project":"demo & co", "agent":"claude", "cwd":"/nonexistent/demo",
         "status":1, "tty":1, "observed_at":0}]});

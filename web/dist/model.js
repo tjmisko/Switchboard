@@ -1611,11 +1611,11 @@ const BOARD_TONES = ["working", "idle", "permission", "unknown"];
 export function liveBoardHTML(board) {
     const sessions = board && Array.isArray(board.sessions) ? board.sessions : [];
     const attention = board && Number.isInteger(board.attention) ? board.attention : 0;
-    const chips = sessions
+    const bars = sessions
         .filter((s) => !!s && typeof s.selector === "string" && !!s.selector)
         .map((s) => {
         const tone = BOARD_TONES.includes(s.tone || "") ? s.tone : "unknown";
-        const cls = ["board-chip", `tone-${tone}`, s.focused ? "focused" : "", s.dim ? "dim" : ""].filter(Boolean).join(" ");
+        const cls = ["board-bar", `tone-${tone}`, s.focused ? "focused" : "", s.dim ? "dim" : ""].filter(Boolean).join(" ");
         return `<button type="button" class="${cls}" data-selector="${escapeHTML(s.selector)}" title="${escapeHTML(s.tooltip || s.label)}">`
             + `<span class="board-dot"></span><span class="board-label">${escapeHTML(s.label)}</span></button>`;
     })
@@ -1623,7 +1623,7 @@ export function liveBoardHTML(board) {
     const empty = board && board.up === false ? "Switchboard down" : "No sessions";
     const attentionButton = `<button type="button" class="board-attention${attention ? " hot" : ""}" data-nav="attention" title="Focus the next session that needs you">`
         + `Attention${attention ? ` <span class="board-count">${attention}</span>` : ""}</button>`;
-    return attentionButton + (chips || `<span class="board-empty">${empty}</span>`);
+    return attentionButton + (bars || `<span class="board-empty">${empty}</span>`);
 }
 export function formulaRowsHTML(terms, result) {
     if (!Array.isArray(terms) || !terms.length)

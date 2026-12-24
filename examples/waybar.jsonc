@@ -1,6 +1,6 @@
 // Ten session slots as Waybar custom modules, drawn as circles by
 // examples/waybar.css. Merge into a bar in your Waybar config.
-// For chips, remove each "format" line; the slot text is the label.
+// For bars, remove each "format" line; the slot text is the label.
 {
   "modules-right": [
     "custom/switchboard#slot0", "custom/switchboard#slot1", "custom/switchboard#slot2",

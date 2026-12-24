@@ -6,14 +6,14 @@ least built in.
 
 ## Built in
 
-- **Waybar** (Linux): ten `custom` modules with one circle or chip per session,
+- **Waybar** (Linux): ten `custom` modules with one circle or bar per session,
   in `examples/waybar.jsonc`. See [waybar.md](waybar.md).
   A bar of Switchboard's own is planned to replace it; `switchboard bar` stays.
 - **Layer surface** (Linux, Wayland): `switchboard ui`, in a build with the `bar`
-  cargo feature, which is off by default. It draws the same circles and chips on
+  cargo feature, which is off by default. It draws the same circles and bars on
   a surface of its own at the top of the screen, or the bottom with
   `SWITCHBOARD_BOARD_ANCHOR=bottom`. A click focuses the session, a right click
-  opens the menu, which also switches between circles and chips, and the wheel
+  opens the menu, which also switches between circles and bars, and the wheel
   moves to the next or previous session. Hovering a session shows its card. It
   needs a compositor with wlr-layer-shell, such as Hyprland or sway; GNOME has
   none. Labels are drawn one glyph per character with no text shaping,
@@ -114,7 +114,7 @@ eww, Quickshell or sketchybar.
 | `up` | `true` while the daemon publishing `live.json` is alive. |
 | `count` | Sessions shown. |
 | `attention` | Sessions waiting on a permission prompt, not counting suspended ones. |
-| `mode` | The display mode, `chips` or `circles`. |
+| `mode` | The display mode: `bars`, `dots` or `circles`. |
 | `sessions` | One object per session, in board order. |
 
 Each session, and the object `--slot N` prints:

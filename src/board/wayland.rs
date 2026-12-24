@@ -1,13 +1,13 @@
 //! The board on Wayland: one wlr-layer-shell surface whose buffer is the rendered
-//! frame, with fontdue for the chip labels.
+//! frame, with fontdue for the bar labels.
 
 use super::{
-    Act, Action, Board, CHIP_FONT, Entry, Frame, Image, Item, Label, Model, Poll, SCALE, Shape,
-    Strip, bar_height, cover,
+    Act, Action, BAR_FONT, Board, Entry, Frame, Image, Item, Label, Model, Poll, SCALE, Shape,
+    Strip, cover,
     glyphs::{
         Font, blend, draw_labels, load_bold_font, load_font, load_label_bold_font, text_width,
     },
-    hit, render_strip, strip_box, strip_hidden, wire,
+    hit, render_strip, strip_box, strip_hidden, strip_points, wire,
 };
 use crate::bar::{
     card::{Card, Ink, Part},
@@ -97,7 +97,7 @@ const CARD_TEXT: [u8; 3] = [0xcd, 0xd6, 0xf4];
 const CARD_RADIUS: f64 = 8.;
 const CARD_PAD_X: f64 = 14.;
 const CARD_PAD_Y: f64 = 10.;
-// Font sizes as parts of the chip font.
+// Font sizes as parts of the bar font.
 const CARD_CAPS: f64 = 0.82;
 const CARD_PATH: f64 = 0.85;
 const CARD_STATUS: f64 = 0.92;
@@ -105,10 +105,10 @@ const CARD_TITLE: f64 = 1.08;
 const CARD_FACTS: f64 = 0.85;
 // Letter spacing of the capitals, in ems of their size.
 const CARD_CAPS_SPACING: f64 = 0.06;
-// Line height in chip fonts, and the space between the header and the title.
+// Line height in bar fonts, and the space between the header and the title.
 const CARD_LEADING: f64 = 1.4;
 const CARD_GROUP_GAP: f64 = 4.;
-// The longest directory, and the widest card, in characters of chip text.
+// The longest directory, and the widest card, in characters of bar text.
 const CARD_PATH_CHARS: usize = 36;
 const CARD_MAX_CHARS: f64 = 60.;
 const CARD_GAP: i32 = 8;
@@ -242,7 +242,7 @@ fn zoomed(units: i32, zoom: f64) -> i32 {
 
 // The strip's height in surface units for `font`-point labels.
 fn strip_height(zoom: f64, font: f64) -> u32 {
-    (bar_height(font) * zoom - 1e-6).ceil() as u32
+    (strip_points(font) * zoom - 1e-6).ceil() as u32
 }
 
 // The board for one surface, drawn at that surface's scale.
@@ -465,7 +465,7 @@ fn shorten_left(text: &str, count: usize) -> String {
 }
 
 // The hover card: the project and directory, the status, the title in front, and the
-// facts below. `font` is the chip font and `measure` gives widths at it, bold or not;
+// facts below. `font` is the bar font and `measure` gives widths at it, bold or not;
 // the card is no narrower than `min` and no wider than `max` points.
 fn card_sheet(
     card: &Card,
@@ -589,7 +589,7 @@ fn menu_sheet(
                 let alpha = if item.action.is_some() { 255 } else { DISABLED };
                 Row {
                     top,
-                    height: ROW * font / CHIP_FONT,
+                    height: ROW * font / BAR_FONT,
                     label: Some(Label {
                         x: text_x,
                         text: title,
@@ -1138,7 +1138,7 @@ impl Bar {
         let Some(panel) = self.panel_at(&surface).map(|at| &self.panels[at]) else {
             return;
         };
-        let Some(chip) = panel.shown.as_ref().and_then(|frame| {
+        let Some(bar) = panel.shown.as_ref().and_then(|frame| {
             let segment = frame.segments.get(*index)?;
             Some(strip_box(frame.mode, *segment))
         }) else {
@@ -1155,8 +1155,8 @@ impl Bar {
             };
             text_width(face, text, self.font_size)
         };
-        let sheet = card_sheet(card, chip.width, max, self.font_size, &measure);
-        let span = (chip.x * self.zoom, chip.width * self.zoom);
+        let sheet = card_sheet(card, bar.width, max, self.font_size, &measure);
+        let span = (bar.x * self.zoom, bar.width * self.zoom);
         self.open_popup(qh, &surface, span, sheet, shown, None);
     }
 
@@ -1865,7 +1865,7 @@ mod tests {
 
     #[test]
     fn should_open_the_menu_when_right_clicked_anywhere() {
-        let frame = frame(Mode::Chips, &["a"]);
+        let frame = frame(Mode::Bars, &["a"]);
         assert_eq!(press(&frame, 1., 1., BUTTON_RIGHT), Some(Click::Menu));
         assert_eq!(press(&frame, -50., 1., BUTTON_RIGHT), Some(Click::Menu));
         assert_eq!(press(&down(), 1., 1., BUTTON_RIGHT), Some(Click::Menu));
@@ -1931,7 +1931,7 @@ mod tests {
     fn should_fit_the_image_in_the_buffer_when_the_scale_is_fractional() {
         for scale in [120, 125, 144, 150, 168, 180, 210, 240, 300] {
             for labels in [&["a"][..], &["a", "bcdefg"], &["abc"; 7]] {
-                for mode in [Mode::Circles, Mode::Chips] {
+                for mode in [Mode::Circles, Mode::Bars] {
                     let polled = frame(mode, labels);
                     let size = logical(&polled, 1.);
                     let factor = Scale::Fraction(scale).factor();
@@ -1960,8 +1960,8 @@ mod tests {
             (polled.width_points() as u32, HEIGHT as u32)
         );
         assert_eq!(zoomed(POPUP_GAP, 1.), POPUP_GAP);
-        assert_eq!(strip_height(1., CHIP_FONT), 30);
-        let sheet = menu_sheet(&menu(), &Palette::DEFAULT, CHIP_FONT, &six);
+        assert_eq!(strip_height(1., BAR_FONT), 30);
+        let sheet = menu_sheet(&menu(), &Palette::DEFAULT, BAR_FONT, &six);
         assert_eq!(
             popup_size(&sheet, 1.),
             (sheet.width as u32, sheet.height as u32)
@@ -1977,18 +1977,18 @@ mod tests {
         assert_eq!(logical(&polled, 1.25), (44, 28));
         assert_eq!((zoomed(POPUP_GAP, 1.5), zoomed(POPUP_GAP, 2.)), (6, 8));
         assert_eq!(
-            (strip_height(1.5, CHIP_FONT), strip_height(2., CHIP_FONT)),
+            (strip_height(1.5, BAR_FONT), strip_height(2., BAR_FONT)),
             (45, 60)
         );
-        assert_eq!(strip_height(1.25, CHIP_FONT), 38);
-        let sheet = menu_sheet(&menu(), &Palette::DEFAULT, CHIP_FONT, &six);
+        assert_eq!(strip_height(1.25, BAR_FONT), 38);
+        let sheet = menu_sheet(&menu(), &Palette::DEFAULT, BAR_FONT, &six);
         assert_eq!(
             popup_size(&sheet, 2.),
             (2 * sheet.width as u32, 2 * sheet.height as u32)
         );
-        let chips = frame(Mode::Chips, &["a", "bcdefg"]);
-        let (width, height) = logical(&chips, 1.);
-        assert_eq!(logical(&chips, 2.), (2 * width, 2 * height));
+        let bars = frame(Mode::Bars, &["a", "bcdefg"]);
+        let (width, height) = logical(&bars, 1.);
+        assert_eq!(logical(&bars, 2.), (2 * width, 2 * height));
     }
 
     #[test]
@@ -2034,14 +2034,14 @@ mod tests {
         for scale in scales {
             for zoom in [0.5, 1., 1.1, 1.25, 1.5, 1.75, 2., 3., 4.] {
                 for output in [1000, 1280, 1366, 1920, 2560, 3840] {
-                    for mode in [Mode::Circles, Mode::Chips] {
+                    for mode in [Mode::Circles, Mode::Bars] {
                         let polled = frame(mode, &["a", "bcdefg"]);
-                        let size = (output, strip_height(zoom, CHIP_FONT));
+                        let size = (output, strip_height(zoom, BAR_FONT));
                         let factor = scale.factor() * zoom;
                         let strip = Strip {
                             width: f64::from(output) / zoom,
                             height: f64::from(size.1) / zoom,
-                            font: CHIP_FONT,
+                            font: BAR_FONT,
                             bottom: true,
                         };
                         let drawn = render_strip(
@@ -2069,7 +2069,7 @@ mod tests {
                         }
                     }
                 }
-                let sheet = menu_sheet(&menu(), &Palette::DEFAULT, CHIP_FONT, &six);
+                let sheet = menu_sheet(&menu(), &Palette::DEFAULT, BAR_FONT, &six);
                 let size = popup_size(&sheet, zoom);
                 let image = paint_sheet(&sheet, &Palette::DEFAULT, scale.factor() * zoom, None);
                 let (width, height, _) = pixels(&image, scale, size);
@@ -2092,18 +2092,18 @@ mod tests {
 
     #[test]
     fn should_hit_the_session_on_the_strip_when_the_board_scale_is_set() {
-        let polled = frame(Mode::Chips, &["a", "bcdefg", "hi"]);
+        let polled = frame(Mode::Bars, &["a", "bcdefg", "hi"]);
         for zoom in [1., 1.25, 1.5, 2.] {
             let strip = Strip {
                 width: 1920. / zoom,
-                height: f64::from(strip_height(zoom, CHIP_FONT)) / zoom,
-                font: CHIP_FONT,
+                height: f64::from(strip_height(zoom, BAR_FONT)) / zoom,
+                font: BAR_FONT,
                 bottom: true,
             };
             let shown = render_strip(
                 &Palette::DEFAULT,
                 &polled.model,
-                Mode::Chips,
+                Mode::Bars,
                 zoom,
                 strip,
                 &six,
@@ -2261,13 +2261,13 @@ mod tests {
             ],
         };
         let dir = shots_dir();
-        for mode in [Mode::Chips, Mode::Circles] {
+        for mode in [Mode::Bars, Mode::Circles] {
             for zoom in [1., 1.5] {
-                let shown = shot_strip(&model, mode, zoom, 800, CHIP_FONT, &font);
+                let shown = shot_strip(&model, mode, zoom, 800, BAR_FONT, &font);
                 let name = format!(
                     "{}-{zoom}.png",
-                    if mode == Mode::Chips {
-                        "chips"
+                    if mode == Mode::Bars {
+                        "bars"
                     } else {
                         "circles"
                     }
@@ -2295,21 +2295,21 @@ mod tests {
                 shot_session("notes", Status::Suspended, false, false),
             ],
         };
-        let shown = shot_strip(&five, Mode::Chips, 1.5, 1920, CHIP_FONT, &font);
+        let shown = shot_strip(&five, Mode::Bars, 1.5, 1920, BAR_FONT, &font);
         std::fs::write(dir.join("five-1920-1.5.png"), png(&shown.image)).unwrap();
-        // the card of the focused chip, above it as on a bottom bar
+        // the card of the focused bar, above it as on a bottom bar
         let bold = load_bold_font("sans-serif");
         let mut hovered = five.clone();
         hovered.sessions[0].card = sample_card();
-        let strip = shot_strip(&hovered, Mode::Chips, 1.5, 1000, CHIP_FONT, &font);
-        let canvas = shot_card(&strip, &hovered, 0, 1.5, CHIP_FONT, &font, bold.as_ref());
+        let strip = shot_strip(&hovered, Mode::Bars, 1.5, 1000, BAR_FONT, &font);
+        let canvas = shot_card(&strip, &hovered, 0, 1.5, BAR_FONT, &font, bold.as_ref());
         std::fs::write(dir.join("card-1.5.png"), png(&canvas)).unwrap();
-        // board-font-size 15 at board-scale 1, the card over the focused chip
+        // board-font-size 15 at board-scale 1, the card over the focused bar
         let size = 15.;
-        let strip = shot_strip(&hovered, Mode::Chips, 1., 1920, size, &font);
+        let strip = shot_strip(&hovered, Mode::Bars, 1., 1920, size, &font);
         let canvas = shot_card(&strip, &hovered, 0, 1., size, &font, bold.as_ref());
-        std::fs::write(dir.join("font15-chips-1.png"), png(&canvas)).unwrap();
-        // a long directory, over the second chip
+        std::fs::write(dir.join("font15-bars-1.png"), png(&canvas)).unwrap();
+        // a long directory, over the second bar
         let long = crate::present::Cell {
             cwd: "/home/user/Projects/clients/acme/infrastructure/terraform-modules/networking"
                 .into(),
@@ -2322,12 +2322,12 @@ mod tests {
             ..sample_cell()
         };
         hovered.sessions[1].card = Card::of(&long, crate::bar::card::Missing::Drop);
-        let strip = shot_strip(&hovered, Mode::Chips, 1., 1920, size, &font);
+        let strip = shot_strip(&hovered, Mode::Bars, 1., 1920, size, &font);
         let canvas = shot_card(&strip, &hovered, 1, 1., size, &font, bold.as_ref());
         std::fs::write(dir.join("card-long-cwd-font15-1.png"), png(&canvas)).unwrap();
         let circles = shot_strip(&model, Mode::Circles, 1., 800, size, &font);
         std::fs::write(dir.join("font15-circles-1.png"), png(&circles.image)).unwrap();
-        // a focused attention chip between working ones, and a focused idle chip
+        // a focused attention bar between working ones, and a focused idle bar
         let row = |sessions: &[(&str, Status, bool)]| Model {
             up: true,
             sessions: sessions
@@ -2354,13 +2354,13 @@ mod tests {
             ("focus-idle", idle(true)),
             ("rest-idle-attention", idle(false)),
         ] {
-            let shown = shot_strip(&model, Mode::Chips, 1., 1920, size, &font);
+            let shown = shot_strip(&model, Mode::Bars, 1., 1920, size, &font);
             let file = format!("{name}-font15-1.png");
             std::fs::write(dir.join(file), png(&shown.image)).unwrap();
         }
     }
 
-    // The strip with the card of session `index` above its chip, as on a bottom bar.
+    // The strip with the card of session `index` above its bar, as on a bottom bar.
     fn shot_card(
         strip: &Frame,
         model: &Model,
@@ -2370,7 +2370,7 @@ mod tests {
         font: &Font,
         bold: Option<&Font>,
     ) -> Image {
-        let chip = strip_box(Mode::Chips, strip.segments[index]);
+        let bar = strip_box(Mode::Bars, strip.segments[index]);
         let measure = |text: &str, heavy: bool| {
             let face = match (heavy, bold) {
                 (true, Some(bold)) => bold,
@@ -2379,11 +2379,11 @@ mod tests {
             text_width(face, text, size)
         };
         let max = strip.width_points() - 2. * f64::from(POPUP_GAP);
-        let card = card_sheet(&model.sessions[index].card, chip.width, max, size, &measure);
+        let card = card_sheet(&model.sessions[index].card, bar.width, max, size, &measure);
         let popup = paint_popup(&card, &shot_palette(), zoom, None, font, bold);
         let gap = zoomed(CARD_GAP, zoom) as usize;
         let mut canvas = Image::new(strip.image.width, popup.height + gap + strip.image.height);
-        blit(&mut canvas, &popup, (chip.x * zoom) as usize, 0);
+        blit(&mut canvas, &popup, (bar.x * zoom) as usize, 0);
         blit(&mut canvas, &strip.image, 0, popup.height + gap);
         canvas
     }
@@ -2411,7 +2411,7 @@ mod tests {
     fn should_size_menu_and_card_text_by_the_font_when_the_font_size_is_set() {
         let menu = menu_sheet(&menu(), &Palette::DEFAULT, 16., &six);
         let first = &menu.rows[0];
-        assert_eq!((first.size, first.height), (16., ROW * 16. / CHIP_FONT));
+        assert_eq!((first.size, first.height), (16., ROW * 16. / BAR_FONT));
         assert_eq!(menu.rows[2].size, 16.);
         let card = card_sheet(&sample_card(), 0., 1280., 16., &sixes);
         let sizes: Vec<f64> = card.rows.iter().map(|row| row.size).collect();
@@ -2419,13 +2419,13 @@ mod tests {
         assert_eq!(sizes[2], 16. * CARD_PATH);
         assert_eq!(sizes[4], 16. * CARD_TITLE);
         assert_eq!(card.rows[3].height, CARD_LEADING * 16.);
-        let small = card_sheet(&sample_card(), 0., 1280., CHIP_FONT, &sixes);
+        let small = card_sheet(&sample_card(), 0., 1280., BAR_FONT, &sixes);
         assert!(card.height > small.height);
     }
 
     #[test]
     fn should_hit_the_session_on_the_strip_when_the_font_size_is_set() {
-        let polled = frame(Mode::Chips, &["a", "bcdefg", "hi"]);
+        let polled = frame(Mode::Bars, &["a", "bcdefg", "hi"]);
         for (size, zoom) in [(12., 1.), (16., 1.), (20., 1.5), (32., 2.)] {
             let strip = Strip {
                 width: 1920. / zoom,
@@ -2433,11 +2433,11 @@ mod tests {
                 font: size,
                 bottom: true,
             };
-            let measure = |text: &str| six(text) * size / CHIP_FONT;
+            let measure = |text: &str| six(text) * size / BAR_FONT;
             let shown = render_strip(
                 &Palette::DEFAULT,
                 &polled.model,
-                Mode::Chips,
+                Mode::Bars,
                 zoom,
                 strip,
                 &measure,
@@ -2471,8 +2471,8 @@ mod tests {
                 return;
             }
         };
-        let polled = frame(Mode::Chips, &["switchboard"]);
-        let chip = |size: f64| {
+        let polled = frame(Mode::Bars, &["switchboard"]);
+        let bar = |size: f64| {
             let strip = Strip {
                 width: 1000.,
                 height: f64::from(strip_height(1., size)),
@@ -2491,8 +2491,8 @@ mod tests {
                 .width
         };
         let text = |size: f64| text_width(&font, "switchboard", size);
-        // the chip's text part grows with the font; padding and margins stay
-        let (small, large) = (chip(12.), chip(16.));
+        // the bar's text part grows with the font; padding and margins stay
+        let (small, large) = (bar(12.), bar(16.));
         assert!(
             (large - small - (text(16.) - text(12.))).abs() < 1e-9,
             "{small} {large}"
@@ -2510,10 +2510,10 @@ mod tests {
 
     #[test]
     fn should_give_the_same_surface_size_when_the_whole_scale_changes() {
-        let polled = frame(Mode::Chips, &["a", "bcdefg"]);
+        let polled = frame(Mode::Bars, &["a", "bcdefg"]);
         let size = logical(&polled, 1.);
         for whole in 1..=4 {
-            let drawn = render(&polled.model, Mode::Chips, f64::from(whole), &|text| {
+            let drawn = render(&polled.model, Mode::Bars, f64::from(whole), &|text| {
                 text.chars().count() as f64 * 6.
             });
             let (width, height, _) = pixels(&drawn.image, Scale::Whole(whole), size);
@@ -2647,9 +2647,9 @@ mod tests {
 
     #[test]
     fn should_set_the_title_apart_and_shrink_the_rest_when_building_a_card() {
-        let sheet = card_sheet(&sample_card(), 0., 1280., CHIP_FONT, &sixes);
+        let sheet = card_sheet(&sample_card(), 0., 1280., BAR_FONT, &sixes);
         let rows = texts(&sheet);
-        let line = CARD_LEADING * CHIP_FONT;
+        let line = CARD_LEADING * BAR_FONT;
         let (header, status) = (CARD_PAD_Y, CARD_PAD_Y + line);
         let title = status + line + CARD_GROUP_GAP;
         let facts = title + line;
@@ -2664,7 +2664,7 @@ mod tests {
                 (facts, "up 42m · pid 1549084 · 1 child".to_owned()),
             ]
         );
-        let sizes: Vec<f64> = sheet.rows.iter().map(|row| row.size / CHIP_FONT).collect();
+        let sizes: Vec<f64> = sheet.rows.iter().map(|row| row.size / BAR_FONT).collect();
         assert_eq!(
             sizes,
             [
@@ -2681,7 +2681,7 @@ mod tests {
         assert_eq!(bold, [false, false, false, false, true, false]);
         assert_eq!(
             sheet.rows[0].spacing,
-            CARD_CAPS_SPACING * CHIP_FONT * CARD_CAPS
+            CARD_CAPS_SPACING * BAR_FONT * CARD_CAPS
         );
         assert!(sheet.rows[1..].iter().all(|row| row.spacing == 0.));
         let color = |index: usize| sheet.rows[index].label.as_ref().unwrap().color;
@@ -2699,40 +2699,37 @@ mod tests {
 
     #[test]
     fn should_size_the_card_to_its_longest_line_when_it_fits() {
-        let sheet = card_sheet(&sample_card(), 0., 1280., CHIP_FONT, &sixes);
+        let sheet = card_sheet(&sample_card(), 0., 1280., BAR_FONT, &sixes);
         // the header: 11 spaced capitals, then two spaces and 31 characters at 0.85
-        let caps = 11. * (6. * CARD_CAPS + CARD_CAPS_SPACING * CHIP_FONT * CARD_CAPS);
+        let caps = 11. * (6. * CARD_CAPS + CARD_CAPS_SPACING * BAR_FONT * CARD_CAPS);
         let header = caps + 33. * 6. * CARD_PATH;
         assert_eq!(sheet.width, (header + 2. * CARD_PAD_X).ceil());
         for row in &sheet.rows {
             let label = row.label.as_ref().unwrap();
             let chars = label.text.chars().count() as f64;
-            let right = label.x + six(&label.text) * row.size / CHIP_FONT + row.spacing * chars;
+            let right = label.x + six(&label.text) * row.size / BAR_FONT + row.spacing * chars;
             assert!(right <= sheet.width - CARD_PAD_X + 1e-9, "{label:?}");
             assert!(row.top + row.height <= sheet.height - CARD_PAD_Y + 1e-9);
         }
     }
 
     #[test]
-    fn should_be_at_least_as_wide_as_the_chip_when_the_lines_are_short() {
+    fn should_be_at_least_as_wide_as_the_bar_when_the_lines_are_short() {
         let short = plain_card(&["ok"]);
-        assert_eq!(card_sheet(&short, 0., 1280., CHIP_FONT, &sixes).width, 41.);
+        assert_eq!(card_sheet(&short, 0., 1280., BAR_FONT, &sixes).width, 41.);
         assert_eq!(
-            card_sheet(&short, 120.4, 1280., CHIP_FONT, &sixes).width,
+            card_sheet(&short, 120.4, 1280., BAR_FONT, &sixes).width,
             121.
         );
         // the output's edge still wins
-        assert_eq!(
-            card_sheet(&short, 300., 200., CHIP_FONT, &sixes).width,
-            200.
-        );
+        assert_eq!(card_sheet(&short, 300., 200., BAR_FONT, &sixes).width, 200.);
     }
 
     #[test]
     fn should_stop_at_sixty_characters_when_the_title_is_long() {
         let mut card = sample_card();
         card.lines[2].spans[0].text = "word ".repeat(40);
-        let sheet = card_sheet(&card, 0., 1280., CHIP_FONT, &sixes);
+        let sheet = card_sheet(&card, 0., 1280., BAR_FONT, &sixes);
         let limit = 60. * 6. + 2. * CARD_PAD_X;
         assert!(
             sheet.width <= limit && sheet.width > limit - 10.,
@@ -2744,15 +2741,15 @@ mod tests {
 
     #[test]
     fn should_clamp_the_card_and_cut_the_directory_from_the_left_when_it_is_too_wide() {
-        let wide = card_sheet(&sample_card(), 0., 1280., CHIP_FONT, &sixes);
-        let sheet = card_sheet(&sample_card(), 0., 200., CHIP_FONT, &sixes);
+        let wide = card_sheet(&sample_card(), 0., 1280., BAR_FONT, &sixes);
+        let sheet = card_sheet(&sample_card(), 0., 200., BAR_FONT, &sixes);
         assert!(sheet.width <= 200., "{}", sheet.width);
         assert!(sheet.width < wide.width);
         let rows = texts(&sheet);
         assert_eq!(rows[0].1, "SWITCHBOARD");
         assert_eq!(rows[2].1, "…/switchboard");
         assert!(rows[4].1.ends_with('…'), "{rows:?}");
-        let narrow = card_sheet(&sample_card(), 0., 3., CHIP_FONT, &sixes);
+        let narrow = card_sheet(&sample_card(), 0., 3., BAR_FONT, &sixes);
         assert!(narrow.width <= 2. * CARD_PAD_X, "{}", narrow.width);
     }
 
@@ -2761,7 +2758,7 @@ mod tests {
         let mut card = sample_card();
         let long = "/home/user/Projects/clients/acme/some-long-repository/worktrees/feature";
         card.lines[0].spans[2].text = long.into();
-        let shown = texts(&card_sheet(&card, 0., 1280., CHIP_FONT, &sixes))[2]
+        let shown = texts(&card_sheet(&card, 0., 1280., BAR_FONT, &sixes))[2]
             .1
             .clone();
         assert!(shown.chars().count() <= CARD_PATH_CHARS, "{shown}");
@@ -2800,7 +2797,7 @@ mod tests {
     #[test]
     fn should_lay_the_board_menu_in_rows_when_building_the_menu() {
         let entries = menu();
-        let sheet = menu_sheet(&entries, &Palette::DEFAULT, CHIP_FONT, &six);
+        let sheet = menu_sheet(&entries, &Palette::DEFAULT, BAR_FONT, &six);
         assert_eq!(sheet.rows.len(), entries.len());
         let titles: Vec<_> = sheet
             .rows
@@ -2814,7 +2811,7 @@ mod tests {
                 Some("b  ·  idle"),
                 None,
                 Some("Attention"),
-                Some("Show chips")
+                Some("Show bars")
             ]
         );
         assert!(sheet.rows[2].rule && sheet.rows[2].height == RULE);
@@ -2836,7 +2833,7 @@ mod tests {
             checked: false,
             dot: None,
         })];
-        let sheet = menu_sheet(&entries, &Palette::DEFAULT, CHIP_FONT, &six);
+        let sheet = menu_sheet(&entries, &Palette::DEFAULT, BAR_FONT, &six);
         assert_eq!(sheet.width, 240. + 2. * PAD_X);
         assert_eq!(sheet.rows[0].label.as_ref().unwrap().x, PAD_X);
         assert_eq!(sheet.rows[0].label.as_ref().unwrap().color[3], DISABLED);
@@ -2844,7 +2841,7 @@ mod tests {
 
     #[test]
     fn should_pick_the_item_under_the_pointer_when_choosing_from_the_menu() {
-        let sheet = menu_sheet(&menu(), &Palette::DEFAULT, CHIP_FONT, &six);
+        let sheet = menu_sheet(&menu(), &Palette::DEFAULT, BAR_FONT, &six);
         assert_eq!(sheet_hit(&sheet, PAD_Y), Some(0));
         assert_eq!(sheet_hit(&sheet, PAD_Y + ROW - 0.01), Some(0));
         assert_eq!(sheet_hit(&sheet, PAD_Y + ROW), Some(1));
@@ -2858,7 +2855,7 @@ mod tests {
 
     #[test]
     fn should_pick_nothing_when_the_pointer_is_off_an_enabled_item() {
-        let sheet = menu_sheet(&menu(), &Palette::DEFAULT, CHIP_FONT, &six);
+        let sheet = menu_sheet(&menu(), &Palette::DEFAULT, BAR_FONT, &six);
         let rule = sheet.rows[2].top + 1.;
         for y in [
             0.,
@@ -2881,7 +2878,7 @@ mod tests {
             None,
             false,
         );
-        let sheet = menu_sheet(&down, &Palette::DEFAULT, CHIP_FONT, &six);
+        let sheet = menu_sheet(&down, &Palette::DEFAULT, BAR_FONT, &six);
         // "Switchboard down" is a disabled line
         assert_eq!(sheet_hit(&sheet, PAD_Y + 1.), None);
     }
@@ -2889,7 +2886,7 @@ mod tests {
     #[test]
     fn should_paint_the_background_rule_dot_and_highlight_when_painting_a_menu() {
         let palette = Palette::DEFAULT;
-        let sheet = menu_sheet(&menu(), &palette, CHIP_FONT, &six);
+        let sheet = menu_sheet(&menu(), &palette, BAR_FONT, &six);
         let px = |image: &Image, x: f64, y: f64| image.pixel((x * 2.) as usize, (y * 2.) as usize);
         let plain = paint_sheet(&sheet, &palette, 2., None);
         assert_eq!(plain.width, (sheet.width * 2.) as usize);
@@ -2942,8 +2939,8 @@ mod tests {
                 return;
             }
         };
-        let measure = |text: &str, _: bool| text_width(&font, text, CHIP_FONT);
-        let sheet = card_sheet(&sample_card(), 0., 1280., CHIP_FONT, &measure);
+        let measure = |text: &str, _: bool| text_width(&font, text, BAR_FONT);
+        let sheet = card_sheet(&sample_card(), 0., 1280., BAR_FONT, &measure);
         let plain = paint_sheet(&sheet, &Palette::DEFAULT, 1.5, None);
         let drawn = paint_popup(&sheet, &Palette::DEFAULT, 1.5, None, &font, None);
         assert_ne!(drawn, plain);
@@ -2972,7 +2969,7 @@ mod tests {
     #[test]
     fn should_stay_within_the_maximum_width_when_a_card_line_is_long() {
         let card = plain_card(&["project", &"y".repeat(500)]);
-        let sheet = card_sheet(&card, 0., POPUP_MAX, CHIP_FONT, &sixes);
+        let sheet = card_sheet(&card, 0., POPUP_MAX, BAR_FONT, &sixes);
         assert!(sheet.width <= POPUP_MAX, "{}", sheet.width);
         let long = &sheet.rows[1].label.as_ref().unwrap().text;
         assert!(long.ends_with('…'), "{long}");
@@ -2983,7 +2980,7 @@ mod tests {
     fn should_stay_within_the_maximum_width_when_a_menu_title_is_long() {
         let model = frame(Mode::Circles, &[&"z".repeat(300)]).model;
         let entries = menu_in(&Palette::DEFAULT, &model, Mode::Circles, None, false);
-        let sheet = menu_sheet(&entries, &Palette::DEFAULT, CHIP_FONT, &six);
+        let sheet = menu_sheet(&entries, &Palette::DEFAULT, BAR_FONT, &six);
         assert!(sheet.width <= POPUP_MAX, "{}", sheet.width);
         assert!(sheet.rows[0].label.as_ref().unwrap().text.ends_with("…"));
         // the action still focuses the whole selector
@@ -3096,7 +3093,7 @@ mod tests {
             menu_sheet(
                 &menu_in(&Palette::DEFAULT, &model, Mode::Circles, None, false),
                 &Palette::DEFAULT,
-                CHIP_FONT,
+                BAR_FONT,
                 &six,
             )
         };
@@ -3115,7 +3112,7 @@ mod tests {
         let recolored = menu_sheet(
             &menu_in(&Palette::DEFAULT, &working, Mode::Circles, None, false),
             &Palette::DEFAULT,
-            CHIP_FONT,
+            BAR_FONT,
             &six,
         );
         assert_eq!(menu_change(&shown, &recolored), MenuChange::Swap);

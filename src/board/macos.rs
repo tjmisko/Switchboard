@@ -1,9 +1,9 @@
 //! The board in the menu bar: an `NSStatusItem` whose image is the rendered frame,
-//! CoreText for the chip labels, and an `NSMenu` built from the frame's entries.
+//! CoreText for the bar labels, and an `NSMenu` built from the frame's entries.
 //! Objective-C dispatch and Core Foundation ownership come from `sys::macos`.
 
 use super::{
-    Act, Action, Board, CHIP_FONT, Entry, Fit, Frame, ITEM_MARGIN, ITEM_PAD, Image, Label, Mode,
+    Act, Action, BAR_FONT, Board, Entry, Fit, Frame, ITEM_MARGIN, ITEM_PAD, Image, Label, Mode,
     Poll, SCALE, Seen, current_mode, dot, ease_out, hit, wire,
 };
 use crate::sys::macos::appkit::{
@@ -117,14 +117,14 @@ const TRANSITION_STEP_SECONDS: f64 = 1. / 60.;
 /// Width changes smaller than this, in points, apply at once.
 const TRANSITION_MIN_POINTS: f64 = 0.5;
 
-/// The system font at the chip size and `FONT_WEIGHT`; the regular one when the
+/// The system font at the bar size and `FONT_WEIGHT`; the regular one when the
 /// weighted copy cannot be made.
-unsafe fn chip_font() -> cf::Owned {
+unsafe fn bar_font() -> cf::Owned {
     // SAFETY: every created object is held in `Owned`; the dictionaries retain their entries.
     unsafe {
         let system = cf::Owned(CTFontCreateUIFontForLanguage(
             FONT_SYSTEM,
-            CHIP_FONT,
+            BAR_FONT,
             std::ptr::null(),
         ));
         let weight = cf::number_f64(FONT_WEIGHT);
@@ -135,7 +135,7 @@ unsafe fn chip_font() -> cf::Owned {
             descriptor.0,
             attributes.0,
         ));
-        let font = CTFontCreateWithFontDescriptor(weighted.0, CHIP_FONT, std::ptr::null());
+        let font = CTFontCreateWithFontDescriptor(weighted.0, BAR_FONT, std::ptr::null());
         if font.is_null() {
             return system;
         }
@@ -143,12 +143,12 @@ unsafe fn chip_font() -> cf::Owned {
     }
 }
 
-/// A CTLine of `text` in the chip font, drawn in the context's fill color.
+/// A CTLine of `text` in the bar font, drawn in the context's fill color.
 unsafe fn text_line(text: &str) -> CfRef {
     // SAFETY: created objects are held in `Owned` or retained by the dictionary and attributed string; the
     // returned line follows the Create rule, so the caller must release it.
     unsafe {
-        let font = chip_font();
+        let font = bar_font();
         let attributes = cf::dictionary(
             &[
                 kCTFontAttributeName,
@@ -166,7 +166,7 @@ unsafe fn text_line(text: &str) -> CfRef {
     }
 }
 
-/// Width in points of `text` in the chip font.
+/// Width in points of `text` in the bar font.
 pub fn text_width(text: &str) -> f64 {
     // SAFETY: the line is created and released here.
     unsafe {
@@ -236,7 +236,7 @@ fn draw_labels(image: &mut Image, labels: &[Label], scale: f64) {
                     &mut descent,
                     std::ptr::null_mut(),
                 );
-                // On a whole pixel, so every chip's baseline is equally sharp.
+                // On a whole pixel, so every bar's baseline is equally sharp.
                 let baseline =
                     (((height - ascent - descent) / 2. + descent) * scale).round() / scale;
                 CGContextSetRGBFillColor(context, r, g, b, alpha);
@@ -406,7 +406,7 @@ fn refresh() {
         unsafe { send!((); button, "setToolTip:", ns_string(&frame.tooltip) => Id) };
         with_ui(|ui| ui.frame = Some(frame));
         // The item keeps its length while the menu is open; `show_menu` eases it
-        // when the menu closes, since a choice such as switching to chips redraws
+        // when the menu closes, since a choice such as switching to bars redraws
         // during the menu and no later poll brings that frame back.
         if menu_open {
             show_width(None);
@@ -834,14 +834,14 @@ mod tests {
     }
 
     #[test]
-    fn should_measure_text_when_drawing_chips() {
+    fn should_measure_text_when_drawing_bars() {
         let (short, long) = (text_width("ab"), text_width("abcdefghij"));
         assert!(short > 0. && long > short * 3., "{short} {long}");
         assert_eq!(text_width(""), 0.);
     }
 
     #[test]
-    fn should_draw_labels_over_the_shapes_when_chips_have_text() {
+    fn should_draw_labels_over_the_shapes_when_bars_have_text() {
         let mut model_frame = render(
             &Model {
                 up: true,
@@ -858,7 +858,7 @@ mod tests {
                     project: 0,
                 }],
             },
-            Mode::Chips,
+            Mode::Bars,
             SCALE,
             &text_width,
         );

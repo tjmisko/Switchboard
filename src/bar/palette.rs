@@ -13,7 +13,7 @@ pub fn colour(status: Status) -> &'static str {
     }
 }
 
-/// Fill and border colors; working and idle match the dashboard chips.
+/// Fill and border colors; working and idle match the dashboard bars.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Style {
     pub fill: [u8; 3],

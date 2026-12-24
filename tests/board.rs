@@ -32,17 +32,26 @@ fn should_pick_up_the_mode_file_when_it_changes() {
     assert!(circles.labels.is_empty());
     assert!(board.poll(board::current_mode()).is_none());
 
-    present::set_mode("chips").unwrap();
-    assert_eq!(board::current_mode(), Mode::Chips);
-    let chips = board
+    present::set_mode("bars").unwrap();
+    assert_eq!(board::current_mode(), Mode::Bars);
+    let bars = board
         .poll(board::current_mode())
         .expect("frame after the mode changed");
-    assert_eq!(chips.labels.len(), 1);
+    assert_eq!(bars.labels.len(), 1);
+
+    // the names from before still work, in the file and on the command line
+    std::fs::write(dir.join("state/display-mode"), "chips\n").unwrap();
+    assert_eq!(present::mode().unwrap(), "bars");
+    assert_eq!(present::set_mode("lamps").unwrap(), "dots");
+    assert_eq!(board::current_mode(), Mode::Dots);
+    assert_eq!(present::set_mode("chips").unwrap(), "bars");
+    assert!(present::set_mode("lights").is_err());
+    assert_eq!(board::current_mode(), Mode::Bars);
 
     #[cfg(not(target_os = "macos"))]
     {
-        assert_eq!(present::set_mode("toggle").unwrap(), "lamps");
-        assert_eq!(board::current_mode(), Mode::Lamps);
+        assert_eq!(present::set_mode("toggle").unwrap(), "dots");
+        assert_eq!(board::current_mode(), Mode::Dots);
         assert!(board.poll(board::current_mode()).is_some());
     }
     assert_eq!(present::set_mode("toggle").unwrap(), "circles");

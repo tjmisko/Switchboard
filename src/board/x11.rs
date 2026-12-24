@@ -2,9 +2,9 @@
 // the rendered frame through PutImage.
 
 use super::{
-    Act, Action, Board, Frame, Image, Poll, Strip, bar_height,
+    Act, Action, Board, Frame, Image, Poll, Strip,
     glyphs::{Font, draw_labels, load_font, load_label_bold_font, text_width},
-    hit, render_strip, strip_hidden, wire,
+    hit, render_strip, strip_hidden, strip_points, wire,
 };
 use crate::bar::palette::Palette;
 use crate::{config, keys};
@@ -414,7 +414,7 @@ pub fn run() -> io::Result<()> {
     let bottom = std::env::var("SWITCHBOARD_BOARD_ANCHOR").as_deref() == Ok("bottom");
     let strip = Strip {
         width: f64::from(screen.width_in_pixels) / scale,
-        height: bar_height(size),
+        height: strip_points(size),
         font: size,
         bottom,
     };
@@ -474,7 +474,7 @@ pub fn run() -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::board::{CHIP_FONT, Mode, Model, STRIP_HEIGHT, Session, render};
+    use crate::board::{BAR_FONT, Mode, Model, STRIP_HEIGHT, Session, render};
     use crate::model::status::Status;
 
     fn frame(labels: &[&str]) -> Frame {
@@ -625,7 +625,7 @@ mod tests {
         let strip = Strip {
             width: 1920. / scale,
             height: STRIP_HEIGHT,
-            font: CHIP_FONT,
+            font: BAR_FONT,
             bottom: true,
         };
         let model = Model {

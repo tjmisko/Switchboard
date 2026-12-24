@@ -197,7 +197,7 @@ pub(super) fn draw_labels(image: &mut Image, labels: &[Label], scale: f64, size:
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::board::{CHIP_FONT, Mode, Model, render};
+    use crate::board::{BAR_FONT, Mode, Model, render};
 
     #[test]
     fn should_blend_the_color_by_coverage_when_drawing_a_glyph() {
@@ -247,33 +247,33 @@ mod tests {
             }
         };
         let (short, long) = (
-            text_width(&font, "ab", CHIP_FONT),
-            text_width(&font, "abcdefghij", CHIP_FONT),
+            text_width(&font, "ab", BAR_FONT),
+            text_width(&font, "abcdefghij", BAR_FONT),
         );
         assert!(short > 0. && long > short * 3., "{short} {long}");
-        assert_eq!(text_width(&font, "", CHIP_FONT), 0.);
+        assert_eq!(text_width(&font, "", BAR_FONT), 0.);
         // twice the size, twice the width
-        let double = text_width(&font, "abcdefghij", 2. * CHIP_FONT);
+        let double = text_width(&font, "abcdefghij", 2. * BAR_FONT);
         assert!((double - 2. * long).abs() <= 10., "{double} {long}");
         let mut frame = render(
             &Model {
                 up: false,
                 sessions: vec![],
             },
-            Mode::Chips,
+            Mode::Bars,
             2.,
-            &|text| text_width(&font, text, CHIP_FONT),
+            &|text| text_width(&font, text, BAR_FONT),
         );
         let plain = frame.image.clone();
         draw_labels(
             &mut frame.image,
             &frame.labels,
             frame.scale,
-            CHIP_FONT,
+            BAR_FONT,
             &font,
         );
         assert_ne!(frame.image, plain);
-        // the text stays inside the chip: the corner and the border rows are untouched
+        // the text stays inside the bar: the corner and the border rows are untouched
         assert_eq!(frame.image.pixel(0, 0), [0, 0, 0, 0]);
         let width = frame.image.width;
         assert_eq!(frame.image.rgba[..width * 4], plain.rgba[..width * 4]);

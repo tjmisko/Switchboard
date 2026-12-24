@@ -349,11 +349,22 @@ pub fn fit(labels: &[String], width: f64) -> Vec<String> {
         .collect()
 }
 
-/// What a missing mode file means: the macOS menu bar is too narrow for chips.
+/// What a missing mode file means: the macOS menu bar is too narrow for bars.
 #[cfg(target_os = "macos")]
 const DEFAULT_MODE: &str = "circles";
 #[cfg(not(target_os = "macos"))]
-const DEFAULT_MODE: &str = "chips";
+const DEFAULT_MODE: &str = "bars";
+
+// The mode `text` names; `chips` and `lamps` are the names bars and dots had before, which
+// mode files and scripts still hold.
+fn mode_named(text: &str) -> Option<&'static str> {
+    match text {
+        "bars" | "chips" => Some("bars"),
+        "dots" | "lamps" => Some("dots"),
+        "circles" => Some("circles"),
+        _ => None,
+    }
+}
 
 pub fn mode() -> io::Result<String> {
     let path = config::state_dir().join("display-mode");
@@ -362,13 +373,9 @@ pub fn mode() -> io::Result<String> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => DEFAULT_MODE.into(),
         Err(error) => return Err(error),
     };
-    if matches!(text.trim(), "chips" | "lamps" | "circles") {
-        Ok(text.trim().into())
-    } else {
-        Err(io::Error::other(
-            "display mode must be chips, lamps or circles",
-        ))
-    }
+    mode_named(text.trim())
+        .map(Into::into)
+        .ok_or_else(|| io::Error::other("display mode must be bars, dots or circles"))
 }
 
 pub fn set_mode(requested: &str) -> io::Result<String> {
@@ -377,20 +384,14 @@ pub fn set_mode(requested: &str) -> io::Result<String> {
     let lock = std::fs::File::create(dir.join("display-mode.lock"))?;
     lock.lock()?;
     let next = match requested {
-        "chips" => "chips",
-        "circles" => "circles",
-        "lamps" => "lamps",
         "toggle" => match mode()?.as_str() {
-            "chips" if cfg!(not(target_os = "macos")) => "lamps",
-            "chips" => "circles",
-            "lamps" => "circles",
-            _ => "chips",
+            "bars" if cfg!(not(target_os = "macos")) => "dots",
+            "bars" | "dots" => "circles",
+            _ => "bars",
         },
-        _ => {
-            return Err(io::Error::other(
-                "display mode must be chips, lamps, circles, or toggle",
-            ));
-        }
+        name => mode_named(name).ok_or_else(|| {
+            io::Error::other("display mode must be bars, dots, circles, or toggle")
+        })?,
     };
     config::atomic(&dir.join("display-mode"), format!("{next}\n").as_bytes())?;
     Ok(next.into())

@@ -14,7 +14,7 @@ const FEED: &str = r#"{"version":1,"targets":[
 fn draw(format: Format, slot: Option<usize>) -> String {
     let feed = Feed::from_json(&serde_json::from_str(FEED).unwrap());
     let cells = present::cells(&feed, &Projects::default(), 0);
-    Bar { format, slot }.draw(&feed, &cells, true, "chips")
+    Bar { format, slot }.draw(&feed, &cells, true, "bars")
 }
 
 const JSON_CELL: &str = r#"{"dim":false,"focused":true,"label":"a&b<c%{d}e","selector":"boot:01:pid:42:start:100","status":"permission","tone":"permission","tooltip":"a&b<c%{d}e\npermission"}"#;
@@ -23,7 +23,7 @@ const JSON_CELL: &str = r#"{"dim":false,"focused":true,"label":"a&b<c%{d}e","sel
 fn should_print_the_documented_fields_when_the_format_is_json() {
     let second = r#"{"dim":true,"focused":false,"label":"proj Fix The Bug","selector":"boot:01:pid:43:start:200","status":"working","tone":"working","tooltip":"proj Fix The Bug\nworking"}"#;
     let board = format!(
-        r#"{{"attention":1,"count":2,"mode":"chips","sessions":[{JSON_CELL},{second}],"up":true}}"#
+        r#"{{"attention":1,"count":2,"mode":"bars","sessions":[{JSON_CELL},{second}],"up":true}}"#
     );
     assert_eq!(draw(Format::Json, None), board);
     assert_eq!(draw(Format::Json, Some(0)), JSON_CELL);

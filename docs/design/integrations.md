@@ -61,7 +61,7 @@ herdr are Linux only.
 
 | Integration | Status |
 |---|---|
-| Waybar circles and chips | `examples/waybar.jsonc` |
+| Waybar circles and bars | `examples/waybar.jsonc` |
 | Polybar | `switchboard bar polybar` |
 | eww / i3blocks | recipes in [bars.md](../bars.md) |
 | Terminal renderer | `switchboard watch`; stdout board when on a tty |
