@@ -197,6 +197,12 @@ pub(crate) fn number(value: i64) -> Owned {
     Owned(unsafe { CFNumberCreate(std::ptr::null(), NUMBER_SINT64, (&raw const value).cast()) })
 }
 
+/// A number holding the double `value`.
+pub(crate) fn number_f64(value: f64) -> Owned {
+    // SAFETY: the value is copied into the number.
+    Owned(unsafe { CFNumberCreate(std::ptr::null(), NUMBER_DOUBLE, (&raw const value).cast()) })
+}
+
 /// An array of CF objects, which it retains.
 pub(crate) fn array(values: &[CfRef]) -> Owned {
     // SAFETY: the slice is read for the call only; the type callbacks retain the entries.

@@ -44,6 +44,12 @@ unsafe extern "C" {
         leading: *mut f64,
     ) -> f64;
     fn CTLineDraw(line: CfRef, context: CfRef);
+    fn CTFontCopyFontDescriptor(font: CfRef) -> CfRef;
+    fn CTFontDescriptorCreateCopyWithAttributes(original: CfRef, attributes: CfRef) -> CfRef;
+    fn CTFontCreateWithFontDescriptor(descriptor: CfRef, size: f64, matrix: *const c_void)
+    -> CfRef;
+    static kCTFontTraitsAttribute: CfRef;
+    static kCTFontWeightTrait: CfRef;
     static kCTFontAttributeName: CfRef;
     static kCTForegroundColorFromContextAttributeName: CfRef;
 }
@@ -81,6 +87,7 @@ unsafe extern "C" {
     fn CGContextScaleCTM(context: CfRef, sx: f64, sy: f64);
     fn CGContextSetRGBFillColor(context: CfRef, r: f64, g: f64, b: f64, a: f64);
     fn CGContextSetTextPosition(context: CfRef, x: f64, y: f64);
+    fn CGContextSetShouldSmoothFonts(context: CfRef, smooth: bool);
     fn CGContextRelease(context: CfRef);
     #[cfg(test)]
     fn CGSessionCopyCurrentDictionary() -> CfRef;
@@ -88,6 +95,10 @@ unsafe extern "C" {
 }
 
 const FONT_SYSTEM: u32 = 2;
+/// `NSFontWeightMedium`: a step above regular, which reads thin on the dark fills.
+const FONT_WEIGHT: f64 = 0.23;
+/// Opacity of the task after the project name, relative to the label color.
+const TASK_ALPHA: f64 = 0.78;
 /// `kCGImageAlphaPremultipliedLast` with the default byte order: R, G, B, A in memory.
 const PREMULTIPLIED_LAST: u32 = 1;
 const VARIABLE_LENGTH: f64 = -1.;
@@ -105,16 +116,38 @@ const TRANSITION_STEP_SECONDS: f64 = 1. / 60.;
 /// Width changes smaller than this, in points, apply at once.
 const TRANSITION_MIN_POINTS: f64 = 0.5;
 
+/// The system font at the chip size and `FONT_WEIGHT`; the regular one when the
+/// weighted copy cannot be made.
+unsafe fn chip_font() -> cf::Owned {
+    // SAFETY: every created object is held in `Owned`; the dictionaries retain their entries.
+    unsafe {
+        let system = cf::Owned(CTFontCreateUIFontForLanguage(
+            FONT_SYSTEM,
+            CHIP_FONT,
+            std::ptr::null(),
+        ));
+        let weight = cf::number_f64(FONT_WEIGHT);
+        let traits = cf::dictionary(&[kCTFontWeightTrait], &[weight.0]);
+        let attributes = cf::dictionary(&[kCTFontTraitsAttribute], &[traits.0]);
+        let descriptor = cf::Owned(CTFontCopyFontDescriptor(system.0));
+        let weighted = cf::Owned(CTFontDescriptorCreateCopyWithAttributes(
+            descriptor.0,
+            attributes.0,
+        ));
+        let font = CTFontCreateWithFontDescriptor(weighted.0, CHIP_FONT, std::ptr::null());
+        if font.is_null() {
+            return system;
+        }
+        cf::Owned(font)
+    }
+}
+
 /// A CTLine of `text` in the chip font, drawn in the context's fill color.
 unsafe fn text_line(text: &str) -> CfRef {
     // SAFETY: created objects are held in `Owned` or retained by the dictionary and attributed string; the
     // returned line follows the Create rule, so the caller must release it.
     unsafe {
-        let font = cf::Owned(CTFontCreateUIFontForLanguage(
-            FONT_SYSTEM,
-            CHIP_FONT,
-            std::ptr::null(),
-        ));
+        let font = chip_font();
         let attributes = cf::dictionary(
             &[
                 kCTFontAttributeName,
@@ -170,16 +203,47 @@ fn draw_labels(image: &mut Image, labels: &[Label], scale: f64) {
             return;
         }
         CGContextScaleCTM(context, scale, scale);
+        // Smoothing fattens light text on a dark fill; the image is never LCD-filtered.
+        CGContextSetShouldSmoothFonts(context, false);
         let height = image.height as f64 / scale;
         for label in labels {
-            let line = text_line(&label.text);
-            let (mut ascent, mut descent) = (0., 0.);
-            CTLineGetTypographicBounds(line, &mut ascent, &mut descent, std::ptr::null_mut());
+            // The project keeps the label color; the task after it is drawn fainter.
+            let split = label
+                .text
+                .char_indices()
+                .nth(label.bold)
+                .map_or(label.text.len(), |(at, _)| at);
+            let split = if label.bold == 0 {
+                label.text.len()
+            } else {
+                split
+            };
             let [r, g, b, a] = label.color.map(|c| f64::from(c) / 255.);
-            CGContextSetRGBFillColor(context, r, g, b, a);
-            CGContextSetTextPosition(context, label.x, (height - ascent - descent) / 2. + descent);
-            CTLineDraw(line, context);
-            cf::CFRelease(line);
+            let mut x = label.x;
+            for (text, alpha) in [
+                (&label.text[..split], a),
+                (&label.text[split..], a * TASK_ALPHA),
+            ] {
+                if text.is_empty() {
+                    continue;
+                }
+                let line = text_line(text);
+                let (mut ascent, mut descent) = (0., 0.);
+                let width = CTLineGetTypographicBounds(
+                    line,
+                    &mut ascent,
+                    &mut descent,
+                    std::ptr::null_mut(),
+                );
+                // On a whole pixel, so every chip's baseline is equally sharp.
+                let baseline =
+                    (((height - ascent - descent) / 2. + descent) * scale).round() / scale;
+                CGContextSetRGBFillColor(context, r, g, b, alpha);
+                CGContextSetTextPosition(context, x, baseline);
+                CTLineDraw(line, context);
+                cf::CFRelease(line);
+                x += width;
+            }
         }
         CGContextRelease(context);
     }
@@ -751,6 +815,47 @@ mod tests {
         assert_ne!(model_frame.image, plain);
         // the corner stays transparent
         assert_eq!(model_frame.image.pixel(0, 0), [0, 0, 0, 0]);
+    }
+
+    // The strongest alpha drawn left and right of `at` points, for a white label.
+    fn peak_alphas(text: &str, project: usize, at: f64) -> (u8, u8) {
+        let mut image = Image::new(400, 44);
+        let label = Label {
+            x: 0.,
+            text: text.into(),
+            color: [255; 4],
+            bold: project,
+        };
+        draw_labels(&mut image, &[label], SCALE);
+        let split = (at * SCALE) as usize;
+        let peak = |columns: std::ops::Range<usize>| {
+            columns
+                .flat_map(|x| (0..44).map(move |y| (x, y)))
+                .map(|(x, y)| image.pixel(x, y)[3])
+                .max()
+                .unwrap()
+        };
+        (peak(0..split), peak(split..400))
+    }
+
+    #[test]
+    fn should_draw_the_task_fainter_when_the_label_has_a_project() {
+        for text in ["MMM MMM", "ÉÉÉ MMM"] {
+            let at = text_width(&text[..text.find(' ').unwrap() + 1]);
+            let (project, task) = peak_alphas(text, 3, at);
+            assert!(project > 230, "{text}: {project}");
+            assert!(task > 150 && task < 210, "{text}: {task}");
+        }
+    }
+
+    #[test]
+    fn should_draw_the_whole_label_bright_when_it_has_no_task() {
+        // no project, and a project cut short by the ellipsis
+        for project in [0, 7, 50] {
+            let (left, right) = peak_alphas("MMM MMM", project, text_width("MMM "));
+            assert!(left > 230 && right > 230, "{project}: {left} {right}");
+        }
+        assert_eq!(peak_alphas("", 5, 10.), (0, 0));
     }
 
     #[test]
