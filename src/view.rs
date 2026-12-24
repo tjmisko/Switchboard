@@ -970,7 +970,7 @@ fn build(
         .map(|s| json!({"id": s.id(), "provider": s.provider, "label": s.label, "percent": s.percent, "resets_at": s.resets_at, "at": s.at}))
         .collect();
     let routed = |(micros, priced, unpriced): (u64, usize, usize)| {
-        (priced > 0 || unpriced == 0).then(|| micros as f64 / 1_000_000.)
+        (priced > 0 || unpriced == 0).then_some(micros as f64 / 1_000_000.)
     };
     let mut session_lanes: std::collections::HashMap<String, Vec<LaneRuns>> =
         std::collections::HashMap::new();
