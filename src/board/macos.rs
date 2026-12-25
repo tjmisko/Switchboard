@@ -347,7 +347,7 @@ fn with_ui<T>(body: impl FnOnce(&mut Ui) -> T) -> Option<T> {
 }
 
 /// Tell `Fit` how the item looks on screen, so the next frame is one the menu bar has
-/// room for. Circles cannot shrink, and an item mid-change or under its menu says nothing.
+/// room for. Dots cannot shrink, and an item mid-change or under its menu says nothing.
 fn observe_fit() {
     let Some((button, length, settled)) = with_ui(|ui| {
         let settled = ui.frame.is_some() && !ui.menu_open && ui.transition.is_none();
@@ -355,7 +355,7 @@ fn observe_fit() {
     }) else {
         return;
     };
-    if current_mode() == Mode::Circles {
+    if current_mode() == Mode::Dots {
         with_ui(|ui| {
             ui.fit = Fit::default();
             ui.step.set(ui.fit.step());
@@ -926,7 +926,7 @@ mod tests {
                 up: false,
                 sessions: vec![],
             },
-            Mode::Circles,
+            Mode::Dots,
             SCALE,
             &text_width,
         );

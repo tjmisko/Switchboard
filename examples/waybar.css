@@ -1,4 +1,4 @@
-/* Circles for the slot modules in examples/waybar.jsonc.
+/* Dots for the slot modules in examples/waybar.jsonc.
    Each slot is a label holding one space.
    The vertical margin is (bar height - 24px) / 2; 3px suits a 30px bar. */
 #custom-switchboard {

@@ -1794,7 +1794,7 @@ mod tests {
                 up: false,
                 sessions: vec![],
             },
-            Mode::Circles,
+            Mode::Dots,
             2.,
             &|_| 0.,
         )
@@ -1827,8 +1827,8 @@ mod tests {
     }
 
     #[test]
-    fn should_keep_the_circles_when_converting_a_rendered_frame() {
-        let frame = frame(Mode::Circles, &["a", "b"]);
+    fn should_keep_the_dots_when_converting_a_rendered_frame() {
+        let frame = frame(Mode::Dots, &["a", "b"]);
         let (width, _, bytes) = argb(&frame.image, 2, logical(&frame, 1.));
         let [r, g, b, a] = frame.image.pixel(15, 18);
         let at = (18 * width + 15) * 4;
@@ -1841,7 +1841,7 @@ mod tests {
 
     #[test]
     fn should_focus_the_segment_under_the_pointer_when_left_clicked() {
-        let frame = frame(Mode::Circles, &["a", "b"]);
+        let frame = frame(Mode::Dots, &["a", "b"]);
         assert_eq!(
             press(&frame, 1., 1., BUTTON_LEFT),
             Some(Click::Act(Action::Focus("sel-a".into())))
@@ -1855,7 +1855,7 @@ mod tests {
 
     #[test]
     fn should_do_nothing_when_a_left_click_misses_every_segment() {
-        let frame = frame(Mode::Circles, &["a", "b"]);
+        let frame = frame(Mode::Dots, &["a", "b"]);
         for x in [-1., frame.width_points() + 1., f64::NAN] {
             assert_eq!(press(&frame, x, 1., BUTTON_LEFT), None, "{x}");
         }
@@ -1931,7 +1931,7 @@ mod tests {
     fn should_fit_the_image_in_the_buffer_when_the_scale_is_fractional() {
         for scale in [120, 125, 144, 150, 168, 180, 210, 240, 300] {
             for labels in [&["a"][..], &["a", "bcdefg"], &["abc"; 7]] {
-                for mode in [Mode::Circles, Mode::Bars] {
+                for mode in [Mode::Dots, Mode::Bars] {
                     let polled = frame(mode, labels);
                     let size = logical(&polled, 1.);
                     let factor = Scale::Fraction(scale).factor();
@@ -1953,7 +1953,7 @@ mod tests {
 
     #[test]
     fn should_keep_todays_sizes_when_the_board_scale_is_one() {
-        let polled = frame(Mode::Circles, &["a", "b"]);
+        let polled = frame(Mode::Dots, &["a", "b"]);
         assert_eq!(logical(&polled, 1.), (35, 22));
         assert_eq!(
             logical(&polled, 1.),
@@ -1970,7 +1970,7 @@ mod tests {
 
     #[test]
     fn should_scale_the_surface_and_gaps_when_the_board_scale_is_set() {
-        let polled = frame(Mode::Circles, &["a", "b"]);
+        let polled = frame(Mode::Dots, &["a", "b"]);
         // 35 by 22 points
         assert_eq!(logical(&polled, 1.5), (53, 33));
         assert_eq!(logical(&polled, 2.), (70, 44));
@@ -1993,7 +1993,7 @@ mod tests {
 
     #[test]
     fn should_hit_the_session_under_the_pointer_when_the_board_scale_is_set() {
-        let mut polled = frame(Mode::Circles, &["a", "b"]);
+        let mut polled = frame(Mode::Dots, &["a", "b"]);
         polled.model.sessions[0].card = plain_card(&["a"]);
         polled.model.sessions[1].card = plain_card(&["b"]);
         for zoom in [1., 1.25, 1.5, 2., 4.] {
@@ -2034,7 +2034,7 @@ mod tests {
         for scale in scales {
             for zoom in [0.5, 1., 1.1, 1.25, 1.5, 1.75, 2., 3., 4.] {
                 for output in [1000, 1280, 1366, 1920, 2560, 3840] {
-                    for mode in [Mode::Circles, Mode::Bars] {
+                    for mode in [Mode::Dots, Mode::Bars] {
                         let polled = frame(mode, &["a", "bcdefg"]);
                         let size = (output, strip_height(zoom, BAR_FONT));
                         let factor = scale.factor() * zoom;
@@ -2261,16 +2261,12 @@ mod tests {
             ],
         };
         let dir = shots_dir();
-        for mode in [Mode::Bars, Mode::Circles] {
+        for mode in [Mode::Bars, Mode::Dots] {
             for zoom in [1., 1.5] {
                 let shown = shot_strip(&model, mode, zoom, 800, BAR_FONT, &font);
                 let name = format!(
                     "{}-{zoom}.png",
-                    if mode == Mode::Bars {
-                        "bars"
-                    } else {
-                        "circles"
-                    }
+                    if mode == Mode::Bars { "bars" } else { "dots" }
                 );
                 std::fs::write(dir.join(name), png(&shown.image)).unwrap();
             }
@@ -2325,8 +2321,8 @@ mod tests {
         let strip = shot_strip(&hovered, Mode::Bars, 1., 1920, size, &font);
         let canvas = shot_card(&strip, &hovered, 1, 1., size, &font, bold.as_ref());
         std::fs::write(dir.join("card-long-cwd-font15-1.png"), png(&canvas)).unwrap();
-        let circles = shot_strip(&model, Mode::Circles, 1., 800, size, &font);
-        std::fs::write(dir.join("font15-circles-1.png"), png(&circles.image)).unwrap();
+        let dots = shot_strip(&model, Mode::Dots, 1., 800, size, &font);
+        std::fs::write(dir.join("font15-dots-1.png"), png(&dots.image)).unwrap();
         // a focused attention bar between working ones, and a focused idle bar
         let row = |sessions: &[(&str, Status, bool)]| Model {
             up: true,
@@ -2608,7 +2604,7 @@ mod tests {
 
     #[test]
     fn should_find_the_card_of_the_session_under_the_pointer_when_hovering() {
-        let mut frame = frame(Mode::Circles, &["a", "b"]);
+        let mut frame = frame(Mode::Dots, &["a", "b"]);
         frame.model.sessions[0].card = plain_card(&["a", "working"]);
         frame.model.sessions[1].card = plain_card(&["b", "idle"]);
         assert_eq!(
@@ -2790,8 +2786,8 @@ mod tests {
     }
 
     fn menu() -> Vec<Entry> {
-        let model = frame(Mode::Circles, &["a", "b"]).model;
-        menu_in(&Palette::DEFAULT, &model, Mode::Circles, None, false)
+        let model = frame(Mode::Dots, &["a", "b"]).model;
+        menu_in(&Palette::DEFAULT, &model, Mode::Dots, None, false)
     }
 
     #[test]
@@ -2874,7 +2870,7 @@ mod tests {
                 up: false,
                 sessions: vec![],
             },
-            Mode::Circles,
+            Mode::Dots,
             None,
             false,
         );
@@ -2978,8 +2974,8 @@ mod tests {
 
     #[test]
     fn should_stay_within_the_maximum_width_when_a_menu_title_is_long() {
-        let model = frame(Mode::Circles, &[&"z".repeat(300)]).model;
-        let entries = menu_in(&Palette::DEFAULT, &model, Mode::Circles, None, false);
+        let model = frame(Mode::Dots, &[&"z".repeat(300)]).model;
+        let entries = menu_in(&Palette::DEFAULT, &model, Mode::Dots, None, false);
         let sheet = menu_sheet(&entries, &Palette::DEFAULT, BAR_FONT, &six);
         assert!(sheet.width <= POPUP_MAX, "{}", sheet.width);
         assert!(sheet.rows[0].label.as_ref().unwrap().text.ends_with("…"));
@@ -3037,10 +3033,10 @@ mod tests {
 
     #[test]
     fn should_use_the_palette_and_keep_the_board_items_when_recoloring_the_menu() {
-        let mut model = frame(Mode::Circles, &["a", "b"]).model;
+        let mut model = frame(Mode::Dots, &["a", "b"]).model;
         model.sessions[1].status = Status::Working;
         model.sessions[1].focused = true;
-        let built = crate::board::menu(&model, Mode::Circles, Some("super+a"), true);
+        let built = crate::board::menu(&model, Mode::Dots, Some("super+a"), true);
         let mut palette = Palette::DEFAULT;
         palette
             .set("idle", &["010101", "020202", "030303"])
@@ -3051,7 +3047,7 @@ mod tests {
         let recolored = recolor(&built, &model, &palette);
         assert_eq!(
             recolored,
-            menu_in(&palette, &model, Mode::Circles, Some("super+a"), true)
+            menu_in(&palette, &model, Mode::Dots, Some("super+a"), true)
         );
         let dot = |entry: &Entry| match entry {
             Entry::Item(item) => item.dot,
@@ -3072,8 +3068,8 @@ mod tests {
 
     #[test]
     fn should_leave_an_entry_alone_when_its_session_is_gone() {
-        let model = frame(Mode::Circles, &["a"]).model;
-        let built = crate::board::menu(&model, Mode::Circles, None, false);
+        let model = frame(Mode::Dots, &["a"]).model;
+        let built = crate::board::menu(&model, Mode::Dots, None, false);
         let mut palette = Palette::DEFAULT;
         palette
             .set("idle", &["010101", "020202", "030303"])
@@ -3089,9 +3085,9 @@ mod tests {
     #[test]
     fn should_keep_swap_or_close_the_menu_when_a_new_frame_arrives() {
         let sheet = |labels: &[&str]| {
-            let model = frame(Mode::Circles, labels).model;
+            let model = frame(Mode::Dots, labels).model;
             menu_sheet(
-                &menu_in(&Palette::DEFAULT, &model, Mode::Circles, None, false),
+                &menu_in(&Palette::DEFAULT, &model, Mode::Dots, None, false),
                 &Palette::DEFAULT,
                 BAR_FONT,
                 &six,
@@ -3107,10 +3103,10 @@ mod tests {
             menu_change(&shown, &sheet(&["a", "b", "c"])),
             MenuChange::Close
         );
-        let mut working = frame(Mode::Circles, &["a", "b"]).model;
+        let mut working = frame(Mode::Dots, &["a", "b"]).model;
         working.sessions[0].status = Status::Working;
         let recolored = menu_sheet(
-            &menu_in(&Palette::DEFAULT, &working, Mode::Circles, None, false),
+            &menu_in(&Palette::DEFAULT, &working, Mode::Dots, None, false),
             &Palette::DEFAULT,
             BAR_FONT,
             &six,

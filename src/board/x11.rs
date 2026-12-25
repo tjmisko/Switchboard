@@ -493,7 +493,7 @@ mod tests {
                 project: 0,
             })
             .collect();
-        render(&Model { up: true, sessions }, Mode::Circles, 1., &|_| 0.)
+        render(&Model { up: true, sessions }, Mode::Dots, 1., &|_| 0.)
     }
 
     fn down() -> Frame {
@@ -502,7 +502,7 @@ mod tests {
                 up: false,
                 sessions: vec![],
             },
-            Mode::Circles,
+            Mode::Dots,
             1.,
             &|_| 0.,
         )
@@ -632,14 +632,7 @@ mod tests {
             up: true,
             sessions: polled.model.sessions,
         };
-        render_strip(
-            &Palette::DEFAULT,
-            &model,
-            Mode::Circles,
-            scale,
-            strip,
-            &|_| 0.,
-        )
+        render_strip(&Palette::DEFAULT, &model, Mode::Dots, scale, strip, &|_| 0.)
     }
 
     #[test]

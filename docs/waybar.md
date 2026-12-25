@@ -1,19 +1,19 @@
 # Waybar
 
-`examples/waybar.jsonc` and `examples/waybar.css` draw the circles with ten
+`examples/waybar.jsonc` and `examples/waybar.css` draw the dots with ten
 `custom` modules, one per slot. Each runs
 `switchboard bar --follow --format waybar --slot N`. A click focuses the session
 in that slot and needs `jq`. Remove the `format` lines for bars. For a Waybar of
 its own, put the modules in a second Waybar config with `"position": "bottom"`
 and run `waybar -c` on it.
 
-- Waybar has no vertical centring for a label, so the CSS margin sets the circle's
+- Waybar has no vertical centring for a label, so the CSS margin sets the dot's
   height: (bar height - 24px) / 2.
-- The config chooses circles or bars; `display mode` has no effect.
+- The config chooses dots or bars; `display mode` has no effect.
 - At most ten sessions show.
 - A tooltip's age updates only when `live.json` changes.
 
-Circles and bars share CSS classes, order, tooltips, focus highlight, click
+Dots and bars share CSS classes, order, tooltips, focus highlight, click
 navigation, scroll navigation, picker, and abbreviation editor.
 The first class is the tone: `working`, `idle`, `permission` or `unknown`. A status
 that differs from its tone follows as a second class, such as `working waiting` or

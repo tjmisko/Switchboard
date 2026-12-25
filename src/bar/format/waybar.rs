@@ -1,4 +1,4 @@
-//! Waybar slots, bars and circles.
+//! Waybar slots, bars and dots.
 
 use crate::bar::card::{Card, Missing};
 use crate::model::status::Status;

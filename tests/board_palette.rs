@@ -37,8 +37,8 @@ fn custom() -> Palette {
 
 #[test]
 fn should_draw_in_the_given_palette_when_rendering_with_one() {
-    let frame = board::render_in(&custom(), &model(), Mode::Circles, 2., &chars);
-    // the circle's center is its fill
+    let frame = board::render_in(&custom(), &model(), Mode::Dots, 2., &chars);
+    // the dot's center is its fill
     assert_eq!(frame.image.pixel(15, 18), [0x10, 0x20, 0x30, 255]);
     let bars = board::render_in(&custom(), &model(), Mode::Bars, 2., &chars);
     assert_eq!(bars.labels[0].color, [0xaa, 0xbb, 0xcc, 255]);
@@ -60,7 +60,7 @@ fn should_keep_the_model_and_mode_when_rendering() {
 
 #[test]
 fn should_color_the_menu_dots_from_the_palette_when_building_the_menu() {
-    let entries = board::menu_in(&custom(), &model(), Mode::Circles, None, false);
+    let entries = board::menu_in(&custom(), &model(), Mode::Dots, None, false);
     let Entry::Item(first) = &entries[0] else {
         panic!("{entries:?}")
     };

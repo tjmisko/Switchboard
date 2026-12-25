@@ -1,4 +1,4 @@
-//! The board, in the macOS menu bar or on a Wayland layer surface: one circle or
+//! The board, in the macOS menu bar or on a Wayland layer surface: one dot or
 //! bar per session. Everything here is portable (model, layout, hit-testing,
 //! rasterizing, menu) and draws its rows from `present::cells`, as `bar` does,
 //! so the board and every status bar agree on labels and statuses. `macos.rs`
@@ -81,8 +81,8 @@ const ITEM_MARGIN: f64 = 8.;
 // Sizes are in points.
 const HEIGHT: f64 = 22.;
 const GAP: f64 = 5.;
-const CIRCLE: f64 = 15.;
-const CIRCLE_BORDER: f64 = 2.5;
+const DOT: f64 = 15.;
+const DOT_BORDER: f64 = 2.5;
 const BAR_PAD: f64 = 9.;
 const BAR_BORDER: f64 = 1.5;
 const BAR_RADIUS: f64 = 6.;
@@ -106,30 +106,30 @@ const STRIP_BAR_GLOW_OUTER: f64 = 3.;
 // Idle and attention bars: a resting edge of the border color this far over the
 // fill.
 const STRIP_BAR_REST_EDGE: f64 = 0.35;
+const STRIP_LABEL_DOT: f64 = 10.;
+const STRIP_LABEL_DOT_TEXT: [u8; 3] = [0xcd, 0xd6, 0xf4];
+const STRIP_LABEL_DOT_GAP: f64 = 6.;
 const STRIP_DOT: f64 = 10.;
-const STRIP_DOT_TEXT: [u8; 3] = [0xcd, 0xd6, 0xf4];
-const STRIP_DOT_GAP: f64 = 6.;
-const STRIP_CIRCLE: f64 = 10.;
-const STRIP_CIRCLE_MARGIN: f64 = 7.;
-const STRIP_CIRCLE_RING: f64 = 2.;
-const STRIP_CIRCLE_REST: f64 = 0.7;
-const STRIP_CIRCLE_DIM: f64 = 0.3;
-const STRIP_CIRCLE_GLOW: f64 = 6.;
-const STRIP_CIRCLE_GLOW_SPREAD: f64 = 1.;
+const STRIP_DOT_MARGIN: f64 = 7.;
+const STRIP_DOT_RING: f64 = 2.;
+const STRIP_DOT_REST: f64 = 0.7;
+const STRIP_DOT_DIM: f64 = 0.3;
+const STRIP_DOT_GLOW: f64 = 6.;
+const STRIP_DOT_GLOW_SPREAD: f64 = 1.;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
-    Circles,
-    Bars,
     Dots,
+    Bars,
+    Labels,
 }
 
 impl Mode {
     pub fn parse(text: &str) -> Option<Mode> {
         match text {
-            "circles" => Some(Mode::Circles),
-            "bars" => Some(Mode::Bars),
             "dots" => Some(Mode::Dots),
+            "bars" => Some(Mode::Bars),
+            "labels" => Some(Mode::Labels),
             _ => None,
         }
     }
@@ -140,7 +140,7 @@ pub fn current_mode() -> Mode {
     present::mode()
         .ok()
         .and_then(|mode| Mode::parse(&mode))
-        .unwrap_or(Mode::Circles)
+        .unwrap_or(Mode::Dots)
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -531,7 +531,7 @@ fn render_within(
             .collect(),
     };
     // Bars are cut by their measured width, so each ends where the font says it fits.
-    if mode != Mode::Circles && placeholder.is_none() {
+    if mode != Mode::Dots && placeholder.is_none() {
         let labels: Vec<String> = model
             .sessions
             .iter()
@@ -551,8 +551,8 @@ fn render_within(
     let widths: Vec<f64> = cells
         .iter()
         .map(|cell| match mode {
-            Mode::Circles => CIRCLE,
-            Mode::Bars | Mode::Dots => measure(&cell.text) + 2. * BAR_PAD,
+            Mode::Dots => DOT,
+            Mode::Bars | Mode::Labels => measure(&cell.text) + 2. * BAR_PAD,
         })
         .collect();
     let (segments, total) = layout(&widths, GAP);
@@ -563,8 +563,8 @@ fn render_within(
     let mut labels = Vec::new();
     for (cell, segment) in cells.iter().zip(&segments) {
         let (side, border, radius) = match mode {
-            Mode::Circles => (CIRCLE, CIRCLE_BORDER, CIRCLE / 2.),
-            Mode::Bars | Mode::Dots => (HEIGHT, BAR_BORDER, BAR_RADIUS),
+            Mode::Dots => (DOT, DOT_BORDER, DOT / 2.),
+            Mode::Bars | Mode::Labels => (HEIGHT, BAR_BORDER, BAR_RADIUS),
         };
         image.draw(&Shape {
             x: segment.x * scale,
@@ -576,7 +576,7 @@ fn render_within(
             style: cell.style,
             opacity: cell.opacity,
         });
-        if mode != Mode::Circles {
+        if mode != Mode::Dots {
             let [r, g, b] = palette.text;
             labels.push(Label {
                 x: segment.x + BAR_PAD,
@@ -641,11 +641,11 @@ fn center_offset(width: f64, row: f64, scale: f64) -> f64 {
     ((width - row) / 2. * scale).round() / scale
 }
 
-// The drawn bar or circle inside a strip segment, without its margins.
+// The drawn bar or dot inside a strip segment, without its margins.
 pub fn strip_box(mode: Mode, segment: Segment) -> Segment {
     let margin = match mode {
-        Mode::Circles => STRIP_CIRCLE_MARGIN,
-        Mode::Bars | Mode::Dots => STRIP_BAR_MARGIN,
+        Mode::Dots => STRIP_DOT_MARGIN,
+        Mode::Bars | Mode::Labels => STRIP_BAR_MARGIN,
     };
     Segment {
         x: segment.x + margin,
@@ -701,10 +701,10 @@ pub fn render_strip(
             .collect(),
     };
     let dot = match mode {
-        Mode::Dots => STRIP_DOT + STRIP_DOT_GAP,
+        Mode::Labels => STRIP_LABEL_DOT + STRIP_LABEL_DOT_GAP,
         _ => 0.,
     };
-    if mode != Mode::Circles && placeholder.is_none() {
+    if mode != Mode::Dots && placeholder.is_none() {
         let labels: Vec<String> = model
             .sessions
             .iter()
@@ -722,9 +722,9 @@ pub fn render_strip(
     let widths: Vec<f64> = cells
         .iter()
         .map(|cell| match mode {
-            Mode::Circles => STRIP_CIRCLE + 2. * STRIP_CIRCLE_MARGIN,
+            Mode::Dots => STRIP_DOT + 2. * STRIP_DOT_MARGIN,
             Mode::Bars => bar_box(&cell.text) + 2. * STRIP_BAR_MARGIN,
-            Mode::Dots => bar_box(&cell.text) + dot + 2. * STRIP_BAR_MARGIN,
+            Mode::Labels => bar_box(&cell.text) + dot + 2. * STRIP_BAR_MARGIN,
         })
         .collect();
     let (mut segments, row) = layout(&widths, 0.);
@@ -752,17 +752,17 @@ pub fn render_strip(
         let shades = palette.shades(cell.status);
         let focus = cell.focused && !cell.dim;
         match mode {
-            Mode::Circles => {
+            Mode::Dots => {
                 let opacity = if cell.dim {
-                    STRIP_CIRCLE_DIM
+                    STRIP_DOT_DIM
                 } else if any_focused && !cell.focused {
-                    STRIP_CIRCLE_REST
+                    STRIP_DOT_REST
                 } else {
                     1.
                 };
-                let side = STRIP_CIRCLE * scale;
+                let side = STRIP_DOT * scale;
                 let rect = [
-                    (segment.x + STRIP_CIRCLE_MARGIN) * scale,
+                    (segment.x + STRIP_DOT_MARGIN) * scale,
                     (image.height as f64 - side) / 2.,
                     side,
                     side,
@@ -774,13 +774,12 @@ pub fn render_strip(
                     } else {
                         0.7
                     };
-                    let (blur, spread) =
-                        (STRIP_CIRCLE_GLOW * scale, STRIP_CIRCLE_GLOW_SPREAD * scale);
+                    let (blur, spread) = (STRIP_DOT_GLOW * scale, STRIP_DOT_GLOW_SPREAD * scale);
                     image.shade(rect, side / 2., blur + spread, edge, |d| {
                         strength * falloff(d - spread, blur) * (1. - cover(d, 0.))
                     });
                 }
-                let ring = STRIP_CIRCLE_RING * scale;
+                let ring = STRIP_DOT_RING * scale;
                 image.shade(rect, side / 2., 0., edge, |d| {
                     let body = if cell.remote {
                         cover(d, 0.) - cover(d, ring)
@@ -790,7 +789,7 @@ pub fn render_strip(
                     opacity * body
                 });
             }
-            Mode::Dots => {
+            Mode::Labels => {
                 let opacity = if cell.dim { STRIP_BAR_DIM } else { 1. };
                 let bar = bar_height(strip.font);
                 if focus {
@@ -805,7 +804,7 @@ pub fn render_strip(
                         cover(d, 0.) - cover(d, line)
                     });
                 }
-                let side = STRIP_DOT * scale;
+                let side = STRIP_LABEL_DOT * scale;
                 let left = segment.x + STRIP_BAR_MARGIN + STRIP_BAR_EDGE + STRIP_BAR_PAD;
                 let rect = [
                     (left * scale).round(),
@@ -824,7 +823,7 @@ pub fn render_strip(
                 });
                 let ink = match (cell.dim, focus) {
                     (true, _) => palette.muted.border,
-                    (false, true) => STRIP_DOT_TEXT,
+                    (false, true) => STRIP_LABEL_DOT_TEXT,
                     (false, false) => palette.muted.focus,
                 };
                 let [r, g, b] = ink;
@@ -1020,9 +1019,9 @@ pub fn menu_in(
     ));
     entries.push(item(
         match mode {
-            Mode::Circles => "Show bars",
-            Mode::Bars => "Show dots",
-            Mode::Dots => "Show circles",
+            Mode::Dots => "Show bars",
+            Mode::Bars => "Show labels",
+            Mode::Labels => "Show dots",
         },
         Some(Action::ToggleMode),
     ));
@@ -1032,12 +1031,12 @@ pub fn menu_in(
     entries
 }
 
-/// How much of the board's width each shrink step keeps; the step after these draws circles.
+/// How much of the board's width each shrink step keeps; the step after these draws dots.
 const FIT_WIDTHS: [f64; 3] = [1., 0.75, 0.5];
-const FIT_CIRCLES: usize = FIT_WIDTHS.len();
+const FIT_DOTS: usize = FIT_WIDTHS.len();
 /// How long the item must stay hidden before it shrinks, so a redraw is not taken for one.
 const FIT_HIDDEN_SECONDS: f64 = 0.5;
-/// Hidden this long as circles, the item is hidden for a reason other than its width.
+/// Hidden this long as dots, the item is hidden for a reason other than its width.
 const FIT_GIVE_UP_SECONDS: f64 = 2.;
 /// How long the step found for an app is trusted before the full width is tried again.
 const FIT_TRUST_SECONDS: f64 = 600.;
@@ -1059,7 +1058,7 @@ pub struct Seen {
 ///
 /// A hidden item still counts as visible when it is wide enough to reach the items on
 /// its right. It is parked against the menus then, so its right edge is past the one a
-/// shown item always has. Circles are drawn first to learn that edge.
+/// shown item always has. Dots are drawn first to learn that edge.
 #[derive(Debug)]
 pub struct Fit {
     step: usize,
@@ -1075,7 +1074,7 @@ pub struct Fit {
 impl Default for Fit {
     fn default() -> Fit {
         Fit {
-            step: FIT_CIRCLES,
+            step: FIT_DOTS,
             front: 0,
             display: 0,
             edge: None,
@@ -1114,8 +1113,8 @@ impl Fit {
         if self.step != drawn {
             return;
         }
-        if self.step == FIT_CIRCLES {
-            self.observe_circles(seen, now);
+        if self.step == FIT_DOTS {
+            self.observe_dots(seen, now);
             return;
         }
         let past = self.edge.map_or(0., |edge| seen.right - edge);
@@ -1129,16 +1128,16 @@ impl Fit {
         self.hidden_since = None;
         // Visible but short of the edge: items came in on the right, so learn it again.
         if seen.visible && past < 0. {
-            self.step = FIT_CIRCLES;
+            self.step = FIT_DOTS;
             return;
         }
         self.step += 1;
         self.known.insert(self.front, (self.step, now));
     }
 
-    // Circles teach the edge. When it moved, or the item was hidden by a full-screen app
+    // Dots teach the edge. When it moved, or the item was hidden by a full-screen app
     // or a locked screen, what was found before may be wrong, so try the full width.
-    fn observe_circles(&mut self, seen: Seen, now: f64) {
+    fn observe_dots(&mut self, seen: Seen, now: f64) {
         if !seen.visible {
             if now - *self.hidden_since.get_or_insert(now) >= FIT_GIVE_UP_SECONDS {
                 self.gave_up = true;
@@ -1251,7 +1250,7 @@ impl Board {
         let model = model(&cells, owner.is_some());
         let (drawn, share) = match FIT_WIDTHS.get(self.step.get()) {
             Some(share) => (mode, *share),
-            None => (Mode::Circles, 1.),
+            None => (Mode::Dots, 1.),
         };
         let mut frame = render_within(
             &Palette::DEFAULT,
@@ -1425,7 +1424,7 @@ mod tests {
         assert_eq!(hit(&[], 1.), None);
     }
 
-    fn circle(style: Style, opacity: f64) -> Image {
+    fn dot_image(style: Style, opacity: f64) -> Image {
         let mut image = Image::new(36, 36);
         image.draw(&Shape {
             x: 0.,
@@ -1441,26 +1440,26 @@ mod tests {
     }
 
     #[test]
-    fn should_fill_the_center_with_the_status_fill_when_drawing_a_circle() {
-        let image = circle(style(Status::Working, false), 1.);
+    fn should_fill_the_center_with_the_status_fill_when_drawing_a_dot() {
+        let image = dot_image(style(Status::Working, false), 1.);
         assert_eq!(image.pixel(18, 18), [0x22, 0x58, 0x2f, 255]);
         assert_eq!(
-            circle(style(Status::Idle, false), 1.).pixel(18, 18),
+            dot_image(style(Status::Idle, false), 1.).pixel(18, 18),
             [0x60, 0x4a, 0x1c, 255]
         );
         assert_eq!(
-            circle(style(Status::Permission, false), 1.).pixel(18, 18),
+            dot_image(style(Status::Permission, false), 1.).pixel(18, 18),
             [0x5a, 0x1e, 0x1e, 255]
         );
         assert_eq!(
-            circle(style(Status::Limited, false), 1.).pixel(18, 18),
+            dot_image(style(Status::Limited, false), 1.).pixel(18, 18),
             [0x60, 0x4a, 0x1c, 255]
         );
     }
 
     #[test]
     fn should_draw_the_border_when_the_pixel_is_inside_the_ring() {
-        let image = circle(style(Status::Working, false), 1.);
+        let image = dot_image(style(Status::Working, false), 1.);
         assert_eq!(image.pixel(18, 2), [0x3f, 0xb9, 0x50, 255]);
         assert_eq!(image.pixel(2, 18), [0x3f, 0xb9, 0x50, 255]);
     }
@@ -1468,23 +1467,23 @@ mod tests {
     #[test]
     fn should_use_the_focused_border_when_the_session_is_focused() {
         assert_eq!(
-            circle(style(Status::Working, true), 1.).pixel(18, 2)[..3],
+            dot_image(style(Status::Working, true), 1.).pixel(18, 2)[..3],
             [0x8c, 0xd5, 0x96]
         );
         assert_eq!(
-            circle(style(Status::Idle, true), 1.).pixel(18, 2)[..3],
+            dot_image(style(Status::Idle, true), 1.).pixel(18, 2)[..3],
             [0xe4, 0xc2, 0x7a]
         );
         assert_eq!(
-            circle(style(Status::Permission, true), 1.).pixel(18, 2)[..3],
+            dot_image(style(Status::Permission, true), 1.).pixel(18, 2)[..3],
             [0xec, 0x80, 0x80]
         );
         assert_eq!(
-            circle(style(Status::Unknown, true), 1.).pixel(18, 2)[..3],
+            dot_image(style(Status::Unknown, true), 1.).pixel(18, 2)[..3],
             [0x8b, 0x8b, 0xa8]
         );
         assert_eq!(
-            circle(style(Status::Working, true), 1.).pixel(18, 18)[..3],
+            dot_image(style(Status::Working, true), 1.).pixel(18, 18)[..3],
             [0x22, 0x58, 0x2f]
         );
     }
@@ -1520,35 +1519,35 @@ mod tests {
     }
 
     #[test]
-    fn should_leave_the_corners_transparent_when_drawing_a_circle() {
-        let image = circle(style(Status::Working, false), 1.);
+    fn should_leave_the_corners_transparent_when_drawing_a_dot() {
+        let image = dot_image(style(Status::Working, false), 1.);
         for (x, y) in [(0, 0), (35, 0), (0, 35), (35, 35)] {
             assert_eq!(image.pixel(x, y), [0, 0, 0, 0]);
         }
     }
 
     #[test]
-    fn should_blend_the_edge_when_the_circle_is_anti_aliased() {
-        let image = circle(style(Status::Working, false), 1.);
+    fn should_blend_the_edge_when_the_dot_is_anti_aliased() {
+        let image = dot_image(style(Status::Working, false), 1.);
         let alpha = image.pixel(4, 6)[3];
         assert!(alpha > 0 && alpha < 255, "{alpha}");
     }
 
     #[test]
     fn should_draw_at_forty_percent_when_the_opacity_is_dim() {
-        let image = circle(style(Status::Working, false), DIM);
+        let image = dot_image(style(Status::Working, false), DIM);
         // 0.4 of the fill, premultiplied, at 0.4 alpha
         assert_eq!(image.pixel(18, 18), [14, 35, 19, 102]);
         assert_eq!(image.pixel(0, 0), [0, 0, 0, 0]);
     }
 
     #[test]
-    fn should_draw_a_dim_circle_when_the_session_is_suspended_or_stale() {
+    fn should_draw_a_dim_dot_when_the_session_is_suspended_or_stale() {
         let model = up(vec![
             session("a", "working", false),
             session("b", "suspended", false),
         ]);
-        let frame = render(&model, Mode::Circles, 2., &chars);
+        let frame = render(&model, Mode::Dots, 2., &chars);
         let second = frame.segments[1];
         let at = (second.x + second.width / 2.) * 2.;
         assert_eq!(frame.image.pixel(at as usize, 18)[3], 102);
@@ -1556,16 +1555,16 @@ mod tests {
     }
 
     #[test]
-    fn should_make_one_segment_per_session_when_rendering_circles() {
+    fn should_make_one_segment_per_session_when_rendering_dots() {
         let model = up(vec![
             session("a", "idle", true),
             session("b", "working", false),
         ]);
-        let frame = render(&model, Mode::Circles, 2., &chars);
+        let frame = render(&model, Mode::Dots, 2., &chars);
         assert_eq!(frame.segments.len(), 2);
         assert_eq!(frame.targets, ["sel-a", "sel-b"]);
         assert_eq!(frame.image.height, (HEIGHT * 2.) as usize);
-        assert_eq!(frame.image.width as f64, (2. * CIRCLE + GAP) * 2.);
+        assert_eq!(frame.image.width as f64, (2. * DOT + GAP) * 2.);
         assert!(frame.labels.is_empty());
         assert_eq!(frame.image.pixel(15, 18)[..3], [0x60, 0x4a, 0x1c]);
     }
@@ -1639,9 +1638,9 @@ mod tests {
         }
 
         fn widest(&self) -> usize {
-            (0..=FIT_CIRCLES)
+            (0..=FIT_DOTS)
                 .find(|&step| self.shows(step))
-                .unwrap_or(FIT_CIRCLES)
+                .unwrap_or(FIT_DOTS)
         }
 
         // Observe every 0.2 seconds from `from` to `to`; returns how often the step changed.
@@ -1679,8 +1678,8 @@ mod tests {
     }
 
     #[test]
-    fn should_start_as_circles_when_the_edge_is_not_known() {
-        assert_eq!(Fit::default().step(), FIT_CIRCLES);
+    fn should_start_as_dots_when_the_edge_is_not_known() {
+        assert_eq!(Fit::default().step(), FIT_DOTS);
     }
 
     #[test]
@@ -1729,7 +1728,7 @@ mod tests {
         let mut fit = Fit::default();
         WEZTERM.watch(&mut fit, 0., 10.);
         hidden.watch(&mut fit, 10., 60.);
-        assert_eq!(fit.step(), FIT_CIRCLES);
+        assert_eq!(fit.step(), FIT_DOTS);
         WEZTERM.watch(&mut fit, 60., 70.);
         assert_eq!(fit.step(), 0);
         assert_eq!(WEZTERM.watch(&mut fit, 70., 120.), 0);
@@ -1754,7 +1753,7 @@ mod tests {
     }
 
     #[test]
-    fn should_draw_narrower_then_as_circles_when_the_fit_step_grows() {
+    fn should_draw_narrower_then_as_dots_when_the_fit_step_grows() {
         let path = scratch("fit");
         write_view(&path, 1, std::process::id() as i32);
         // "proj" fits the full width but not three quarters of it
@@ -1767,12 +1766,12 @@ mod tests {
         let narrower = board.poll(Mode::Bars).expect("a new step redraws");
         assert_eq!(narrower.labels[0].text, "pro…");
         assert!(board.poll(Mode::Bars).is_none());
-        step.set(FIT_CIRCLES);
-        let circles = board.poll(Mode::Bars).expect("circles");
-        assert!(circles.labels.is_empty() && circles.mode == Mode::Circles);
-        assert_eq!(circles.targets, full.targets);
+        step.set(FIT_DOTS);
+        let dots = board.poll(Mode::Bars).expect("dots");
+        assert!(dots.labels.is_empty() && dots.mode == Mode::Dots);
+        assert_eq!(dots.targets, full.targets);
         // the menu still offers the mode after the chosen one
-        assert_eq!(titles(&circles.menu), titles(&full.menu));
+        assert_eq!(titles(&dots.menu), titles(&full.menu));
     }
 
     #[test]
@@ -1814,10 +1813,10 @@ mod tests {
             up: false,
             sessions: vec![],
         };
-        let circles = render(&down, Mode::Circles, 2., &chars);
-        assert!(circles.segments.is_empty() && circles.targets.is_empty());
-        assert!(circles.image.width > 0);
-        assert_eq!(circles.tooltip, "Switchboard is not running");
+        let dots = render(&down, Mode::Dots, 2., &chars);
+        assert!(dots.segments.is_empty() && dots.targets.is_empty());
+        assert!(dots.image.width > 0);
+        assert_eq!(dots.tooltip, "Switchboard is not running");
         let bars = render(&down, Mode::Bars, 2., &chars);
         assert_eq!(bars.labels[0].text, "Switchboard down");
         assert_eq!(
@@ -1832,16 +1831,13 @@ mod tests {
             session("a", "idle", false),
             session("b", "working", true),
         ]);
-        assert_eq!(
-            render(&model, Mode::Circles, 2., &chars).tooltip,
-            "b\nworking"
-        );
+        assert_eq!(render(&model, Mode::Dots, 2., &chars).tooltip, "b\nworking");
         let none = up(vec![
             session("a", "idle", false),
             session("b", "working", false),
         ]);
         assert_eq!(
-            render(&none, Mode::Circles, 2., &chars).tooltip,
+            render(&none, Mode::Dots, 2., &chars).tooltip,
             "a · idle\nb · working"
         );
     }
@@ -1862,7 +1858,7 @@ mod tests {
             session("a", "idle", false),
             session("b", "working", true),
         ]);
-        let entries = menu(&model, Mode::Circles, Some("ctrl+alt+a"), true);
+        let entries = menu(&model, Mode::Dots, Some("ctrl+alt+a"), true);
         assert_eq!(
             titles(&entries),
             [
@@ -1888,9 +1884,9 @@ mod tests {
     #[test]
     fn should_offer_the_other_mode_when_building_the_menu() {
         let model = up(vec![]);
-        assert!(titles(&menu(&model, Mode::Bars, None, false)).contains(&"Show dots".into()));
-        assert!(titles(&menu(&model, Mode::Dots, None, false)).contains(&"Show circles".into()));
-        let plain = titles(&menu(&model, Mode::Circles, None, false));
+        assert!(titles(&menu(&model, Mode::Bars, None, false)).contains(&"Show labels".into()));
+        assert!(titles(&menu(&model, Mode::Labels, None, false)).contains(&"Show dots".into()));
+        let plain = titles(&menu(&model, Mode::Dots, None, false));
         assert!(plain.contains(&"Attention".into()));
         assert!(!plain.contains(&"Open dashboard".into()));
     }
@@ -1902,7 +1898,7 @@ mod tests {
                 up: false,
                 sessions: vec![],
             },
-            Mode::Circles,
+            Mode::Dots,
             None,
             true,
         );
@@ -1968,9 +1964,9 @@ mod tests {
         let path = scratch("poll");
         write_view(&path, 1, std::process::id() as i32);
         let mut board = Board::new(path.clone(), None, false, Box::new(chars));
-        let first = board.poll(Mode::Circles).expect("first frame");
+        let first = board.poll(Mode::Dots).expect("first frame");
         assert_eq!(first.segments.len(), 1);
-        assert!(board.poll(Mode::Circles).is_none());
+        assert!(board.poll(Mode::Dots).is_none());
         let bars = board.poll(Mode::Bars).expect("mode change");
         assert_eq!(bars.labels.len(), 1);
         assert!(board.poll(Mode::Bars).is_none());
@@ -2002,7 +1998,7 @@ mod tests {
     fn should_show_down_when_the_file_is_missing_or_the_publisher_is_dead() {
         let path = scratch("down");
         let mut board = Board::new(path.clone(), None, true, Box::new(chars));
-        let missing = board.poll(Mode::Circles).expect("frame without a file");
+        let missing = board.poll(Mode::Dots).expect("frame without a file");
         assert!(missing.segments.is_empty());
         assert_eq!(missing.tooltip, "Switchboard is not running");
         // a live file whose publisher started at another time is a dead publisher
@@ -2014,15 +2010,10 @@ mod tests {
             "\"publisher_started\":1",
         );
         std::fs::write(&path, stale).unwrap();
-        let dead = board
-            .poll(Mode::Circles)
-            .expect("frame for a dead publisher");
+        let dead = board.poll(Mode::Dots).expect("frame for a dead publisher");
         assert!(dead.segments.is_empty());
         write_view(&path, 2, std::process::id() as i32);
-        assert_eq!(
-            board.poll(Mode::Circles).expect("recovered").segments.len(),
-            1
-        );
+        assert_eq!(board.poll(Mode::Dots).expect("recovered").segments.len(), 1);
     }
 
     #[test]
@@ -2030,7 +2021,7 @@ mod tests {
         let path = scratch("menu");
         write_view(&path, 1, std::process::id() as i32);
         let mut board = Board::new(path, Some("ctrl+alt+a".into()), true, Box::new(chars));
-        let frame = board.poll(Mode::Circles).unwrap();
+        let frame = board.poll(Mode::Dots).unwrap();
         assert_eq!(titles(&frame.menu)[0], "proj  ·  idle");
         assert!(titles(&frame.menu).contains(&"Attention  (ctrl+alt+a)".into()));
     }
@@ -2041,12 +2032,12 @@ mod tests {
         write_view(&path, 1, std::process::id() as i32);
         let frame = Board::new(path.clone(), None, false, Box::new(chars))
             .at_scale(1.)
-            .poll(Mode::Circles)
+            .poll(Mode::Dots)
             .unwrap();
         assert_eq!(frame.scale, 1.);
         assert_eq!(frame.image.height, HEIGHT as usize);
         let retina = Board::new(path, None, false, Box::new(chars))
-            .poll(Mode::Circles)
+            .poll(Mode::Dots)
             .unwrap();
         assert_eq!(retina.image.height, (HEIGHT * SCALE) as usize);
     }
@@ -2100,7 +2091,7 @@ mod tests {
 
     #[test]
     fn should_draw_no_placeholder_on_the_strip_when_there_are_no_sessions() {
-        for mode in [Mode::Circles, Mode::Bars, Mode::Dots] {
+        for mode in [Mode::Dots, Mode::Bars, Mode::Labels] {
             let frame = on_strip(&up(vec![]), mode);
             assert!(frame.labels.is_empty(), "{mode:?}");
             assert!(frame.segments.is_empty() && frame.targets.is_empty());
@@ -2387,39 +2378,36 @@ mod tests {
                 session("a", "working", true),
                 session("b", "working", false),
             ]),
-            Mode::Circles,
+            Mode::Dots,
         );
         assert_eq!(center(&focused, 0), opaque(edge));
-        assert_eq!(center(&focused, 1), over(edge, STRIP_CIRCLE_REST));
+        assert_eq!(center(&focused, 1), over(edge, STRIP_DOT_REST));
         let none = on_strip(
             &up(vec![
                 session("a", "working", false),
                 session("b", "working", false),
             ]),
-            Mode::Circles,
+            Mode::Dots,
         );
         assert_eq!(center(&none, 0), opaque(edge));
         assert_eq!(center(&none, 1), opaque(edge));
     }
 
     #[test]
-    fn should_glow_around_the_focused_dot_only_when_rendering_circles() {
+    fn should_glow_around_the_focused_dot_only_when_rendering_dots() {
         let frame = on_strip(
             &up(vec![
                 session("a", "idle", true),
                 session("b", "idle", false),
             ]),
-            Mode::Circles,
+            Mode::Dots,
         );
         let background = opaque(Palette::DEFAULT.background);
         // 3 points left of each dot, inside its 7 point margin
         let beside = |index: usize| at(&frame, frame.segments[index].x + 4., STRIP_HEIGHT / 2.);
         assert_ne!(beside(0), background);
         assert_eq!(beside(1), background);
-        assert_eq!(
-            frame.segments[0].width,
-            STRIP_CIRCLE + 2. * STRIP_CIRCLE_MARGIN
-        );
+        assert_eq!(frame.segments[0].width, STRIP_DOT + 2. * STRIP_DOT_MARGIN);
         for y in [0, 59] {
             assert_eq!(frame.image.pixel(10, y), frame.image.pixel(60, y), "{y}");
         }
@@ -2427,26 +2415,23 @@ mod tests {
 
     #[test]
     fn should_hollow_the_dot_when_the_session_is_remote() {
-        let frame = on_strip(
-            &up(vec![remote(session("a", "idle", false))]),
-            Mode::Circles,
-        );
+        let frame = on_strip(&up(vec![remote(session("a", "idle", false))]), Mode::Dots);
         let segment = frame.segments[0];
         let middle = STRIP_HEIGHT / 2.;
         let x = segment.x + segment.width / 2.;
         assert_eq!(at(&frame, x, middle), opaque(Palette::DEFAULT.background));
-        let ring = at(&frame, segment.x + STRIP_CIRCLE_MARGIN + 1., middle);
+        let ring = at(&frame, segment.x + STRIP_DOT_MARGIN + 1., middle);
         assert_eq!(ring, opaque(Palette::DEFAULT.idle.border));
     }
 
     #[test]
     fn should_fade_a_suspended_dot_without_glow_when_it_is_focused() {
-        let frame = on_strip(&up(vec![session("a", "suspended", true)]), Mode::Circles);
+        let frame = on_strip(&up(vec![session("a", "suspended", true)]), Mode::Dots);
         let segment = frame.segments[0];
         let middle = STRIP_HEIGHT / 2.;
         assert_eq!(
             at(&frame, segment.x + segment.width / 2., middle),
-            over(Palette::DEFAULT.muted.border, STRIP_CIRCLE_DIM)
+            over(Palette::DEFAULT.muted.border, STRIP_DOT_DIM)
         );
         assert_eq!(
             at(&frame, segment.x + 4., middle),
@@ -2564,10 +2549,10 @@ mod tests {
     #[test]
     fn should_keep_dots_centered_when_the_font_size_grows_the_bar() {
         let model = up(vec![session("a", "idle", false)]);
-        let frame = sized(&model, Mode::Circles, 20.);
+        let frame = sized(&model, Mode::Dots, 20.);
         assert_eq!(frame.image.height, 80);
         let segment = frame.segments[0];
-        assert_eq!(segment.width, STRIP_CIRCLE + 2. * STRIP_CIRCLE_MARGIN);
+        assert_eq!(segment.width, STRIP_DOT + 2. * STRIP_DOT_MARGIN);
         let x = segment.x + segment.width / 2.;
         let edge = opaque(Palette::DEFAULT.idle.border);
         let background = opaque(Palette::DEFAULT.background);
@@ -2616,7 +2601,7 @@ mod tests {
         let dots = render_strip(
             &Palette::DEFAULT,
             &model,
-            Mode::Circles,
+            Mode::Dots,
             1.,
             strip(1920.),
             &chars,
@@ -2663,7 +2648,7 @@ mod tests {
         );
         assert_eq!(
             strip_box(
-                Mode::Circles,
+                Mode::Dots,
                 Segment {
                     x: 100.,
                     width: 24.

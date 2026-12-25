@@ -26,10 +26,10 @@ fn should_pick_up_the_mode_file_when_it_changes() {
     std::fs::write(&feed, view.to_string()).unwrap();
     let mut board = Board::new(feed, None, false, Box::new(chars));
 
-    present::set_mode("circles").unwrap();
-    assert_eq!(board::current_mode(), Mode::Circles);
-    let circles = board.poll(board::current_mode()).expect("first frame");
-    assert!(circles.labels.is_empty());
+    present::set_mode("dots").unwrap();
+    assert_eq!(board::current_mode(), Mode::Dots);
+    let dots = board.poll(board::current_mode()).expect("first frame");
+    assert!(dots.labels.is_empty());
     assert!(board.poll(board::current_mode()).is_none());
 
     present::set_mode("bars").unwrap();
@@ -42,19 +42,22 @@ fn should_pick_up_the_mode_file_when_it_changes() {
     // the names from before still work, in the file and on the command line
     std::fs::write(dir.join("state/display-mode"), "chips\n").unwrap();
     assert_eq!(present::mode().unwrap(), "bars");
-    assert_eq!(present::set_mode("lamps").unwrap(), "dots");
-    assert_eq!(board::current_mode(), Mode::Dots);
+    std::fs::write(dir.join("state/display-mode"), "circles\n").unwrap();
+    assert_eq!(present::mode().unwrap(), "dots");
+    assert_eq!(present::set_mode("circles").unwrap(), "dots");
+    assert_eq!(present::set_mode("lamps").unwrap(), "labels");
+    assert_eq!(board::current_mode(), Mode::Labels);
     assert_eq!(present::set_mode("chips").unwrap(), "bars");
     assert!(present::set_mode("lights").is_err());
     assert_eq!(board::current_mode(), Mode::Bars);
 
     #[cfg(not(target_os = "macos"))]
     {
-        assert_eq!(present::set_mode("toggle").unwrap(), "dots");
-        assert_eq!(board::current_mode(), Mode::Dots);
+        assert_eq!(present::set_mode("toggle").unwrap(), "labels");
+        assert_eq!(board::current_mode(), Mode::Labels);
         assert!(board.poll(board::current_mode()).is_some());
     }
-    assert_eq!(present::set_mode("toggle").unwrap(), "circles");
-    assert_eq!(board::current_mode(), Mode::Circles);
+    assert_eq!(present::set_mode("toggle").unwrap(), "dots");
+    assert_eq!(board::current_mode(), Mode::Dots);
     assert!(board.poll(board::current_mode()).is_some());
 }

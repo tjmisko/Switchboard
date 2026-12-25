@@ -1,4 +1,4 @@
-// Ten session slots as Waybar custom modules, drawn as circles by
+// Ten session slots as Waybar custom modules, drawn as dots by
 // examples/waybar.css. Merge into a bar in your Waybar config.
 // For bars, remove each "format" line; the slot text is the label.
 {

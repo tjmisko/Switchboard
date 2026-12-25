@@ -351,17 +351,17 @@ pub fn fit(labels: &[String], width: f64) -> Vec<String> {
 
 /// What a missing mode file means: the macOS menu bar is too narrow for bars.
 #[cfg(target_os = "macos")]
-const DEFAULT_MODE: &str = "circles";
+const DEFAULT_MODE: &str = "dots";
 #[cfg(not(target_os = "macos"))]
 const DEFAULT_MODE: &str = "bars";
 
-// The mode `text` names; `chips` and `lamps` are the names bars and dots had before, which
-// mode files and scripts still hold.
+// The mode `text` names; `chips`, `circles` and `lamps` are the names bars, dots and labels
+// had before, which mode files and scripts still hold.
 fn mode_named(text: &str) -> Option<&'static str> {
     match text {
         "bars" | "chips" => Some("bars"),
-        "dots" | "lamps" => Some("dots"),
-        "circles" => Some("circles"),
+        "dots" | "circles" => Some("dots"),
+        "labels" | "lamps" => Some("labels"),
         _ => None,
     }
 }
@@ -375,7 +375,7 @@ pub fn mode() -> io::Result<String> {
     };
     mode_named(text.trim())
         .map(Into::into)
-        .ok_or_else(|| io::Error::other("display mode must be bars, dots or circles"))
+        .ok_or_else(|| io::Error::other("display mode must be bars, dots or labels"))
 }
 
 pub fn set_mode(requested: &str) -> io::Result<String> {
@@ -385,12 +385,12 @@ pub fn set_mode(requested: &str) -> io::Result<String> {
     lock.lock()?;
     let next = match requested {
         "toggle" => match mode()?.as_str() {
-            "bars" if cfg!(not(target_os = "macos")) => "dots",
-            "bars" | "dots" => "circles",
+            "bars" if cfg!(not(target_os = "macos")) => "labels",
+            "bars" | "labels" => "dots",
             _ => "bars",
         },
         name => mode_named(name).ok_or_else(|| {
-            io::Error::other("display mode must be bars, dots, circles, or toggle")
+            io::Error::other("display mode must be bars, dots, labels, or toggle")
         })?,
     };
     config::atomic(&dir.join("display-mode"), format!("{next}\n").as_bytes())?;
