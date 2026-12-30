@@ -7,6 +7,7 @@ use switchboard::model::events::{EventKind, Hook};
 use switchboard::model::spans::Spans;
 use switchboard::model::status::Status;
 use switchboard::model::tasks::Classifier;
+use switchboard::process::shell_command;
 
 fn parsed(payload: Value, event: &str) -> Hook {
     common::default_config();
@@ -123,7 +124,6 @@ fn claude_shell(command: &str) -> Vec<String> {
 
 #[test]
 fn should_read_the_command_when_a_claude_shell_wraps_it_in_eval() {
-    use switchboard::process::shell_command;
     for command in [
         "cd ~/Projects/app && npx astro dev --port 4391",
         "echo 'a b' && npm run dev",
@@ -146,7 +146,6 @@ fn should_read_the_command_when_a_claude_shell_wraps_it_in_eval() {
 
 #[test]
 fn should_read_no_command_when_the_shell_has_no_script() {
-    use switchboard::process::shell_command;
     for args in [
         vec![],
         vec!["bash".to_owned()],

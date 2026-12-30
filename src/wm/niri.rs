@@ -3,6 +3,9 @@
 use super::{Window, session::session_var};
 use serde_json::Value;
 use std::{collections::HashMap, io};
+#[cfg(unix)]
+use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt};
 
 const NIRI_MAX_REPLY: u64 = 16 << 20;
 
@@ -17,7 +20,6 @@ async fn niri_connect() -> io::Result<tokio::net::UnixStream> {
 }
 
 async fn niri_read_line<R: tokio::io::AsyncBufRead + Unpin>(reader: &mut R) -> io::Result<Vec<u8>> {
-    use tokio::io::{AsyncBufReadExt, AsyncReadExt};
     let mut line = Vec::new();
     reader
         .take(NIRI_MAX_REPLY)
@@ -47,7 +49,6 @@ fn niri_reply(line: &[u8], key: &str) -> io::Result<Value> {
 
 #[cfg(unix)]
 async fn niri_request(request: &Value, key: &str) -> io::Result<Value> {
-    use tokio::io::AsyncWriteExt;
     let exchange = async {
         let mut stream = niri_connect().await?;
         let mut body = serde_json::to_vec(request).map_err(io::Error::other)?;
@@ -87,7 +88,6 @@ pub(super) async fn watch_niri(
     changed: std::sync::Arc<tokio::sync::Notify>,
     active: tokio::sync::watch::Sender<Option<String>>,
 ) {
-    use tokio::io::AsyncWriteExt;
     loop {
         if let Ok(mut stream) = niri_connect().await
             && stream.write_all(b"\"EventStream\"\n").await.is_ok()

@@ -10,6 +10,8 @@ use std::{
     io,
     path::{Path, PathBuf},
 };
+#[cfg(unix)]
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
 pub(crate) const SPEC: Spec = Spec {
     name: "herdr-app",
@@ -69,7 +71,6 @@ pub fn parse_response(line: &[u8]) -> io::Result<Value> {
 
 #[cfg(unix)]
 pub async fn call(socket: &Path, request: Value) -> io::Result<Value> {
-    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
     tokio::time::timeout(CALL_TIMEOUT, async {
         let mut stream = tokio::net::UnixStream::connect(socket).await?;
         stream.write_all(format!("{request}\n").as_bytes()).await?;

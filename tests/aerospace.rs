@@ -4,6 +4,7 @@ use switchboard::wm::{
     AeroWindow, aerospace_window_for, app_address, ax_address, follow_aerospace_events,
     parse_aerospace_focused, parse_aerospace_windows,
 };
+use tokio::io::AsyncBufReadExt;
 use tokio::sync::{Notify, watch};
 
 fn window(id: u32, pid: i32, title: &str, workspace: &str) -> AeroWindow {
@@ -129,7 +130,6 @@ fn should_take_the_first_listed_window_when_an_app_level_address_has_several() {
 }
 
 fn events(text: &'static str) -> tokio::io::Lines<&'static [u8]> {
-    use tokio::io::AsyncBufReadExt;
     text.as_bytes().lines()
 }
 

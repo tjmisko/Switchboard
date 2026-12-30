@@ -15,6 +15,8 @@ use crate::sys::{OwnerOnly, owned_by_this_user};
 use std::{
     collections::VecDeque,
     io,
+    io::Write,
+    os::windows::fs::OpenOptionsExt,
     os::windows::io::AsRawHandle,
     path::Path,
     pin::Pin,
@@ -139,7 +141,6 @@ impl RecordSender {
 
     /// Send one record once, with no retry.
     pub fn send(&self, bytes: &[u8], target: &Path) -> io::Result<()> {
-        use std::{io::Write, os::windows::fs::OpenOptionsExt};
         let frame_len = bytes.len() + 4;
         if frame_len > RECORD_BUFFER as usize {
             return Err(io::Error::new(

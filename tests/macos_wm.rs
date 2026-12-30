@@ -8,7 +8,11 @@ use switchboard::{
     nav::{gui_windows, multi_window, raise_tty},
     route::{Marker, WindowHint, join},
     sys::macos::{AxWindow, WindowPlace},
-    terminal::{marked_apps, parse_wezterm_panes},
+    sys::{ProcState, Stat},
+    terminal::{
+        AppWindows, PaneHandle, Terminal, TerminalApp, kitty_apps, kitty_sockets, marked_apps,
+        parse_kitty_panes, parse_wezterm_panes,
+    },
     wm::{Window, Wm, other_space_windows, place_windows, remember_window_ids, terminal_windows},
 };
 
@@ -501,10 +505,6 @@ fn should_add_a_marker_once_when_the_menu_lists_it_twice() {
 
 #[test]
 fn should_route_a_kitty_pane_on_macos_when_kitty_listen_on_is_set() {
-    use switchboard::sys::{ProcState, Stat};
-    use switchboard::terminal::{
-        PaneHandle, Terminal, kitty_apps, kitty_sockets, parse_kitty_panes,
-    };
     let stat = |pid, ppid, comm: &str| Stat {
         pid,
         ppid,
@@ -543,7 +543,6 @@ fn should_route_a_kitty_pane_on_macos_when_kitty_listen_on_is_set() {
 
 #[test]
 fn should_list_one_app_level_window_for_a_scripted_app_when_it_runs_beside_a_marked_app() {
-    use switchboard::terminal::{AppWindows, TerminalApp};
     let apps = [
         TerminalApp {
             pid: 100,

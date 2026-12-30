@@ -1,5 +1,5 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use switchboard::counters::{Latency, percentile, us_since_unix_ms};
+use switchboard::counters::{Latency, percentile, us_since_unix_ms, user_focus_change};
 
 #[test]
 fn should_report_no_percentiles_when_no_delay_was_recorded() {
@@ -67,19 +67,16 @@ fn should_drop_the_delay_when_the_stamp_is_in_the_future() {
 
 #[test]
 fn should_count_a_focus_change_when_the_user_moved_between_known_windows() {
-    use switchboard::counters::user_focus_change;
     assert!(user_focus_change(&Some("pid:1"), &Some("pid:2"), false));
 }
 
 #[test]
 fn should_not_count_a_focus_change_when_a_dispatch_caused_it() {
-    use switchboard::counters::user_focus_change;
     assert!(!user_focus_change(&Some("pid:1"), &Some("pid:2"), true));
 }
 
 #[test]
 fn should_not_count_a_focus_change_when_either_side_is_unknown() {
-    use switchboard::counters::user_focus_change;
     assert!(!user_focus_change(&None, &Some("pid:2"), false));
     assert!(!user_focus_change(&Some("pid:1"), &None, false));
     assert!(!user_focus_change::<&str>(&None, &None, false));
@@ -87,6 +84,5 @@ fn should_not_count_a_focus_change_when_either_side_is_unknown() {
 
 #[test]
 fn should_not_count_a_focus_change_when_the_window_is_the_same() {
-    use switchboard::counters::user_focus_change;
     assert!(!user_focus_change(&Some("pid:1"), &Some("pid:1"), false));
 }

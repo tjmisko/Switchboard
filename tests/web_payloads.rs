@@ -5,6 +5,10 @@
 mod common;
 
 use serde_json::{Value, json};
+#[cfg(feature = "attention")]
+use switchboard::history::Edge;
+#[cfg(feature = "attention")]
+use switchboard::model::operator::{Ctx, OperatorRow, Reason, Who};
 use switchboard::{
     children::Closed,
     model::{
@@ -475,10 +479,6 @@ fn should_fill_every_lane_field_when_the_sample_timeline_renders() {
 #[cfg(feature = "attention")]
 #[test]
 fn should_match_the_committed_attention_fixture_when_the_serializers_render_operator_rows() {
-    use switchboard::{
-        history::Edge,
-        model::operator::{Ctx, OperatorRow, Reason, Who},
-    };
     let mut stored = stored();
     let session = Ctx::Session(Who::Local(key()));
     let project = Ctx::Project("/work/dashboard".into());

@@ -1,6 +1,6 @@
 //! Shared transcript line reader.
 
-use crate::model::events::{Event, EventKind};
+use crate::model::events::{ChildKind, ChildObservation, Event, EventKind, ToolWait};
 use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet},
@@ -370,7 +370,6 @@ pub fn segment_events(
     writer: &Writer,
     now: i64,
 ) -> (crate::model::bursts::Segments, Vec<Event>) {
-    use crate::model::events::{ChildKind, ChildObservation, ToolWait};
     let next = crate::model::bursts::segment(entries, now);
     let last = next.last.unwrap_or_default();
     let mut out = Vec::new();

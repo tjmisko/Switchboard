@@ -36,6 +36,8 @@ A pull request should:
 - Pass the checks below.
 - Include which OSes have been tested thoroughly, and which remain to be tested before merging.
 - Stay as simple as possible.
+- Keep each `use` at the top of its module, never inside a function.
+  `tests/import_style.rs` checks this.
 - Hold no personal information: no real host names, home paths or project names
   in code, fixtures or commit messages.
 

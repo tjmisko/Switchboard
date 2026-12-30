@@ -1,11 +1,15 @@
 mod common;
 
 use serde_json::json;
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 use std::{collections::HashMap, path::PathBuf, time::Duration};
 use switchboard::{
     Harness,
     config::resolve_summarize,
-    model::live::LiveView,
+    model::agents::AgentKey,
+    model::live::{LiveView, Target},
+    model::status::Status,
     summary::{self, Ended, Record},
 };
 
@@ -164,7 +168,6 @@ fn should_serve_a_stored_record_under_its_session_id_and_skip_foreign_files() {
     let path = summary::store(&dir, "0b1c-session_1", &record, 42).unwrap();
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
         assert_eq!(
             std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
             0o600
@@ -188,7 +191,6 @@ fn should_serve_a_stored_record_under_its_session_id_and_skip_foreign_files() {
 }
 
 fn view(sessions: &[(i32, Option<&str>)]) -> LiveView {
-    use switchboard::model::{agents::AgentKey, live::Target, status::Status};
     LiveView {
         targets: sessions
             .iter()

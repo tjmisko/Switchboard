@@ -1,5 +1,9 @@
 //! Builds the timeline envelope served by `/api/timeline`.
 
+#[cfg(feature = "attention")]
+use crate::history::Edge;
+#[cfg(feature = "attention")]
+use crate::model::operator::{Ctx, OperatorRow, Reason};
 use crate::{
     children::Closed,
     model::agents::Agent,
@@ -7,10 +11,12 @@ use crate::{
     model::events::{ChildKind, Focus},
     model::spans::{Spans, StatusSpan},
     model::status::Status,
+    model::tasks::{Role, TaskKind},
     pricing::{Catalog, Settings},
     settled::{ClosedAttention, RunRow},
     stored::Stored,
 };
+use chrono::{Local, NaiveDate, TimeZone};
 use serde_json::{Value, json};
 
 #[derive(Clone, Debug)]
@@ -74,7 +80,6 @@ impl Window {
     }
 
     pub fn local(day: &str) -> Option<Self> {
-        use chrono::{Local, NaiveDate, TimeZone};
         if day.len() != 10 {
             return None;
         }
@@ -328,7 +333,6 @@ struct Reading {
 // A pid holds one attachment; its next edge ends it.
 #[cfg(feature = "attention")]
 pub fn readers_json(edges: &[(i64, crate::history::Edge)], window: &Window, now: i64) -> Value {
-    use crate::history::Edge;
     let mut held: std::collections::BTreeMap<i32, Reading> = std::collections::BTreeMap::new();
     let mut spans: Vec<(i32, Reading, Option<i64>)> = Vec::new();
     let mut ordered: Vec<&(i64, Edge)> = edges.iter().collect();
@@ -644,7 +648,6 @@ fn service_chips(spans: &Spans) -> Vec<Value> {
 }
 
 fn task_spans(spans: &Spans, window: &Window) -> Vec<Value> {
-    use crate::model::tasks::{Role, TaskKind};
     spans
         .tasks
         .tasks()
@@ -1271,7 +1274,6 @@ fn who_json(who: &crate::model::operator::Who) -> String {
 
 #[cfg(feature = "attention")]
 fn ctx_json(ctx: &crate::model::operator::Ctx) -> Value {
-    use crate::model::operator::Ctx;
     match ctx {
         Ctx::Session(who) => json!(["session", who_json(who)]),
         Ctx::Project(path) => json!(["project", path.to_string_lossy()]),
@@ -1281,7 +1283,6 @@ fn ctx_json(ctx: &crate::model::operator::Ctx) -> Value {
 
 #[cfg(feature = "attention")]
 pub fn operator_json(rows: &[crate::model::operator::OperatorRow], window: &Window) -> Value {
-    use crate::model::operator::{OperatorRow, Reason};
     let mut contexts = Vec::new();
     let mut switches = Vec::new();
     let mut recovery = Vec::new();

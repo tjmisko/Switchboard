@@ -5,6 +5,7 @@ use crate::harness::Custom;
 use crate::model::events::{Descendant, Event, EventKind, TreeDiff};
 use crate::model::tasks::ProcessOrigin;
 use crate::sys::{self, ProcState};
+use crate::wire::TREE_CHUNK;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -663,7 +664,6 @@ fn chunk(
     ended: Vec<ProcessKey>,
     listening: Vec<ProcessKey>,
 ) {
-    use crate::wire::TREE_CHUNK;
     let count = [started.len(), ended.len(), listening.len()]
         .into_iter()
         .map(|n| n.div_ceil(TREE_CHUNK))

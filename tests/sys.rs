@@ -1,4 +1,5 @@
 mod common;
+use std::io::Write;
 #[cfg(unix)]
 use std::io::{BufRead, BufReader};
 #[cfg(unix)]
@@ -479,7 +480,6 @@ fn should_create_a_private_file_once_when_the_path_is_free() {
     sys::private_dir(&dir).unwrap();
     let path = dir.join("token file");
     {
-        use std::io::Write;
         let mut file = sys::private_file(&path).unwrap();
         file.write_all(b"secret").unwrap();
     }

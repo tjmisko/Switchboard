@@ -1,5 +1,7 @@
 use serde_json::{Value, json};
 use std::path::Path;
+#[cfg(target_os = "linux")]
+use switchboard::wm::Wm;
 use switchboard::{
     route::join,
     terminal::{PaneHandle, parse_wezterm_panes},
@@ -109,7 +111,6 @@ fn should_route_by_pid_when_the_hint_is_a_pid_and_unique() {
 #[cfg(target_os = "linux")]
 #[test]
 fn should_reject_a_window_address_when_it_is_not_hex() {
-    use switchboard::wm::Wm;
     let rt = runtime();
     for bad in ["", "0x", "1234", "0xzz", "0x1; rm"] {
         assert!(rt.block_on(Wm::Hyprland.focus(bad)).is_err(), "{bad}");

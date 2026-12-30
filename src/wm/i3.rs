@@ -3,6 +3,9 @@
 use super::{Window, session::session_var};
 use serde_json::Value;
 use std::io;
+use tokio::io::AsyncReadExt;
+#[cfg(unix)]
+use tokio::io::AsyncWriteExt;
 
 const I3_MAGIC: &[u8; 6] = b"i3-ipc";
 const I3_RUN_COMMAND: u32 = 0;
@@ -29,7 +32,6 @@ fn i3_frame(kind: u32, payload: &[u8]) -> Vec<u8> {
 async fn i3_read_frame<R: tokio::io::AsyncRead + Unpin>(
     reader: &mut R,
 ) -> io::Result<(u32, Vec<u8>)> {
-    use tokio::io::AsyncReadExt;
     let mut header = [0u8; 14];
     reader.read_exact(&mut header).await?;
     if &header[..6] != I3_MAGIC {
@@ -47,7 +49,6 @@ async fn i3_read_frame<R: tokio::io::AsyncRead + Unpin>(
 
 #[cfg(unix)]
 async fn i3_request(kind: u32, payload: &[u8]) -> io::Result<Vec<u8>> {
-    use tokio::io::AsyncWriteExt;
     let path = i3_socket().ok_or_else(|| io::Error::other("no i3 socket"))?;
     let exchange = async {
         let mut stream = tokio::net::UnixStream::connect(path).await?;
@@ -88,7 +89,6 @@ pub(super) async fn focus_i3(address: &str) -> io::Result<()> {
 
 #[cfg(unix)]
 pub(super) async fn watch_i3(changed: std::sync::Arc<tokio::sync::Notify>) {
-    use tokio::io::AsyncWriteExt;
     loop {
         if let Some(path) = i3_socket()
             && let Ok(mut stream) = tokio::net::UnixStream::connect(path).await

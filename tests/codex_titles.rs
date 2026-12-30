@@ -1,7 +1,7 @@
 use switchboard::model::status::Status;
 use switchboard::{
     Harness, Process, Switchboard, codex, journal,
-    model::events::{Action, BlockSighting, Event, EventKind, Hook},
+    model::events::{Action, AttentionAnswered, BlockSighting, Event, EventKind, Hook},
     process::ProcessKey,
     route::WindowHint,
     terminal::{self, Pane, PaneHandle, Terminal},
@@ -387,7 +387,6 @@ fn should_disarm_on_suspend_even_if_it_resumes_between_polls() {
 
 #[test]
 fn should_reject_invalid_resolution_records() {
-    use switchboard::model::events::AttentionAnswered;
     let answer = Event {
         at: 40,
         kind: EventKind::AttentionAnswered(AttentionAnswered {

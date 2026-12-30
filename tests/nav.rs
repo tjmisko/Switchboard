@@ -1,6 +1,13 @@
 use serde_json::json;
 use switchboard::{
-    nav::{publish_refresh, route_for_address, route_for_command},
+    Harness, Process, Switchboard,
+    model::events::{Event, EventKind},
+    model::live::LiveView,
+    model::status::Status,
+    nav::{
+        PaneFocus, PaneState, attention_pick, choose, pane_tty, parse_pane_state, publish_refresh,
+        route_for_address, route_for_command,
+    },
     route::{Route, join},
     terminal::parse_wezterm_panes,
     wm::parse_hyprland_windows,
@@ -41,12 +48,6 @@ fn duplicate_window_numbers_require_the_gui_identity() {
 
 #[test]
 fn waybar_selectors_reject_a_different_boot() {
-    use switchboard::{
-        Harness, Process, Switchboard,
-        model::events::{Event, EventKind},
-        model::live::LiveView,
-        nav::choose,
-    };
     let mut board = Switchboard::new();
     let process = Process {
         pid: 42,
@@ -170,7 +171,6 @@ fn should_report_no_focus_when_another_window_is_active() {
 
 #[test]
 fn should_parse_pane_state_when_the_command_is_well_formed() {
-    use switchboard::nav::{PaneState, parse_pane_state};
     assert_eq!(
         parse_pane_state("pane-state 4321 9 3 true"),
         Some(PaneState {
@@ -189,7 +189,6 @@ fn should_parse_pane_state_when_the_command_is_well_formed() {
 
 #[test]
 fn should_parse_seen_ms_when_pane_state_carries_a_fifth_word() {
-    use switchboard::nav::parse_pane_state;
     assert_eq!(
         parse_pane_state("pane-state 4321 9 3 true 1700000000250").and_then(|s| s.seen_ms),
         Some(1_700_000_000_250)
@@ -198,7 +197,6 @@ fn should_parse_seen_ms_when_pane_state_carries_a_fifth_word() {
 
 #[test]
 fn should_reject_pane_state_when_seen_ms_is_not_a_plain_number() {
-    use switchboard::nav::parse_pane_state;
     for bad in [
         "pane-state 1 2 3 true -5",
         "pane-state 1 2 3 true +5",
@@ -214,7 +212,6 @@ fn should_reject_pane_state_when_seen_ms_is_not_a_plain_number() {
 
 #[test]
 fn should_count_a_pane_switch_when_the_focused_pane_of_a_window_changes() {
-    use switchboard::nav::{PaneFocus, parse_pane_state};
     let mut focus = PaneFocus::default();
     let state = |text| parse_pane_state(text).unwrap();
     assert!(
@@ -227,7 +224,6 @@ fn should_count_a_pane_switch_when_the_focused_pane_of_a_window_changes() {
 
 #[test]
 fn should_not_count_a_pane_switch_when_a_window_regains_focus_with_the_same_pane() {
-    use switchboard::nav::{PaneFocus, parse_pane_state};
     let mut focus = PaneFocus::default();
     let state = |text| parse_pane_state(text).unwrap();
     assert!(!focus.switched(&state("pane-state 1 2 3 true")));
@@ -237,7 +233,6 @@ fn should_not_count_a_pane_switch_when_a_window_regains_focus_with_the_same_pane
 
 #[test]
 fn should_not_count_a_pane_switch_when_focus_moves_to_another_window() {
-    use switchboard::nav::{PaneFocus, parse_pane_state};
     let mut focus = PaneFocus::default();
     let state = |text| parse_pane_state(text).unwrap();
     assert!(!focus.switched(&state("pane-state 1 2 3 true")));
@@ -255,7 +250,6 @@ fn should_not_count_a_pane_switch_when_focus_moves_to_another_window() {
 
 #[test]
 fn should_reject_pane_state_when_the_command_is_malformed() {
-    use switchboard::nav::parse_pane_state;
     for bad in [
         "pane-state",
         "pane-state 1 2 3",
@@ -275,7 +269,6 @@ fn should_reject_pane_state_when_the_command_is_malformed() {
 #[cfg_attr(windows, ignore = "the fixture names panes by Unix tty devices")]
 #[test]
 fn should_find_the_tty_when_pane_state_names_a_routed_pane() {
-    use switchboard::nav::{PaneState, pane_tty};
     let panes = json!([{"tty_name":"/dev/null", "pane_id":3, "window_id":0}]);
     let clients = json!([{"pid":100, "mapped":true, "title":"t [sbw:100:0]", "address":"0x1"}]);
     let routes = joined(panes, clients, Some(100), None, None);
@@ -804,7 +797,6 @@ fn should_list_a_custom_row_with_a_tty_as_navigable_when_listing_live_json() {
 
 #[test]
 fn should_ring_waiting_with_working_and_scheduled_with_idle_when_picking_attention() {
-    use switchboard::{model::status::Status, nav::attention_pick};
     let rows = [
         (1, Status::Waiting),
         (2, Status::Scheduled),
@@ -824,7 +816,6 @@ fn should_ring_waiting_with_working_and_scheduled_with_idle_when_picking_attenti
 
 #[test]
 fn should_ring_limited_with_idle_when_picking_attention() {
-    use switchboard::{model::status::Status, nav::attention_pick};
     let rows = [(1, Status::Working), (2, Status::Limited)];
     assert_eq!(attention_pick(&rows, None), Some(2));
 }

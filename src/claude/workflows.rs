@@ -2,6 +2,7 @@
 
 use crate::{model::workflows::Worker, transcript::safe_id};
 use serde_json::Value;
+use std::io::BufRead;
 
 pub fn metadata(dir: &std::path::Path, session: &str, workflow: &str, id: &str) -> Worker {
     let meta = std::fs::read(dir.join(format!("agent-{id}.meta.json")))
@@ -75,7 +76,6 @@ pub struct JournalWorker {
 }
 
 pub fn journal(dir: &std::path::Path) -> std::collections::HashMap<String, JournalWorker> {
-    use std::io::BufRead;
     let mut out: std::collections::HashMap<String, JournalWorker> =
         std::collections::HashMap::new();
     let Ok(file) = std::fs::File::open(dir.join("journal.jsonl")) else {

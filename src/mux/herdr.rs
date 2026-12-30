@@ -3,6 +3,7 @@
 pub use crate::mux::ss::{SockState, UnixSocket, parse_ss};
 use crate::{
     route::WindowHint,
+    sys,
     terminal::{OnFailure, Pane, PaneHandle, Spec, Terminal, tty_number},
 };
 use serde_json::{Value, json};
@@ -229,7 +230,6 @@ pub fn topology(procs: &[HerdrProc], sockets: &[UnixSocket]) -> Vec<Server> {
 }
 
 fn processes() -> Vec<HerdrProc> {
-    use crate::sys;
     sys::recent(sys::RECENT)
         .iter()
         .filter(|stat| stat.comm == "herdr")

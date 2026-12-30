@@ -12,9 +12,11 @@ use std::{
     time::{Duration, Instant},
 };
 use switchboard::{
-    Event,
+    Event, Harness,
     config::Reader,
     model::events::EventKind,
+    model::live::Target,
+    model::status::Status,
     reader_wire::{self, Kind, Page},
     readers::{self, Change, Found, Readers, Report, Row, Session, Snapshot},
     report::{self, Datagram},
@@ -463,10 +465,6 @@ fn row(pid: i32, session: Option<&str>) -> Row {
 
 #[test]
 fn should_put_readers_under_their_target_and_the_rest_in_unattached_readers() {
-    use switchboard::{
-        Harness,
-        model::{live::Target, status::Status},
-    };
     let target = |pid: i32, session: &str| Target {
         key: switchboard::process::ProcessKey {
             pid,

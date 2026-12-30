@@ -4,7 +4,7 @@ use std::{fs::File, io, path::Path, process::ExitCode, sync::Arc, time::Duration
 #[cfg(feature = "dashboard")]
 use switchboard::web;
 use switchboard::{
-    backfill, collector, config, federation, feed,
+    Harness, backfill, collector, config, federation, feed,
     history::History,
     model::events::{Event, EventKind, Focus},
     model::ingest,
@@ -177,7 +177,6 @@ async fn daemon() -> io::Result<()> {
 }
 
 fn still_live(harness: switchboard::Harness, key: process::ProcessKey) -> bool {
-    use switchboard::Harness;
     match harness {
         Harness::Codex => switchboard::codex::recovery::live(key),
         Harness::Claude | Harness::Pi | Harness::Opencode | Harness::External(_) => {

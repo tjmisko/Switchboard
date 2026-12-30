@@ -2,6 +2,7 @@ mod common;
 
 use serde_json::{Value, json};
 use std::collections::HashMap;
+use std::io::Write;
 use switchboard::{
     Harness, Process, Switchboard,
     claude::transcript::{call_details, lines, task_events},
@@ -365,7 +366,6 @@ fn should_emit_task_started_from_scan_when_a_background_result_line_is_appended_
     let row = json!({"type": "user", "timestamp": T, "toolUseResult": {"backgroundTaskId": "bnew"},
         "message": {"content": [{"type": "tool_result", "tool_use_id": "toolu_n", "content": "Command running in background with ID: bnew"}]}});
     {
-        use std::io::Write;
         let mut file = std::fs::OpenOptions::new()
             .append(true)
             .open(&transcript)
@@ -397,7 +397,6 @@ fn should_emit_task_started_from_scan_when_a_background_result_line_is_appended_
 }
 
 fn append(path: &std::path::Path, row: &Value) {
-    use std::io::Write;
     let mut file = std::fs::OpenOptions::new()
         .create(true)
         .append(true)

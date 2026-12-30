@@ -1,5 +1,6 @@
 mod common;
 
+use std::io::Write;
 use switchboard::model::status::Status;
 use switchboard::{
     Harness, Process, Switchboard,
@@ -63,7 +64,6 @@ fn claude_artifacts_supply_children_and_keyed_usage() {
         project.join("session.jsonl"),
         children.join("agent-child.jsonl"),
     ] {
-        use std::io::Write;
         let mut file = std::fs::OpenOptions::new().append(true).open(path).unwrap();
         file.write_all(row.as_bytes()).unwrap();
     }
@@ -416,7 +416,6 @@ fn row(id: &str, time: &str) -> String {
 }
 
 fn append(path: &std::path::Path, text: &str) {
-    use std::io::Write;
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     let mut file = std::fs::OpenOptions::new()
         .create(true)
@@ -1243,7 +1242,6 @@ fn should_report_a_codex_usage_limit_from_the_rollout_tail() {
             .is_empty()
     );
 
-    use std::io::Write;
     let mut file = std::fs::OpenOptions::new()
         .append(true)
         .open(&rollout)

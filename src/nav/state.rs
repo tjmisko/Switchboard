@@ -23,6 +23,7 @@ use crate::{
 use std::{
     io,
     sync::Arc,
+    sync::atomic::Ordering::Relaxed,
     time::{Duration, Instant, SystemTime},
 };
 use tokio::sync::{mpsc, oneshot, watch};
@@ -242,7 +243,6 @@ impl Nav {
     }
 
     fn metrics(&self) -> String {
-        use std::sync::atomic::Ordering::Relaxed;
         let routes: Vec<_> = self
             .map
             .routes

@@ -10,6 +10,7 @@ use switchboard::{
     model::status::Status,
     present::{self, Feed, Projects},
     process::{ProcessKey, key_for_pid},
+    terminal::kitty_socket_candidate,
 };
 
 fn scratch(name: &str) -> std::path::PathBuf {
@@ -177,7 +178,6 @@ fn should_fail_the_read_with_invalid_data_when_the_feed_is_not_json() {
 
 #[test]
 fn should_look_for_no_extra_kitty_socket_when_no_template_is_set() {
-    use switchboard::terminal::kitty_socket_candidate;
     assert_eq!(kitty_socket_candidate(None, 7), None);
     assert_eq!(kitty_socket_candidate(Some(""), 7), None);
     assert_eq!(

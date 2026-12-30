@@ -2,6 +2,7 @@ use switchboard::{
     Harness,
     model::events::{Action, ChildKind, ChildObservation, Event, EventKind, Hook},
     process::{Process, ProcessKey},
+    sys::ProcState,
     wire,
 };
 
@@ -150,7 +151,6 @@ fn should_not_write_a_background_tag_when_encoding_a_hook() {
 
 #[test]
 fn should_round_trip_every_process_state_when_encoding_a_detect() {
-    use switchboard::sys::ProcState;
     for letter in "RSDZTtXKWPI".chars() {
         let state = ProcState::from_char(letter).unwrap();
         let event = Event {

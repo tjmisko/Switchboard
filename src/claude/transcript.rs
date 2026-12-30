@@ -1,10 +1,12 @@
 use crate::{
-    model::events::{Action, Event, EventKind, Hook, Usage},
+    model::bursts::{Entry, Mark},
+    model::events::{Action, Event, EventKind, Hook, TaskDeclared, Usage},
+    model::tasks::{EndReason, TaskId, TaskKind},
     transcript::{
         CallDetail, bash_detail, epoch, raw_lines, safe_id, task_command, tracked_command,
     },
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
 pub fn lines(path: &Path, from: u64, mut each: impl FnMut(Value)) -> u64 {
@@ -35,7 +37,6 @@ fn inherited(value: &Value) -> bool {
 }
 
 fn marks(value: &Value) -> Vec<Value> {
-    use serde_json::json;
     if inherited(value) {
         return Vec::new();
     }
@@ -162,7 +163,6 @@ fn background_task<'a>(value: &'a Value, block: &'a Value) -> Option<&'a str> {
 }
 
 fn task_marks(value: &Value) -> Vec<Value> {
-    use serde_json::json;
     let mut out: Vec<Value> = Vec::new();
     let mut start = |id: &str, kind: &str, command: Option<String>, call: Option<&str>| {
         if out.iter().any(|mark| mark[0] == "start" && mark[1] == id) {
@@ -246,8 +246,6 @@ pub fn task_events(
     at: i64,
     calls: &mut std::collections::HashMap<String, String>,
 ) -> Vec<Event> {
-    use crate::model::events::TaskDeclared;
-    use crate::model::tasks::{EndReason, TaskId, TaskKind};
     let Some(at) = epoch(&value["timestamp"]).filter(|time| *time >= 0 && *time <= at) else {
         return Vec::new();
     };
@@ -305,7 +303,6 @@ fn task_done(text: &str) -> Option<&str> {
 }
 
 pub fn entries(value: &Value) -> Vec<crate::model::bursts::Entry> {
-    use crate::model::bursts::{Entry, Mark};
     let Some(at) = epoch(&value["timestamp"]) else {
         return Vec::new();
     };

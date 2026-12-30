@@ -4,6 +4,7 @@ use crate::model::events::{Action, ChildKind, ChildObservation, Hook};
 use crate::model::status::Status;
 use crate::model::tasks::{Candidate, Classifier, Decided, EndReason, TaskId};
 use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -998,7 +999,6 @@ impl Spans {
     }
 
     fn saw(&mut self, id: &str) {
-        use std::hash::{Hash, Hasher};
         let mut hasher = std::hash::DefaultHasher::new();
         id.hash(&mut hasher);
         self.seen.insert(hasher.finish());

@@ -3,6 +3,7 @@
 //! only Windows uses them.
 
 use super::Window;
+use crate::keys::{CMD, CONTROL, OPTION, SHIFT};
 
 /// The window is hidden by its own app: a suspended store app, not a window to list.
 pub const CLOAKED_BY_APP: u32 = 1;
@@ -74,7 +75,6 @@ const MOD_NOREPEAT: u32 = 0x4000;
 /// masks in `crate::keys`; `cmd` is the Windows key. None for a key Windows
 /// has no code for.
 pub fn hotkey(key: &str, modifiers: u32) -> Option<(u32, u32)> {
-    use crate::keys::{CMD, CONTROL, OPTION, SHIFT};
     let mut flags = MOD_NOREPEAT;
     for (mask, flag) in [
         (CONTROL, MOD_CONTROL),

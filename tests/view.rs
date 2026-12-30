@@ -1,6 +1,7 @@
 use switchboard::{
     Harness, Process, Switchboard,
-    model::events::{Action, Event, EventKind, Hook},
+    model::events::{Action, Event, EventKind, Hook, TaskDeclared},
+    model::tasks::{EndReason, TaskId, TaskKind},
     view::{History, Window, envelope},
 };
 
@@ -238,8 +239,6 @@ fn should_label_a_history_ghost_with_its_source_when_the_stored_harness_is_exter
 }
 
 fn waiting_board() -> Switchboard {
-    use switchboard::model::events::TaskDeclared;
-    use switchboard::model::tasks::{TaskId, TaskKind};
     let mut board = Switchboard::new();
     let p = Process {
         pid: 42,
@@ -367,8 +366,6 @@ fn should_count_waiting_time_under_status_seven_when_a_work_task_is_open() {
 
 #[test]
 fn should_count_scheduled_time_under_status_eight_when_only_a_timer_is_open() {
-    use switchboard::model::events::TaskDeclared;
-    use switchboard::model::tasks::{EndReason, TaskId, TaskKind};
     let mut board = waiting_board();
     board.apply(Event {
         at: 45,
