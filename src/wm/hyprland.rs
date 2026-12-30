@@ -4,13 +4,14 @@ use super::{Window, session::session_var};
 use serde_json::Value;
 #[cfg(unix)]
 use std::io;
+#[cfg(unix)]
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
 
 #[cfg(unix)]
 pub(super) async fn watch_hyprland(
     changed: std::sync::Arc<tokio::sync::Notify>,
     active: tokio::sync::watch::Sender<Option<String>>,
 ) {
-    use tokio::io::AsyncBufReadExt;
     loop {
         if let Some(path) = event_socket()
             && let Ok(stream) = tokio::net::UnixStream::connect(path).await
@@ -84,7 +85,6 @@ pub(super) fn event_socket() -> Option<std::path::PathBuf> {
 
 #[cfg(unix)]
 pub async fn hyprland_request(request: &str) -> io::Result<Vec<u8>> {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let path = hyprland_instance()
         .ok_or_else(|| io::Error::other("no hyprland instance"))?
         .join(".socket.sock");

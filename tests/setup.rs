@@ -37,6 +37,7 @@ fn healthy() -> Facts {
         harnesses: vec![Harness {
             name: "Claude Code",
             hooked: true,
+            mismatched: vec![],
         }],
         dashboard: Some(("127.0.0.1:8788".parse().unwrap(), true)),
         unsupported_desktop: None,
@@ -145,10 +146,12 @@ fn should_warn_only_for_the_harness_that_has_no_hooks() {
             Harness {
                 name: "Claude Code",
                 hooked: true,
+                mismatched: vec![],
             },
             Harness {
                 name: "Codex",
                 hooked: false,
+                mismatched: vec![],
             },
         ],
         ..healthy()
@@ -210,9 +213,9 @@ fn should_warn_for_each_harness_when_its_config_dir_has_no_hooks() {
     }
     assert_eq!(
         hook_report(&home),
-        "warn hooks     Claude Code has no Switchboard hooks\n\
-         warn hooks     Codex has no Switchboard hooks\n\
-         warn hooks     Pi has no Switchboard hooks\n"
+        "warn hooks     Claude Code is missing Switchboard hooks\n\
+         warn hooks     Codex is missing Switchboard hooks\n\
+         warn hooks     Pi is missing Switchboard hooks\n"
     );
 }
 
@@ -238,6 +241,74 @@ fn should_report_hooks_installed_when_each_harness_has_its_marker() {
     );
 }
 
+fn hook_config(entries: &[(&str, &str)]) -> String {
+    let hooks: serde_json::Map<String, serde_json::Value> = entries
+        .iter()
+        .map(|(native, command)| {
+            let entry = serde_json::json!([{"hooks": [{"command": command}]}]);
+            ((*native).to_owned(), entry)
+        })
+        .collect();
+    serde_json::json!({ "hooks": hooks }).to_string()
+}
+
+#[test]
+fn should_warn_when_a_hook_sends_an_event_that_loses_background_tasks() {
+    let home = home("mismatched");
+    let config = hook_config(&[
+        ("Stop", "switchboard-hook claude RunEnd"),
+        (
+            "PostToolUse",
+            "sh ~/run-if-present ~/.local/bin/switchboard-hook claude AttentionClear",
+        ),
+    ]);
+    write(&home, ".claude/settings.json", &config);
+    assert_eq!(
+        hook_report(&home),
+        "warn hooks     Claude Code PostToolUse hook sends AttentionClear; change it to ToolEnd\n"
+    );
+}
+
+#[test]
+fn should_accept_native_names_other_programs_and_quoted_paths_when_checking_hooks() {
+    let home = home("native-names");
+    let config = hook_config(&[
+        ("PreToolUse", "switchboard-hook claude PreToolUse"),
+        (
+            "PostToolUse",
+            r#""C:\a b\switchboard-hook.exe" claude ToolEnd"#,
+        ),
+        ("PermissionDenied", "other-hook claude AttentionClear"),
+        ("StopFailure", "switchboard-hook"),
+    ]);
+    write(&home, ".claude/settings.json", &config);
+    assert_eq!(
+        hook_report(&home),
+        "ok   hooks     Claude Code hooks installed\n"
+    );
+}
+
+#[test]
+fn should_accept_the_example_hooks_when_checking_for_mismatched_events() {
+    let home = home("examples");
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
+    for (example, path) in [
+        ("claude-hooks.json", ".claude/settings.json"),
+        ("codex-hooks.json", ".codex/hooks.json"),
+    ] {
+        write(
+            &home,
+            path,
+            &fs::read_to_string(examples.join(example)).unwrap(),
+        );
+    }
+    assert_eq!(
+        hook_report(&home),
+        "ok   hooks     Claude Code hooks installed\n\
+         ok   hooks     Codex hooks installed\n"
+    );
+}
+
 #[test]
 fn should_warn_when_the_hook_file_exists_but_lacks_the_marker() {
     let home = home("unmarked");
@@ -251,14 +322,17 @@ fn should_warn_when_the_hook_file_exists_but_lacks_the_marker() {
             Harness {
                 name: "Claude Code",
                 hooked: false,
+                mismatched: vec![],
             },
             Harness {
                 name: "Codex",
                 hooked: false,
+                mismatched: vec![],
             },
             Harness {
                 name: "Pi",
                 hooked: false,
+                mismatched: vec![],
             },
         ]
     );
@@ -273,7 +347,7 @@ fn should_report_only_the_harnesses_whose_config_dir_exists() {
     assert_eq!(
         hook_report(&home),
         "ok   hooks     Codex hooks installed\n\
-         warn hooks     Pi has no Switchboard hooks\n"
+         warn hooks     Pi is missing Switchboard hooks\n"
     );
 }
 

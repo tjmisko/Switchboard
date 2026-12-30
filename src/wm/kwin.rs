@@ -3,7 +3,9 @@
 use super::{Window, session::session_var};
 use serde_json::{Value, json};
 use std::{
+    hash::{Hash, Hasher},
     io,
+    os::unix::fs::PermissionsExt,
     path::PathBuf,
     process::Stdio,
     sync::{
@@ -34,7 +36,6 @@ pub fn kde_session() -> bool {
 }
 
 pub(super) fn kwin_available() -> bool {
-    use std::os::unix::fs::PermissionsExt;
     let found = std::env::var_os("PATH").is_some_and(|paths| {
         std::env::split_paths(&paths).any(|dir| {
             std::fs::metadata(dir.join("busctl"))
@@ -214,7 +215,6 @@ impl Drop for Loaded {
 
 // One name per daemon instance, so a restart replaces its own leftover and no other.
 fn watch_plugin() -> String {
-    use std::hash::{Hash, Hasher};
     let mut hasher = std::hash::DefaultHasher::new();
     crate::config::runtime_dir().hash(&mut hasher);
     format!("switchboard-watch-{:016x}", hasher.finish())

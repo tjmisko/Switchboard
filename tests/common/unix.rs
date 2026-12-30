@@ -3,6 +3,7 @@
 use super::scratch;
 use std::{
     io::{BufRead, BufReader},
+    os::unix::process::CommandExt,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::atomic::{AtomicU32, Ordering},
@@ -162,7 +163,6 @@ pub struct Foreign {
 }
 
 pub fn foreign_process() -> Option<Foreign> {
-    use std::os::unix::process::CommandExt;
     let own = rustix::process::getuid().as_raw();
     if own == 0 {
         let child = Command::new("sleep").arg("60").uid(1).spawn().unwrap();

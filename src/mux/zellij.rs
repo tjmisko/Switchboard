@@ -3,6 +3,7 @@
 use crate::{
     mux::ss::{SockState, UnixSocket},
     route::WindowHint,
+    sys,
     sys::Stat,
     terminal::{OnFailure, Pane, PaneHandle, Spec, Terminal, command},
 };
@@ -207,7 +208,6 @@ async fn focused_panes(session: &str) -> io::Result<Vec<u32>> {
 }
 
 fn processes() -> (Vec<ZellijProc>, std::sync::Arc<[Stat]>) {
-    use crate::sys;
     let stats = sys::recent(sys::RECENT);
     let procs = stats
         .iter()

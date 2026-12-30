@@ -839,7 +839,6 @@ fn remote_bound(link: &Link, pane: federation::PaneId) -> Option<RemoteKey> {
 }
 
 pub async fn client(path: &Path, command: &str) -> io::Result<String> {
-    use tokio::io::AsyncReadExt;
     let (mut reader, mut writer) = crate::ipc::command_client(path).await?.into_split();
     writer.write_all(format!("{command}\n").as_bytes()).await?;
     let mut response = String::new();

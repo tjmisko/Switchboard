@@ -2,7 +2,11 @@
 //! user variable to the pane's tty. Also holds the focus token the WezTerm integration checks.
 
 use crate::{model::agents::AgentKey, model::live::LiveView, process::ProcessKey};
-use std::{collections::HashSet, io::Write, sync::Arc};
+use std::{
+    collections::HashSet,
+    io::Write,
+    sync::{Arc, Mutex},
+};
 use tokio::sync::watch;
 
 const MAX_VALUE: usize = 512;
@@ -84,7 +88,6 @@ pub fn user_var(value: &str) -> Option<Vec<u8>> {
 
 /// Secret in `runtime_dir/focus-token` (0600) that a raise request must carry.
 pub fn focus_token() -> std::io::Result<String> {
-    use std::sync::Mutex;
     static TOKEN: Mutex<Option<String>> = Mutex::new(None);
     let mut held = TOKEN.lock().unwrap_or_else(|e| e.into_inner());
     let path = crate::config::runtime_dir().join("focus-token");

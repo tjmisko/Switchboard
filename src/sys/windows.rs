@@ -15,9 +15,12 @@ use std::{
     fs::File,
     io,
     os::windows::ffi::OsStrExt,
+    os::windows::fs::OpenOptionsExt,
+    os::windows::io::{AsRawHandle, FromRawHandle},
     path::{Path, PathBuf},
     ptr::{null, null_mut},
 };
+use tokio::signal::windows;
 use windows_sys::Wdk::System::Threading::{
     NtQueryInformationProcess, ProcessBasicInformation, ProcessCommandLineInformation,
 };
@@ -640,7 +643,6 @@ pub fn private_dirs_create(dir: &Path) -> io::Result<()> {
 
 /// Create a new file private to this user; fails if `path` exists.
 pub fn private_file(path: &Path) -> io::Result<File> {
-    use std::os::windows::io::FromRawHandle;
     let descriptor = OwnerOnly::new(false)?;
     let handle = unsafe {
         CreateFileW(
@@ -674,7 +676,6 @@ pub fn open_own_tty(_path: &Path) -> io::Result<File> {
 
 /// The file's identity on its volume: the file index. 0 when it cannot be read.
 pub fn file_identity(path: &Path, _meta: &std::fs::Metadata) -> u64 {
-    use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
     // No access is needed to read the index; the flag lets a directory open.
     let opened = std::fs::OpenOptions::new()
         .access_mode(0)
@@ -790,7 +791,6 @@ pub fn exec(command: &mut std::process::Command) -> io::Error {
 
 /// Resolves on Ctrl+C, Ctrl+Break, a closed console, logoff or shutdown.
 pub async fn shutdown_signal() {
-    use tokio::signal::windows;
     let (Ok(mut ctrl_break), Ok(mut close), Ok(mut logoff), Ok(mut shutdown)) = (
         windows::ctrl_break(),
         windows::ctrl_close(),

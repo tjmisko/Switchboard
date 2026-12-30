@@ -104,6 +104,8 @@ mod macos {
         path::PathBuf,
         time::{Duration, Instant},
     };
+    #[cfg(target_os = "macos")]
+    use tokio::io::AsyncBufReadExt;
 
     const DIRS: &[&str] = &["/opt/homebrew/bin", "/usr/local/bin"];
     const DETECT_FOR: Duration = Duration::from_secs(1);
@@ -190,7 +192,6 @@ mod macos {
         tokio::process::Child,
         tokio::io::Lines<tokio::io::BufReader<tokio::process::ChildStdout>>,
     )> {
-        use tokio::io::AsyncBufReadExt;
         let bin = binary().ok_or_else(|| io::Error::other("aerospace not found"))?;
         let mut child = tokio::process::Command::new(bin)
             .args([

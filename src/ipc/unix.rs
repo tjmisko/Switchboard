@@ -1,7 +1,15 @@
 //! Unix domain sockets: datagram sockets for hooks and events, a stream socket
 //! for commands. Each socket file is mode 0600 inside the 0700 runtime directory.
 
-use std::{io, path::Path, time::Duration};
+#[cfg(all(feature = "attention", target_os = "linux"))]
+use rustix::net::{RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, recvmsg};
+#[cfg(all(feature = "attention", target_os = "linux"))]
+use std::io::IoSliceMut;
+#[cfg(all(feature = "attention", target_os = "linux"))]
+use std::mem::MaybeUninit;
+use std::{io, os::unix::fs::PermissionsExt, path::Path, time::Duration};
+#[cfg(all(feature = "attention", target_os = "linux"))]
+use tokio::io::Interest;
 
 /// An unbound datagram socket that can send any record. macOS limits a
 /// datagram to the sender's send buffer, 2 KiB by default.
@@ -69,7 +77,6 @@ pub fn datagram_pair() -> io::Result<(DatagramSender, Datagram)> {
 
 /// Bind a datagram endpoint, replacing a stale socket file, mode 0600.
 pub fn bind_datagram(path: &Path) -> io::Result<Datagram> {
-    use std::os::unix::fs::PermissionsExt;
     remove_stale(path)?;
     let socket = tokio::net::UnixDatagram::bind(path)?;
     // Best effort: the kernel may clamp it, and the default still works for hooks.
@@ -98,9 +105,6 @@ impl Datagram {
     /// One datagram and, where credentials are passed, the sender's pid.
     #[cfg(all(feature = "attention", target_os = "linux"))]
     pub async fn recv_with_sender(&self, bytes: &mut [u8]) -> io::Result<(usize, Option<i32>)> {
-        use rustix::net::{RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, recvmsg};
-        use std::{io::IoSliceMut, mem::MaybeUninit};
-        use tokio::io::Interest;
         let socket = &self.0;
         loop {
             socket.readable().await?;
@@ -136,7 +140,6 @@ pub struct CommandListener(tokio::net::UnixListener);
 
 /// Bind the commands endpoint, replacing a stale socket file, mode 0600.
 pub fn bind_commands(path: &Path) -> io::Result<CommandListener> {
-    use std::os::unix::fs::PermissionsExt;
     remove_stale(path)?;
     let listener = tokio::net::UnixListener::bind(path)?;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
@@ -182,7 +185,6 @@ pub type LiveWriter = tokio::net::unix::OwnedWriteHalf;
 /// Bind the live endpoint. A socket file a running daemon still answers on is
 /// refused with `AddrInUse`; a dead one is replaced.
 pub fn bind_live(path: &Path) -> io::Result<LiveListener> {
-    use std::os::unix::fs::PermissionsExt;
     match std::os::unix::net::UnixStream::connect(path) {
         Ok(_) => {
             return Err(io::Error::new(

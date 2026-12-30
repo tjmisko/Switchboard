@@ -2,6 +2,7 @@
 
 use crate::model::{events::Focus, live::LiveView};
 use std::{path::PathBuf, sync::Arc, time::Duration};
+use tokio::io::AsyncWriteExt;
 use tokio::sync::watch;
 
 static WRITTEN: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
@@ -79,7 +80,6 @@ pub async fn serve(listener: crate::local::LocalListener, lines: watch::Receiver
 
 // A slow subscriber skips to the latest line; publishing never waits on one.
 async fn subscriber(mut out: crate::local::Writer, mut lines: watch::Receiver<Arc<str>>) {
-    use tokio::io::AsyncWriteExt;
     loop {
         let line = lines.borrow_and_update().clone();
         if !line.is_empty() {

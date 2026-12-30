@@ -3,6 +3,10 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
+#[cfg(target_os = "macos")]
+use switchboard::nav::focus::Confirm;
+#[cfg(target_os = "macos")]
+use switchboard::wm::Wm;
 use switchboard::{
     nav::focus::{app_level_with, exact_window_with},
     route::{Route, join},
@@ -103,7 +107,6 @@ async fn should_activate_the_pane_and_window_together_when_the_strategy_is_exact
 #[cfg(target_os = "macos")]
 #[test]
 fn should_poll_the_route_when_the_strategy_is_app_level() {
-    use switchboard::{nav::focus::Confirm, wm::Wm};
     assert_eq!(
         Wm::Accessibility.focus_strategy().confirm(),
         Confirm::PollRoute

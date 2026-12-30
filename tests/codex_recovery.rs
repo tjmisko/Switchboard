@@ -2,7 +2,17 @@
 #![cfg_attr(not(target_os = "linux"), allow(unused_imports, dead_code))]
 mod common;
 
+#[cfg(target_os = "linux")]
+use futures_util::{SinkExt, StreamExt};
 use serde_json::json;
+#[cfg(target_os = "linux")]
+use std::io::BufRead;
+#[cfg(target_os = "linux")]
+use std::process::{Command, Stdio};
+#[cfg(target_os = "linux")]
+use std::sync::Arc;
+#[cfg(target_os = "linux")]
+use std::time::Duration;
 #[cfg(feature = "history")]
 use switchboard::journal;
 use switchboard::model::status::Status;
@@ -14,6 +24,10 @@ use switchboard::{
     process::ProcessKey,
     wire,
 };
+#[cfg(target_os = "linux")]
+use tokio::sync::{mpsc, watch};
+#[cfg(target_os = "linux")]
+use tokio_tungstenite::tungstenite::Message;
 
 fn key(pid: i32) -> ProcessKey {
     ProcessKey {
@@ -337,16 +351,6 @@ enum Mode {
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn websocket_transport_resolves_real_socket_owners_and_handles_switches_and_reconnects() {
-    use futures_util::{SinkExt, StreamExt};
-    use std::{
-        io::BufRead,
-        process::{Command, Stdio},
-        sync::Arc,
-        time::Duration,
-    };
-    use tokio::sync::{mpsc, watch};
-    use tokio_tungstenite::tungstenite::Message;
-
     let mut env = common::env::lock();
     let mut listener = Listener(
         Command::new("python3")

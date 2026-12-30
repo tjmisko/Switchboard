@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 use switchboard::{
     Harness,
-    federation::*,
+    federation::{transition_log as log, *},
     model::events::{Focus, Place},
     model::live::Target,
     process::ProcessKey,
@@ -1028,7 +1028,6 @@ fn status(up: bool, reason: Option<&str>) -> switchboard::federation::HostStatus
 
 #[test]
 fn should_log_only_when_the_reason_changes_across_repeated_failures() {
-    use switchboard::federation::transition_log as log;
     let first = log(&status(false, None), &status(false, Some("bad key")));
     assert_eq!(
         first.as_deref(),

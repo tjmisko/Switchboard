@@ -5,6 +5,8 @@
 //! - Directory changes are watched through inotify.
 
 use super::{ProcState, Stat};
+use procfs::process::FDTarget;
+use rustix::fs::inotify;
 use rustix::process::{Pid, PidfdFlags};
 use std::collections::{HashMap, HashSet};
 use std::io;
@@ -171,7 +173,6 @@ pub fn watch_exit(pid: i32, starttime: u64) -> Option<ExitWatch> {
 
 /// Inodes of the sockets a process holds open.
 pub fn socket_inodes(pid: i32) -> HashSet<u64> {
-    use procfs::process::FDTarget;
     let Ok(process) = procfs::process::Process::new(pid) else {
         return HashSet::new();
     };
@@ -240,7 +241,6 @@ pub struct DirWatch {
 }
 
 pub fn watch_dirs(dirs: &[&Path], names: Vec<Vec<u8>>) -> io::Result<DirWatch> {
-    use rustix::fs::inotify;
     let notify = inotify::init(inotify::CreateFlags::NONBLOCK | inotify::CreateFlags::CLOEXEC)?;
     for path in dirs.iter().filter(|path| path.is_dir()) {
         inotify::add_watch(

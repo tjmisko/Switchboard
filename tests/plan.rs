@@ -2,10 +2,13 @@
 mod common;
 
 use serde_json::json;
+use std::time::Duration;
 use switchboard::plan::{
     Sample, Spend, attribute, claude_samples, codex_samples, feed_samples, last_rate_limits,
     latest, newest_rollouts, poll, read_feed,
 };
+#[cfg(feature = "dashboard")]
+use switchboard::plan::{backoff, limited};
 
 const RESET: &str = "2026-11-25T04:00:00.296013+00:00";
 const RESET_MS: i64 = 1_795_579_200_296;
@@ -295,8 +298,6 @@ fn should_treat_a_reset_time_that_wobbles_by_under_an_hour_as_the_same_window() 
 #[cfg(feature = "dashboard")]
 #[test]
 fn should_read_a_429_and_its_retry_after_from_the_status_line() {
-    use std::time::Duration;
-    use switchboard::plan::limited;
     let stderr = "curl: (22) The requested URL returned error: 429\nstatus 429 1800\n";
     assert_eq!(limited(stderr), Some(Some(Duration::from_secs(1800))));
     assert_eq!(limited("status 429 \n"), Some(None));
@@ -307,8 +308,6 @@ fn should_read_a_429_and_its_retry_after_from_the_status_line() {
 #[cfg(feature = "dashboard")]
 #[test]
 fn should_double_the_wait_after_a_429_within_five_minutes_and_six_hours() {
-    use std::time::Duration;
-    use switchboard::plan::backoff;
     let min = Duration::from_secs(5 * 60);
     assert_eq!(backoff(min, None), min * 2);
     assert_eq!(
@@ -406,7 +405,6 @@ fn should_warn_when_the_feed_yields_no_windows() {
 
 #[tokio::test]
 async fn should_not_poll_the_provider_when_a_plan_file_is_configured() {
-    use std::time::Duration;
     let root = common::scratch(format!("switchboard-plan-source-{}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
     std::fs::write(

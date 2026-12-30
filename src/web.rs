@@ -1,7 +1,10 @@
 //! HTTP server for the dashboard files and JSON API.
 
 use crate::{
+    history::query,
     model::ingest::Query,
+    model::status::Tone,
+    present,
     pricing::Catalog,
     view::{self, Window},
 };
@@ -280,7 +283,6 @@ async fn connection(
 }
 
 fn board(written: &str) -> String {
-    use crate::{model::status::Tone, present};
     let feed =
         present::Feed::from_json(&serde_json::from_str(written).unwrap_or(serde_json::Value::Null));
     let cells = present::cells(&feed, &present::Projects::load(), now_ms());
@@ -435,7 +437,6 @@ pub fn whoami_response(
     qs: &str,
     lookup: &dyn Fn(Option<i32>) -> Result<serde_json::Value, i32>,
 ) -> (u16, serde_json::Value) {
-    use crate::history::query;
     let bad = |message: &str| (400, query::error_as(query::V1, message));
     let mut pid = None;
     for pair in qs.split('&').filter(|pair| !pair.is_empty()) {
@@ -465,7 +466,6 @@ pub fn whoami_response(
 }
 
 pub fn query_response(db: &std::path::Path, target: &str) -> Option<(u16, serde_json::Value)> {
-    use crate::history::query;
     let rest = target.strip_prefix("/api/query/")?;
     let (route, qs) = rest.split_once('?').unwrap_or((rest, ""));
     if route == "whoami" {

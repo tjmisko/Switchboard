@@ -2,7 +2,7 @@ use switchboard::model::location::Location;
 use switchboard::model::status::Status;
 use switchboard::{
     Harness, Switchboard,
-    model::events::{Action, Event, EventKind, Hook},
+    model::events::{Action, ChildObservation, Event, EventKind, Hook},
     model::spans::Spans,
     process::{Process, ProcessKey},
 };
@@ -129,7 +129,6 @@ fn parallel_calls_and_same_millisecond_close() {
 
 #[test]
 fn inferred_child_expiry_keeps_observed_attention() {
-    use switchboard::model::events::ChildObservation;
     let mut spans = Spans::default();
     spans.observe(ChildObservation {
         key: ProcessKey {
@@ -495,7 +494,6 @@ fn should_still_reject_a_tool_event_under_a_foreign_id() {
 
 #[test]
 fn should_delegate_while_a_blocking_child_runs() {
-    use switchboard::model::events::ChildObservation;
     let child = |id: &str, blocking: bool, end: Option<i64>| ChildObservation {
         key: ProcessKey {
             pid: 42,

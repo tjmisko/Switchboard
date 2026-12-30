@@ -2,6 +2,8 @@ mod common;
 use common::imports::{imports, rust_files};
 use std::fs;
 use std::path::{Path, PathBuf};
+use switchboard::Harness;
+use switchboard::adapter::hook_aliases;
 
 const PROVIDERS: [&str; 4] = ["claude", "codex", "pi", "opencode"];
 
@@ -253,7 +255,6 @@ fn should_find_no_native_hook_name_when_scanning_the_shared_hook_parser() {
 
 #[test]
 fn should_list_every_aliased_name_as_native_when_a_provider_adds_an_alias() {
-    use switchboard::{Harness, adapter::hook_aliases};
     for harness in [
         Harness::Claude,
         Harness::Codex,

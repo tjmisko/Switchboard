@@ -1,9 +1,10 @@
 use serde_json::{Value, json};
 use switchboard::model::status::Status;
 use switchboard::{
-    feed,
-    model::live::LiveView,
-    present::{self, Cell, Feed, Projects},
+    Harness, feed,
+    model::live::{LiveView, Target},
+    present::{self, Cell, Feed, Projects, task_title},
+    process::ProcessKey,
     utils,
 };
 
@@ -135,7 +136,6 @@ fn should_strip_control_characters_when_watching_hostile_titles() {
 
 #[test]
 fn should_title_case_task_and_drop_project_prefix_when_naming_sessions() {
-    use switchboard::present::task_title;
     assert_eq!(task_title("widgets-1f", &["Widgets"]), "1f");
     assert_eq!(
         task_title("switchboard-fix-focus", &["switchboard"]),
@@ -207,7 +207,6 @@ fn should_show_suspended_instead_of_the_status_name_when_watching_a_suspended_ro
 
 #[test]
 fn should_publish_a_boolean_suspended_flag_on_every_target_when_the_view_is_serialized() {
-    use switchboard::{Harness, model::live::Target, process::ProcessKey};
     let target = |pid, suspended| Target {
         key: ProcessKey {
             pid,

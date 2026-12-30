@@ -2,7 +2,13 @@
 mod common;
 
 use rusqlite::Connection;
+#[cfg(feature = "attention")]
+use switchboard::history::Edge;
 use switchboard::history::open;
+#[cfg(feature = "attention")]
+use switchboard::model::events::WindowContext;
+#[cfg(feature = "attention")]
+use switchboard::settled::Settled;
 
 const TABLES: [&str; 3] = ["window_edges", "input_edges", "reader_edges"];
 
@@ -43,9 +49,6 @@ fn should_create_the_edge_tables_when_an_older_database_is_opened_with_the_featu
 #[cfg(feature = "attention")]
 #[test]
 fn should_store_each_attention_edge_once_when_it_is_written_twice() {
-    use switchboard::history::Edge;
-    use switchboard::model::events::WindowContext;
-    use switchboard::settled::Settled;
     let mut conn = open(&common::temp("operator-tables-write").join("history.sqlite")).unwrap();
     let edges = vec![
         (
@@ -177,8 +180,6 @@ fn should_not_create_the_edge_tables_when_the_attention_feature_is_off() {
 #[cfg(feature = "attention")]
 #[test]
 fn should_read_reader_edges_for_a_window_with_the_attach_held_at_its_start() {
-    use switchboard::history::Edge;
-    use switchboard::settled::Settled;
     let path = common::temp("operator-tables-reader-read").join("history.sqlite");
     let mut conn = open(&path).unwrap();
     let attach = |pid: i32, session: &str| Edge::ReaderAttach {

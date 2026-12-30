@@ -6,6 +6,8 @@ use switchboard::{
     harness::Harness,
     hook::{self, emit::Ancestor},
     model::events::{Action, EventKind},
+    model::spans::Spans,
+    pricing::Route,
     process::ProcessKey,
 };
 
@@ -199,7 +201,6 @@ fn hooks_of(
 
 #[test]
 fn should_clear_a_permission_red_when_the_call_fails() {
-    use switchboard::model::spans::Spans;
     let payload =
         json!({"session_id":"s", "tool_name":"Bash", "tool_use_id":"c1", "is_interrupt":false});
     let hooks = hooks_of(parse_all(&payload, "PostToolUseFailure", None, 30));
@@ -221,7 +222,6 @@ fn should_clear_a_permission_red_when_the_call_fails() {
 
 #[test]
 fn should_end_the_run_when_a_tool_is_interrupted() {
-    use switchboard::model::spans::Spans;
     let pre = json!({"session_id":"s", "tool_name":"Bash", "tool_use_id":"c1"});
     let fail =
         json!({"session_id":"s", "tool_name":"Bash", "tool_use_id":"c1", "is_interrupt":true});
@@ -424,7 +424,6 @@ impl Rig {
     }
 
     fn run_with(&self, name: &str, payload: &str, extra: &[(&str, &str)]) -> std::process::Output {
-        use std::io::Write;
         let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_switchboard-hook"))
             .args([name, "RunStart"])
             .env_clear()
@@ -534,7 +533,6 @@ fn should_route_a_claude_session_as_metered_when_the_hook_sees_a_backend_flag() 
         };
         switchboard::pricing::route(&[], &session, &report)
     };
-    use switchboard::pricing::Route;
     assert_eq!(route(&[("CLAUDE_CODE_USE_BEDROCK", "1")]), Route::Metered);
     assert_eq!(route(&[("CLAUDE_CODE_USE_VERTEX", "1")]), Route::Metered);
     assert_eq!(route(&[]), Route::Plan);
@@ -686,7 +684,6 @@ fn shell() -> serde_json::Value {
 }
 
 fn stopped_with(tasks: serde_json::Value, wakes: bool) -> switchboard::model::spans::Spans {
-    use switchboard::model::spans::Spans;
     let mut spans = Spans::new(wakes);
     let start = parsed(json!({"session_id":"s"}), "RunStart").unwrap();
     spans.apply(&start, 1000);
@@ -944,7 +941,6 @@ fn should_list_a_cron_as_a_timer_when_stop_carries_session_crons() {
 
 #[test]
 fn should_show_scheduled_when_a_cron_is_scheduled_and_idle_when_the_list_is_empty() {
-    use switchboard::model::spans::Spans;
     let mut spans = Spans::new(true);
     let start = parsed(json!({"session_id":"s"}), "RunStart").unwrap();
     spans.apply(&start, 1000);

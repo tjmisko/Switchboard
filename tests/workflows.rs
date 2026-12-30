@@ -7,6 +7,7 @@ use std::{
 use switchboard::model::status::Status;
 use switchboard::{
     Harness, Process, Switchboard,
+    claude::scan::run_activity,
     model::events::{Action, ChildObservation, Event, EventKind, Hook},
     model::live::{LiveView, Target},
     scan::Scanner,
@@ -500,7 +501,6 @@ fn should_request_a_run_backfill_when_the_probe_reports_the_run_terminal() {
 
 #[test]
 fn should_restamp_quiet_run_once_a_minute_when_scanned_often() {
-    use switchboard::claude::scan::run_activity;
     let real = 1_000_000;
     assert_eq!(run_activity(real, None, real + 30_000), real);
     assert_eq!(run_activity(real, None, real + 90_000), real + 90_000);
@@ -516,7 +516,6 @@ fn should_restamp_quiet_run_once_a_minute_when_scanned_often() {
 
 #[test]
 fn should_stop_restamping_run_when_quiet_past_the_stall_cap() {
-    use switchboard::claude::scan::run_activity;
     let real = 1_000_000;
     let late = real + 30 * 60_000 + 1;
     assert_eq!(run_activity(real, Some(late - 30_000), late), late - 30_000);
@@ -525,7 +524,6 @@ fn should_stop_restamping_run_when_quiet_past_the_stall_cap() {
 
 #[test]
 fn should_prefer_real_activity_when_transcripts_advance_past_the_heartbeat() {
-    use switchboard::claude::scan::run_activity;
     assert_eq!(
         run_activity(2_000_000, Some(1_500_000), 2_010_000),
         2_000_000

@@ -2,7 +2,9 @@
 
 use super::{OnFailure, Pane, PaneHandle, Spec, Terminal};
 use crate::route::WindowHint;
-use std::time::Duration;
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 pub(crate) const FOOT: Spec = Spec {
     name: "foot",
@@ -83,11 +85,6 @@ pub fn scan_pty_owner(proc_root: &std::path::Path, pid: i32) -> PtyScan {
 }
 
 pub(super) fn cached_scan(pid: i32) -> PtyScan {
-    use std::{
-        collections::HashMap,
-        sync::{Mutex, OnceLock},
-        time::Instant,
-    };
     static CACHE: OnceLock<Mutex<HashMap<i32, (Instant, PtyScan)>>> = OnceLock::new();
     let cache = CACHE.get_or_init(Default::default);
     let mut cache = cache.lock().unwrap_or_else(|e| e.into_inner());

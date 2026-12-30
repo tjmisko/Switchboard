@@ -1,5 +1,8 @@
 use serde_json::json;
+use std::cell::RefCell;
 use std::time::{Duration, Instant};
+#[cfg(target_os = "linux")]
+use switchboard::wm::Wm;
 use switchboard::{
     nav::{Confirmations, Pending, multi_window},
     route::WindowHint,
@@ -216,7 +219,6 @@ fn should_confirm_a_window_focus_when_the_focused_window_has_no_marker() {
 
 #[test]
 fn should_still_focus_when_the_raise_fails_after_the_app_activated() {
-    use std::cell::RefCell;
     let calls = RefCell::new(Vec::new());
     let raise_fails = |pid: i32, marker: &str| {
         calls.borrow_mut().push(format!("raise {pid} {marker}"));
@@ -256,7 +258,6 @@ fn session_parent(pid: i32) -> Option<i32> {
 
 #[test]
 fn should_activate_the_terminal_app_when_a_session_has_no_route() {
-    use std::cell::RefCell;
     let tried = RefCell::new(Vec::new());
     let activate = |pid: i32| {
         tried.borrow_mut().push(pid);
@@ -275,7 +276,6 @@ fn should_activate_the_terminal_app_when_a_session_has_no_route() {
 
 #[test]
 fn should_fail_without_activating_launchd_when_no_ancestor_is_an_app() {
-    use std::cell::RefCell;
     let tried = RefCell::new(Vec::new());
     let activate = |pid: i32| {
         tried.borrow_mut().push(pid);
@@ -301,7 +301,6 @@ fn should_stop_when_the_parent_chain_loops() {
 #[cfg(target_os = "linux")]
 #[test]
 fn should_not_be_app_level_when_the_wm_is_a_linux_desktop() {
-    use switchboard::wm::Wm;
     assert!(
         ![Wm::Hyprland, Wm::I3, Wm::X11]
             .iter()

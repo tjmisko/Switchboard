@@ -5,6 +5,7 @@ use crate::route::{Route, WindowHint};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::io;
+use std::path::{Path, PathBuf};
 
 pub(crate) const SPEC: Spec = Spec {
     name: "wezterm",
@@ -239,7 +240,6 @@ pub async fn gui_focused_pane(
 }
 
 pub fn wezterm_socket_dir() -> Option<std::path::PathBuf> {
-    use std::path::{Path, PathBuf};
     std::env::var_os("WEZTERM_UNIX_SOCKET")
         .map(PathBuf::from)
         .and_then(|p| p.parent().map(Path::to_path_buf))

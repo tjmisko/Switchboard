@@ -1,4 +1,4 @@
-use switchboard::model::bursts::{Call, Entry, Mark, Segment, segment};
+use switchboard::model::bursts::{Call, Entry, Mark, Segment, keep_from, segment};
 
 const MIN: i64 = 60_000;
 
@@ -403,7 +403,6 @@ fn should_not_wait_on_a_background_task_when_its_call_was_not_counted_as_bash() 
 
 #[test]
 fn should_keep_only_the_current_burst_when_earlier_bursts_have_closed() {
-    use switchboard::model::bursts::keep_from;
     let entries = vec![
         at(0, Mark::Inbound),
         at(5, Mark::TurnEnd),
@@ -417,7 +416,6 @@ fn should_keep_only_the_current_burst_when_earlier_bursts_have_closed() {
 
 #[test]
 fn should_keep_the_burst_of_a_pending_background_task_when_its_notification_has_not_arrived() {
-    use switchboard::model::bursts::keep_from;
     let entries = vec![
         at(0, Mark::Inbound),
         at(1, bash("a")),
@@ -431,7 +429,6 @@ fn should_keep_the_burst_of_a_pending_background_task_when_its_notification_has_
 
 #[test]
 fn should_keep_the_burst_of_a_pending_call_when_its_result_has_not_arrived() {
-    use switchboard::model::bursts::keep_from;
     let entries = vec![
         at(0, Mark::Inbound),
         at(1, bash("a")),
@@ -444,7 +441,6 @@ fn should_keep_the_burst_of_a_pending_call_when_its_result_has_not_arrived() {
 
 #[test]
 fn should_release_everything_before_the_newest_burst_when_a_pending_task_completes() {
-    use switchboard::model::bursts::keep_from;
     let entries = vec![
         at(0, Mark::Inbound),
         at(1, bash("a")),
@@ -458,7 +454,6 @@ fn should_release_everything_before_the_newest_burst_when_a_pending_task_complet
 
 #[test]
 fn should_return_none_when_there_are_no_entries_or_only_idle_activity() {
-    use switchboard::model::bursts::keep_from;
     assert_eq!(keep_from(&[], 0), None);
     assert_eq!(keep_from(&[at(1, Mark::Activity)], 5 * MIN), None);
 }
