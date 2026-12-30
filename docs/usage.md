@@ -40,17 +40,23 @@ treated as unknown, and so is the time before the first edge.
 switchboard setup --check
 ```
 
-It prints one line per check and exits 1 if any failed:
+It prints one line per check, tagged `ok`, `warn` or `FAIL`:
 
-| Check | Warnings & Failures |
+| Check | `warn` | `FAIL` |
+|---|---|---|
+| `daemon` | | not running, running more than once, or not answering |
+| `version` | this binary is not an installed release | the running daemon is not the installed release |
+| `launchd` (macOS) | | another LaunchAgent starts Switchboard |
+| `path` | another `switchboard` binary is on `PATH` | |
+| `hooks` | an agent has no Switchboard hooks, or a hook sends the wrong event | |
+| `access` (macOS) | Accessibility is not granted | |
+| `dashboard` | | the dashboard address does not answer |
+| `desktop` (Linux) | focus is not supported on this desktop, or needs a missing extension | |
+
+| Exit code | Meaning |
 |---|---|
-| `daemon` | none is running, more than one is, or it does not answer |
-| `version` | the running daemon is not the installed release |
-| `launchd` | a LaunchAgent other than the installer's starts Switchboard (macOS) |
-| `path` | another `switchboard` binary is on `PATH` |
-| `hooks` | Claude Code, Codex or Pi is installed without Switchboard hooks, or a hook sends an outdated event name |
-| `access` | the Accessibility grant is missing (macOS) |
-| `dashboard` | the dashboard address does not answer |
+| 0 | no check failed; there may be warnings |
+| 1 | a check failed, or the checks could not run |
 
 `switchboard setup --dashboard-url` prints the dashboard address, or nothing
 when HTTP is off.
