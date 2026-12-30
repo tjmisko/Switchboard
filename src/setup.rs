@@ -53,6 +53,14 @@ pub struct Health {
 pub struct Harness {
     pub name: &'static str,
     pub hooked: bool,
+    pub outdated: Vec<OutdatedHook>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct OutdatedHook {
+    pub native: String,
+    pub sends: String,
+    pub expected: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -86,7 +94,7 @@ pub fn evaluate(facts: &Facts) -> Vec<Finding> {
     }
     out.extend(agent_findings(&facts.agents));
     out.push(path_finding(&facts.shadows));
-    out.extend(facts.harnesses.iter().map(hook_finding));
+    out.extend(facts.harnesses.iter().flat_map(hook_findings));
     if let Some(finding) = accessibility_finding(facts.health.as_ref()) {
         out.push(finding);
     }
@@ -191,19 +199,35 @@ fn path_finding(shadows: &[PathBuf]) -> Finding {
     )
 }
 
-fn hook_finding(harness: &Harness) -> Finding {
-    if harness.hooked {
-        return finding(
+fn hook_findings(harness: &Harness) -> Vec<Finding> {
+    if !harness.hooked {
+        return vec![finding(
+            "hooks",
+            Level::Warn,
+            format!("{} has no Switchboard hooks", harness.name),
+        )];
+    }
+    if harness.outdated.is_empty() {
+        return vec![finding(
             "hooks",
             Level::Ok,
             format!("{} hooks installed", harness.name),
-        );
+        )];
     }
-    finding(
-        "hooks",
-        Level::Warn,
-        format!("{} has no Switchboard hooks", harness.name),
-    )
+    harness
+        .outdated
+        .iter()
+        .map(|hook| {
+            finding(
+                "hooks",
+                Level::Warn,
+                format!(
+                    "{} {} hook sends {}; change it to {}",
+                    harness.name, hook.native, hook.sends, hook.expected
+                ),
+            )
+        })
+        .collect()
 }
 
 fn accessibility_finding(health: Option<&Health>) -> Option<Finding> {
@@ -479,13 +503,63 @@ fn shadows(exe: &Path, path: std::ffi::OsString) -> Vec<PathBuf> {
 pub fn harnesses(home: &Path) -> Vec<Harness> {
     crate::harness::Harness::ALL
         .into_iter()
-        .filter_map(|harness| harness.rules().setup)
-        .filter(|setup| home.join(setup.config_dir).is_dir())
-        .map(|setup| Harness {
+        .filter_map(|harness| Some((harness, harness.rules().setup?)))
+        .filter(|(_, setup)| home.join(setup.config_dir).is_dir())
+        .map(|(harness, setup)| Harness {
             name: setup.label,
             hooked: hooked(home, setup.hook),
+            outdated: outdated_hooks(harness, home, setup.hook),
         })
         .collect()
+}
+
+fn outdated_hooks(
+    harness: crate::harness::Harness,
+    home: &Path,
+    marker: HookMarker,
+) -> Vec<OutdatedHook> {
+    let HookMarker::Contains(path, needle) = marker else {
+        return Vec::new();
+    };
+    let config: Value = std::fs::read_to_string(home.join(path))
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default();
+    let mut out = Vec::new();
+    for (native, expected) in crate::adapter::hook_aliases(harness) {
+        let commands = config["hooks"][*native]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|entry| entry["hooks"].as_array())
+            .flatten()
+            .filter_map(|hook| hook["command"].as_str());
+        for command in commands {
+            let Some(sends) = hook_event(command, needle) else {
+                continue;
+            };
+            if crate::adapter::neutral_event(harness, sends) == *expected {
+                continue;
+            }
+            out.push(OutdatedHook {
+                native: (*native).to_owned(),
+                sends: sends.to_owned(),
+                expected: (*expected).to_owned(),
+            });
+        }
+    }
+    out
+}
+
+// The event in `.../switchboard-hook HARNESS EVENT`.
+fn hook_event<'a>(command: &'a str, program: &str) -> Option<&'a str> {
+    let (_, arguments) = command.rsplit_once(program)?;
+    let mut words = arguments
+        .trim_start_matches(".exe")
+        .trim_start_matches(['"', '\''])
+        .split_whitespace();
+    words.next()?;
+    words.next()
 }
 
 fn answers(address: SocketAddr) -> bool {

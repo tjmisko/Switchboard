@@ -48,7 +48,7 @@ It prints one line per check and exits 1 if any failed:
 | `version` | the running daemon is not the installed release |
 | `launchd` | a LaunchAgent other than the installer's starts Switchboard (macOS) |
 | `path` | another `switchboard` binary is on `PATH` |
-| `hooks` | Claude Code, Codex or Pi is installed without Switchboard hooks |
+| `hooks` | Claude Code, Codex or Pi is installed without Switchboard hooks, or a hook sends an outdated event name |
 | `access` | the Accessibility grant is missing (macOS) |
 | `dashboard` | the dashboard address does not answer |
 
