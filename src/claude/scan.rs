@@ -435,6 +435,7 @@ impl Scanner {
             }
             let mut fresh = Vec::new();
             let mut fresh_details = Vec::new();
+            let mut tasks = Vec::new();
             for value in self.read_new(root.key, &transcript, first, &mut tracked) {
                 if let Some(title) = ai_title(&value, session) {
                     self.remember_title(root.key, title);
@@ -444,7 +445,7 @@ impl Scanner {
                     out.push(event);
                 }
                 out.extend(tool_results(&value, root.key, session, "", at));
-                out.extend(task_events(
+                tasks.extend(task_events(
                     &value,
                     root.key,
                     session,
@@ -476,6 +477,13 @@ impl Scanner {
                 out.extend(self.resegment(&data, fresh, fresh_details, &writer, at));
                 for value in &values {
                     out.extend(tool_results(value, root.key, session, &id, at));
+                    tasks.extend(task_events(
+                        value,
+                        root.key,
+                        session,
+                        at,
+                        self.claude.task_calls.entry(root.key).or_default(),
+                    ));
                     if let Some(event) = usage(value, root.key, session, Some(&id), at) {
                         out.push(event);
                     }
@@ -556,12 +564,22 @@ impl Scanner {
                     }
                     for value in values {
                         out.extend(tool_results(&value, root.key, session, &id, at));
+                        tasks.extend(task_events(
+                            &value,
+                            root.key,
+                            session,
+                            at,
+                            self.claude.task_calls.entry(root.key).or_default(),
+                        ));
                         if let Some(event) = usage(&value, root.key, session, Some(&id), at) {
                             out.push(event);
                         }
                     }
                 }
             }
+            // A subagent's shell starts in its own transcript and can end in the main one.
+            tasks.sort_by_key(|event| event.at);
+            out.extend(tasks);
             if first
                 && let Some(key) = root.key.process()
                 && self.wants_full_backfill(session, &transcript, &session_dir)

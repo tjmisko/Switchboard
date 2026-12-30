@@ -8,6 +8,7 @@ use switchboard::{
     model::agents::AgentKey,
     model::events::{Action, Event, EventKind, Hook, TaskDeclared},
     model::live::LiveView,
+    model::status::Status,
     model::tasks::{EndReason, TaskId, TaskKind},
     process::ProcessKey,
     scan::Scanner,
@@ -393,6 +394,167 @@ fn should_emit_task_started_from_scan_when_a_background_result_line_is_appended_
         .find(|a| a.process().is_some_and(|p| p.pid == 42))
         .unwrap();
     assert!(agent.spans.tasks.task(&harness("bnew")).is_some());
+}
+
+fn append(path: &std::path::Path, row: &Value) {
+    use std::io::Write;
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .unwrap();
+    file.write_all(format!("{row}\n").as_bytes()).unwrap();
+}
+
+fn board_status(board: &Switchboard) -> Status {
+    board.agents().next().unwrap().spans.status()
+}
+
+struct SubagentShell {
+    root: std::path::PathBuf,
+    transcript: std::path::PathBuf,
+    board: Switchboard,
+    scanner: Scanner,
+}
+
+impl SubagentShell {
+    fn new(name: &str) -> Self {
+        common::default_config();
+        let root = common::scratch(format!(
+            "switchboard-subagent-shell-{name}-{}",
+            std::process::id()
+        ));
+        let project = root.join("-tmp-project");
+        std::fs::create_dir_all(project.join("session/subagents")).unwrap();
+        let transcript = project.join("session.jsonl");
+        std::fs::write(&transcript, "").unwrap();
+        let p = process();
+        let key = p.process_key();
+        let mut board = Switchboard::new();
+        board.apply(Event {
+            at: AT - 20_000,
+            kind: EventKind::ProcessDetect(p),
+        });
+        for (event, at) in [("RunStart", AT - 10_000), ("RunEnd", AT - 5_000)] {
+            let payload = json!({"session_id": "session"});
+            for event in
+                switchboard::adapter::hook_events(Harness::Claude, &payload, event, Some(key), at)
+            {
+                board.apply(event);
+            }
+        }
+        let mut shell = Self {
+            root,
+            transcript,
+            board,
+            scanner: Scanner::default(),
+        };
+        shell.scan();
+        assert_eq!(board_status(&shell.board), Status::Idle);
+        shell
+    }
+
+    // The subagent moves a shell to the background, then ends its own turn.
+    fn start(&self) {
+        self.start_in(&self.subagents());
+    }
+
+    fn subagents(&self) -> std::path::PathBuf {
+        self.root.join("-tmp-project/session/subagents")
+    }
+
+    fn start_in(&self, dir: &std::path::Path) {
+        let path = dir.join("agent-a1.jsonl");
+        for row in [
+            json!({"type": "assistant", "timestamp": T, "message": {"stop_reason": "tool_use", "content": [
+                {"type": "tool_use", "id": "toolu_b", "name": "Bash", "input": {"command": "cargo test"}}]}}),
+            json!({"type": "user", "timestamp": T, "toolUseResult": {"backgroundTaskId": "bsub"},
+                "message": {"content": [{"type": "tool_result", "tool_use_id": "toolu_b", "content": "x"}]}}),
+            json!({"type": "assistant", "timestamp": "2026-11-17T10:00:01.000Z",
+                "message": {"stop_reason": "end_turn", "content": [{"type": "text", "text": "Waiting."}]}}),
+        ] {
+            append(&path, &row);
+        }
+    }
+
+    // The notification that the shell finished lands in the main transcript.
+    fn finish(&self) {
+        append(
+            &self.transcript,
+            &json!({"type": "queue-operation", "operation": "enqueue", "timestamp": "2026-11-17T10:00:30.000Z",
+                "content": "<task-notification><task-id>bsub</task-id></task-notification>"}),
+        );
+    }
+
+    fn scan(&mut self) {
+        let view = LiveView::new(&self.board, 1, 2);
+        for event in self.scanner.scan(&self.root, &view.targets, NOW) {
+            self.board.apply(event);
+        }
+    }
+
+    fn tick(&mut self, at: i64) {
+        self.board.apply(Event {
+            at,
+            kind: EventKind::Tick,
+        });
+    }
+}
+
+#[test]
+fn should_stay_waiting_when_a_quiet_subagent_waits_on_its_own_background_shell() {
+    let mut shell = SubagentShell::new("waits");
+    shell.start();
+    shell.scan();
+    shell.tick(AT + 10 * 60_000);
+    assert_eq!(board_status(&shell.board), Status::Waiting);
+    let agent = shell.board.agents().next().unwrap();
+    let task = agent.spans.tasks.task(&harness("bsub")).unwrap();
+    assert_eq!(task.command.as_deref(), Some("cargo test"));
+    shell.finish();
+    shell.scan();
+    assert_eq!(board_status(&shell.board), Status::Idle);
+}
+
+#[test]
+fn should_stay_waiting_when_a_workflow_agent_waits_on_a_shell_past_the_stall_cap() {
+    let mut shell = SubagentShell::new("workflow");
+    let run = shell.subagents().join("workflows/wf_run");
+    std::fs::create_dir_all(&run).unwrap();
+    std::fs::write(run.join("journal.jsonl"), "").unwrap();
+    shell.start_in(&run);
+    let written = std::time::UNIX_EPOCH + std::time::Duration::from_millis(AT as u64);
+    for name in ["journal.jsonl", "agent-a1.jsonl"] {
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .open(run.join(name))
+            .unwrap();
+        file.set_modified(written).unwrap();
+    }
+    let view = LiveView::new(&shell.board, 1, 2);
+    for event in shell.scanner.workflows(&shell.root, &view.targets, NOW) {
+        shell.board.apply(event);
+    }
+    assert_eq!(board_status(&shell.board), Status::Delegating);
+    shell.scan();
+    shell.tick(AT + 31 * 60_000);
+    assert_eq!(board_status(&shell.board), Status::Waiting);
+    shell.finish();
+    shell.scan();
+    assert_eq!(board_status(&shell.board), Status::Idle);
+}
+
+#[test]
+fn should_not_leave_a_subagent_shell_open_when_one_scan_reads_its_start_and_end() {
+    let mut shell = SubagentShell::new("one-scan");
+    shell.start();
+    shell.finish();
+    shell.scan();
+    shell.tick(AT + 10 * 60_000);
+    let agent = shell.board.agents().next().unwrap();
+    let task = agent.spans.tasks.task(&harness("bsub")).unwrap();
+    assert_eq!(task.end, Some((AT + 30_000, EndReason::Exited)));
+    assert_eq!(board_status(&shell.board), Status::Idle);
 }
 
 fn declared_by_hook_and_scan(
