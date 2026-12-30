@@ -915,7 +915,7 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
         12 => {
             let key = r.key()?;
             let since = i64::from_le_bytes(r.take()?);
-            let status = crate::model::status::Status::from_u8(r.byte()?);
+            let status = Status::from_u8(r.byte()?);
             let user_input = match r.byte()? {
                 0 => false,
                 1 => true,

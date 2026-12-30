@@ -615,10 +615,7 @@ fn should_release_a_burst_when_its_pending_call_is_not_bash() {
         at(100, Mark::Inbound),
         at(101, Mark::TurnEnd),
     ];
-    assert_eq!(
-        switchboard::model::bursts::keep_from(&entries, 200 * MIN),
-        Some(100 * MIN)
-    );
+    assert_eq!(keep_from(&entries, 200 * MIN), Some(100 * MIN));
 }
 
 #[test]
@@ -629,10 +626,7 @@ fn should_release_a_burst_when_its_bash_call_never_returned_within_an_hour() {
         at(100, Mark::Inbound),
         at(101, Mark::TurnEnd),
     ];
-    assert_eq!(
-        switchboard::model::bursts::keep_from(&entries, 200 * MIN),
-        Some(100 * MIN)
-    );
+    assert_eq!(keep_from(&entries, 200 * MIN), Some(100 * MIN));
 }
 
 #[test]

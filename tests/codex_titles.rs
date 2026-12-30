@@ -222,7 +222,7 @@ fn should_not_transfer_an_answer_edge_across_session_or_process_lifetimes() {
     if let EventKind::BlockSighting(t) = &mut sample.kind {
         t.session = "new".into();
         let held = t.key.process().unwrap();
-        t.key = switchboard::model::agents::AgentKey::Process(switchboard::process::ProcessKey {
+        t.key = switchboard::model::agents::AgentKey::Process(ProcessKey {
             starttime: 2,
             ..held
         });

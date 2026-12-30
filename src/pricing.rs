@@ -305,7 +305,7 @@ pub fn file(source: &str) -> Option<&Path> {
     (!matches!(source, "" | "off") && !source.contains("://")).then(|| Path::new(source))
 }
 
-pub fn cache_path() -> std::path::PathBuf {
+pub fn cache_path() -> PathBuf {
     match file(&source()) {
         Some(path) => path.to_owned(),
         None => crate::config::state_dir().join("openrouter-models.json"),

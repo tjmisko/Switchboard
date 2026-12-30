@@ -77,7 +77,7 @@ pub async fn follow_aerospace_events<R, F>(
     active: &tokio::sync::watch::Sender<Option<String>>,
 ) where
     R: tokio::io::AsyncBufRead + Unpin,
-    F: std::future::Future<Output = Option<String>>,
+    F: Future<Output = Option<String>>,
 {
     while let Ok(Some(_)) = lines.next_line().await {
         let address = active_address().await;

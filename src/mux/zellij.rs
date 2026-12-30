@@ -235,7 +235,7 @@ pub async fn panes() -> io::Result<Vec<Pane>> {
     }
     let table = crate::mux::ss::table().await?;
     let sessions =
-        tokio::task::spawn_blocking(move || sessions(&procs, &stats, crate::sys::environ, &table))
+        tokio::task::spawn_blocking(move || sessions(&procs, &stats, sys::environ, &table))
             .await
             .map_err(io::Error::other)?;
     Ok(session_panes(routable(sessions)).await)

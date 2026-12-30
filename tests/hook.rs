@@ -51,14 +51,9 @@ fn parse_all(
 fn whitelist_provider_payload_and_keep_call_ownership() {
     let payload = json!({"session_id":"test", "agent_id":"child", "tool_name":"AskUserQuestion", "tool_use_id":"call",
         "prompt":"PRIVATE PROMPT", "tool_input":{"secret":"PRIVATE INPUT"}, "tool_response":"PRIVATE RESPONSE"});
-    let record = switchboard::adapter::hook_events(
-        switchboard::Harness::Claude,
-        &payload,
-        "PreToolUse",
-        None,
-        10,
-    )
-    .remove(0);
+    let record =
+        switchboard::adapter::hook_events(Harness::Claude, &payload, "PreToolUse", None, 10)
+            .remove(0);
     let bytes = switchboard::wire::encode(&record).unwrap();
     assert!(!String::from_utf8_lossy(&bytes).contains("PRIVATE"));
     let EventKind::Hook(h) = record.kind else {
@@ -431,14 +426,14 @@ impl Rig {
     }
 
     fn run_with(&self, name: &str, payload: &str, extra: &[(&str, &str)]) -> std::process::Output {
-        let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_switchboard-hook"))
+        let mut child = Command::new(env!("CARGO_BIN_EXE_switchboard-hook"))
             .args([name, "RunStart"])
             .env_clear()
             .envs(self.env())
             .envs(extra.iter().copied())
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
             .spawn()
             .unwrap();
         child
@@ -638,7 +633,7 @@ fn should_clear_the_child_call_when_auto_mode_denies_it() {
 
 #[test]
 fn should_clear_nothing_when_a_denial_has_no_call_id() {
-    let mut spans = switchboard::model::spans::Spans::default();
+    let mut spans = Spans::default();
     let raise = parsed(
         json!({"session_id":"s", "agent_id":"child", "tool_name":"Bash", "tool_use_id":"call"}),
         "AttentionRaise",
@@ -690,7 +685,7 @@ fn shell() -> serde_json::Value {
     json!([{"id":"bgrbeekgn", "type":"shell", "status":"running", "description":"cargo test", "command":"PRIVATE COMMAND"}])
 }
 
-fn stopped_with(tasks: serde_json::Value, wakes: bool) -> switchboard::model::spans::Spans {
+fn stopped_with(tasks: serde_json::Value, wakes: bool) -> Spans {
     let mut spans = Spans::new(wakes);
     let start = parsed(json!({"session_id":"s"}), "RunStart").unwrap();
     spans.apply(&start, 1000);

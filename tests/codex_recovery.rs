@@ -494,11 +494,10 @@ async fn websocket_transport_resolves_real_socket_owners_and_handles_switches_an
         );
         let mut reused = target.clone();
         let held = reused.key.process().unwrap();
-        reused.key =
-            switchboard::model::agents::AgentKey::Process(switchboard::process::ProcessKey {
-                starttime: held.starttime + 1,
-                ..held
-            });
+        reused.key = switchboard::model::agents::AgentKey::Process(ProcessKey {
+            starttime: held.starttime + 1,
+            ..held
+        });
         assert!(
             recovery::owner(format!("127.0.0.1:{port}").parse().unwrap(), &[reused])
                 .unwrap()

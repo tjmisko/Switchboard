@@ -153,7 +153,7 @@ pub fn tty_from_info(result: &Value, resolve: impl Fn(&str) -> Option<i32>) -> O
         return tty.starts_with("/dev/pts/").then(|| resolve(tty)).flatten();
     }
     let pid = i32::try_from(info["shell_pid"].as_u64()?).ok()?;
-    let stat = crate::sys::stat(pid).ok()??;
+    let stat = sys::stat(pid).ok()??;
     (stat.tty != 0).then_some(stat.tty)
 }
 
@@ -243,7 +243,7 @@ fn processes() -> Vec<HerdrProc> {
 }
 
 pub fn running() -> bool {
-    crate::sys::recent(crate::sys::RECENT)
+    sys::recent(sys::RECENT)
         .iter()
         .any(|stat| stat.comm == "herdr")
 }

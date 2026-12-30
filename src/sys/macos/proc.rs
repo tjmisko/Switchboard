@@ -47,7 +47,7 @@ impl Integer for i64 {}
 impl Integer for u32 {}
 
 fn field<T: Integer>(record: &[u8], offset: usize) -> T {
-    assert!(offset + std::mem::size_of::<T>() <= record.len());
+    assert!(offset + size_of::<T>() <= record.len());
     // SAFETY: the assert keeps the read inside `record` and the read is unaligned; every caller reads an
     // integer type, for which any bytes are valid.
     unsafe { record.as_ptr().add(offset).cast::<T>().read_unaligned() }
@@ -164,7 +164,7 @@ pub fn processes() -> Vec<Stat> {
 pub fn cwd(pid: i32) -> Option<PathBuf> {
     // SAFETY: `proc_vnodepathinfo` is plain C data, for which all-zero bytes are valid.
     let mut info = unsafe { std::mem::zeroed::<libc::proc_vnodepathinfo>() };
-    let size = std::mem::size_of::<libc::proc_vnodepathinfo>() as c_int;
+    let size = size_of::<libc::proc_vnodepathinfo>() as c_int;
     // SAFETY: `info` is writable for `size` bytes, the size passed.
     let read = unsafe {
         libc::proc_pidinfo(
@@ -191,7 +191,7 @@ fn arg_max() -> usize {
     *ARGMAX.get_or_init(|| {
         let mut mib = [libc::CTL_KERN, libc::KERN_ARGMAX];
         let mut value = 0 as c_int;
-        let mut len = std::mem::size_of_val(&value);
+        let mut len = size_of_val(&value);
         // SAFETY: `mib` holds the 2 ints passed and `value` is writable for `len` bytes.
         let result = unsafe {
             libc::sysctl(
@@ -382,7 +382,7 @@ fn socket_listens(info: &[u8]) -> bool {
 }
 
 fn fd_list(pid: i32) -> Vec<libc::proc_fdinfo> {
-    let entry = std::mem::size_of::<libc::proc_fdinfo>();
+    let entry = size_of::<libc::proc_fdinfo>();
     // SAFETY: a null buffer with size 0 only asks for the size needed.
     let needed =
         unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDLISTFDS, 0, std::ptr::null_mut(), 0) };

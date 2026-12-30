@@ -302,7 +302,7 @@ fn task_done(text: &str) -> Option<&str> {
     Some(id).filter(|id| safe_id(id))
 }
 
-pub fn entries(value: &Value) -> Vec<crate::model::bursts::Entry> {
+pub fn entries(value: &Value) -> Vec<Entry> {
     let Some(at) = epoch(&value["timestamp"]) else {
         return Vec::new();
     };

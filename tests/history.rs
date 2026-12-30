@@ -27,7 +27,7 @@ fn child(session: &str, id: &str, label: &str, start: i64, end: i64) -> Closed {
         start,
         end,
         suspect: false,
-        kind: switchboard::model::events::ChildKind::Plain,
+        kind: ChildKind::Plain,
     }
 }
 
@@ -321,7 +321,7 @@ fn should_fall_back_to_the_local_day_when_only_day_is_given() {
 #[test]
 fn should_record_a_tz_changes_row_when_the_local_offset_changes_and_none_when_it_does_not() {
     let conn = history::open(&db_path("tz-rows")).unwrap();
-    let count = |conn: &rusqlite::Connection| -> i64 {
+    let count = |conn: &Connection| -> i64 {
         conn.query_row("SELECT count(*) FROM tz_changes", [], |row| row.get(0))
             .unwrap()
     };

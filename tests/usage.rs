@@ -74,10 +74,7 @@ fn should_keep_the_latest_revision_of_a_message_s_usage_when_it_is_reported_seve
     history::write_usage(&mut conn, &[(20, first.clone())]).unwrap();
     history::write_usage(&mut conn, &[(21, first.clone())]).unwrap();
     let held = first.key.process().unwrap();
-    first.key = switchboard::model::agents::AgentKey::Process(switchboard::process::ProcessKey {
-        pid: 43,
-        ..held
-    });
+    first.key = switchboard::model::agents::AgentKey::Process(ProcessKey { pid: 43, ..held });
     first.tokens[1] = 5;
     history::write_usage(&mut conn, &[(22, first.clone())]).unwrap();
     first.tokens[1] = 3;
@@ -108,7 +105,7 @@ fn should_keep_cost_and_large_counts_when_usage_round_trips_through_sqlite() {
     let (_, mut conn) = store("roundtrip");
     let mut full = report("s", "m", 10, 2);
     let held = full.key.process().unwrap();
-    full.key = switchboard::model::agents::AgentKey::Process(switchboard::process::ProcessKey {
+    full.key = switchboard::model::agents::AgentKey::Process(ProcessKey {
         boot: u128::MAX - 1,
         starttime: u64::from(u32::MAX) * 4,
         ..held
@@ -150,7 +147,7 @@ async fn should_not_grow_the_log_or_the_board_when_usage_events_arrive() {
         views,
         query_inbox,
         Default::default(),
-        switchboard::history::History::detached(history),
+        history::History::detached(history),
         Default::default(),
     ));
     for i in 0..3 {

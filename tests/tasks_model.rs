@@ -255,7 +255,7 @@ fn should_keep_a_source_service_open_when_a_snapshot_omits_it() {
             name: "dev".into(),
             session: Some("s".into()),
             agent_pid: None,
-            role: switchboard::model::tasks::Role::Service,
+            role: Role::Service,
             command: Some("npm run dev".into()),
             start: 1_100,
             port: Some(5173),

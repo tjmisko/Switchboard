@@ -88,7 +88,7 @@ pub async fn desktop_changed<F>(
     every: std::time::Duration,
 ) -> String
 where
-    F: std::future::Future<Output = Option<Wm>>,
+    F: Future<Output = Option<Wm>>,
 {
     let mut seen = None;
     let mut times = 0;

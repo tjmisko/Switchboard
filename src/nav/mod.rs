@@ -191,7 +191,7 @@ pub struct PaneState {
 
 #[derive(Default)]
 pub struct PaneFocus {
-    last: std::collections::HashMap<(i64, u64), u64>,
+    last: HashMap<(i64, u64), u64>,
 }
 
 impl PaneFocus {
@@ -572,7 +572,7 @@ impl Confirmations {
     }
 }
 
-type Work = std::pin::Pin<Box<dyn std::future::Future<Output = io::Result<u128>> + Send>>;
+type Work = std::pin::Pin<Box<dyn Future<Output = io::Result<u128>> + Send>>;
 
 struct Request {
     text: String,
@@ -767,7 +767,7 @@ async fn watch_routes(
     loop {
         let sampled_at = chrono::Utc::now().timestamp_millis();
         let wm = *desktop.borrow();
-        let refresh_start = std::time::Instant::now();
+        let refresh_start = Instant::now();
         let refreshed = refresh(wm).await;
         crate::counters::add(&crate::counters::ROUTE_REFRESHES, 1);
         crate::counters::since(&crate::counters::ROUTE_REFRESH_US, refresh_start);

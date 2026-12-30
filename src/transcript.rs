@@ -311,8 +311,8 @@ pub fn raw_lines(path: &Path, from: u64, mut each: impl FnMut(Value)) -> u64 {
 
 pub fn tool_calls(
     segments: &crate::model::bursts::Segments,
-    details: &std::collections::HashMap<String, CallDetail>,
-    skip: &std::collections::HashSet<String>,
+    details: &HashMap<String, CallDetail>,
+    skip: &HashSet<String>,
     session: &str,
     writer: &str,
 ) -> Vec<crate::model::events::ToolCall> {
@@ -343,8 +343,8 @@ pub fn tool_calls(
 
 pub fn call_events(
     segments: &crate::model::bursts::Segments,
-    details: &std::collections::HashMap<String, CallDetail>,
-    skip: &std::collections::HashSet<String>,
+    details: &HashMap<String, CallDetail>,
+    skip: &HashSet<String>,
     writer: &Writer,
     now: i64,
 ) -> Vec<Event> {
@@ -423,7 +423,7 @@ pub fn segment_events(
 pub(crate) struct Segmented {
     entries: Vec<crate::model::bursts::Entry>,
     emitted: crate::model::bursts::Segments,
-    details: HashMap<String, crate::transcript::CallDetail>,
+    details: HashMap<String, CallDetail>,
     sent: HashSet<String>,
 }
 
@@ -438,7 +438,7 @@ impl Segmented {
     pub(crate) fn resegment(
         &mut self,
         fresh: Vec<crate::model::bursts::Entry>,
-        fresh_details: Vec<(String, crate::transcript::CallDetail)>,
+        fresh_details: Vec<(String, CallDetail)>,
         writer: &Writer,
         at: i64,
     ) -> Vec<Event> {
