@@ -37,7 +37,7 @@ fn healthy() -> Facts {
         harnesses: vec![Harness {
             name: "Claude Code",
             hooked: true,
-            outdated: vec![],
+            mismatched: vec![],
         }],
         dashboard: Some(("127.0.0.1:8788".parse().unwrap(), true)),
         unsupported_desktop: None,
@@ -146,12 +146,12 @@ fn should_warn_only_for_the_harness_that_has_no_hooks() {
             Harness {
                 name: "Claude Code",
                 hooked: true,
-                outdated: vec![],
+                mismatched: vec![],
             },
             Harness {
                 name: "Codex",
                 hooked: false,
-                outdated: vec![],
+                mismatched: vec![],
             },
         ],
         ..healthy()
@@ -254,7 +254,7 @@ fn hook_config(entries: &[(&str, &str)]) -> String {
 
 #[test]
 fn should_warn_when_a_hook_sends_an_event_that_loses_background_tasks() {
-    let home = home("outdated");
+    let home = home("mismatched");
     let config = hook_config(&[
         ("Stop", "switchboard-hook claude RunEnd"),
         (
@@ -289,7 +289,7 @@ fn should_accept_native_names_other_programs_and_quoted_paths_when_checking_hook
 }
 
 #[test]
-fn should_accept_the_example_hooks_when_checking_for_outdated_names() {
+fn should_accept_the_example_hooks_when_checking_for_mismatched_events() {
     let home = home("examples");
     let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
     for (example, path) in [
@@ -322,17 +322,17 @@ fn should_warn_when_the_hook_file_exists_but_lacks_the_marker() {
             Harness {
                 name: "Claude Code",
                 hooked: false,
-                outdated: vec![],
+                mismatched: vec![],
             },
             Harness {
                 name: "Codex",
                 hooked: false,
-                outdated: vec![],
+                mismatched: vec![],
             },
             Harness {
                 name: "Pi",
                 hooked: false,
-                outdated: vec![],
+                mismatched: vec![],
             },
         ]
     );

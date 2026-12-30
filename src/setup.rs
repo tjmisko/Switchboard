@@ -53,11 +53,11 @@ pub struct Health {
 pub struct Harness {
     pub name: &'static str,
     pub hooked: bool,
-    pub outdated: Vec<OutdatedHook>,
+    pub mismatched: Vec<MismatchedHook>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct OutdatedHook {
+pub struct MismatchedHook {
     pub native: String,
     pub sends: String,
     pub expected: String,
@@ -207,7 +207,7 @@ fn hook_findings(harness: &Harness) -> Vec<Finding> {
             format!("{} is missing Switchboard hooks", harness.name),
         )];
     }
-    if harness.outdated.is_empty() {
+    if harness.mismatched.is_empty() {
         return vec![finding(
             "hooks",
             Level::Ok,
@@ -215,7 +215,7 @@ fn hook_findings(harness: &Harness) -> Vec<Finding> {
         )];
     }
     harness
-        .outdated
+        .mismatched
         .iter()
         .map(|hook| {
             finding(
@@ -508,16 +508,16 @@ pub fn harnesses(home: &Path) -> Vec<Harness> {
         .map(|(harness, setup)| Harness {
             name: setup.label,
             hooked: hooked(home, setup.hook),
-            outdated: outdated_hooks(harness, home, setup.hook),
+            mismatched: mismatched_hooks(harness, home, setup.hook),
         })
         .collect()
 }
 
-fn outdated_hooks(
+fn mismatched_hooks(
     harness: crate::harness::Harness,
     home: &Path,
     marker: HookMarker,
-) -> Vec<OutdatedHook> {
+) -> Vec<MismatchedHook> {
     let HookMarker::Contains(path, needle) = marker else {
         return Vec::new();
     };
@@ -541,7 +541,7 @@ fn outdated_hooks(
             if crate::adapter::neutral_event(harness, sends) == *expected {
                 continue;
             }
-            out.push(OutdatedHook {
+            out.push(MismatchedHook {
                 native: (*native).to_owned(),
                 sends: sends.to_owned(),
                 expected: (*expected).to_owned(),
