@@ -46,13 +46,18 @@ async fn should_deliver_records_in_send_order_when_each_send_finishes_before_the
     let path = dir("sequence").join("hooks.sock");
     let socket = ipc::bind_datagram(&path).unwrap();
     let sent: Vec<Vec<u8>> = (0..300u32).map(|n| n.to_le_bytes().to_vec()).collect();
-    for record in &sent {
-        send(record, &path).unwrap();
-    }
+    // A Linux socket may queue only 10 records, so read while sending.
+    let records = sent.clone();
+    let sender = std::thread::spawn(move || {
+        for record in &records {
+            send(record, &path).unwrap();
+        }
+    });
     let mut received = Vec::new();
     for _ in &sent {
         received.push(next(&socket).await);
     }
+    sender.join().unwrap();
     assert_eq!(received, sent);
 }
 
