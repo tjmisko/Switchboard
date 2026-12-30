@@ -204,7 +204,7 @@ fn hook_findings(harness: &Harness) -> Vec<Finding> {
         return vec![finding(
             "hooks",
             Level::Warn,
-            format!("{} has no Switchboard hooks", harness.name),
+            format!("{} is missing Switchboard hooks", harness.name),
         )];
     }
     if harness.outdated.is_empty() {

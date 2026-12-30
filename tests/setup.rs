@@ -213,9 +213,9 @@ fn should_warn_for_each_harness_when_its_config_dir_has_no_hooks() {
     }
     assert_eq!(
         hook_report(&home),
-        "warn hooks     Claude Code has no Switchboard hooks\n\
-         warn hooks     Codex has no Switchboard hooks\n\
-         warn hooks     Pi has no Switchboard hooks\n"
+        "warn hooks     Claude Code is missing Switchboard hooks\n\
+         warn hooks     Codex is missing Switchboard hooks\n\
+         warn hooks     Pi is missing Switchboard hooks\n"
     );
 }
 
@@ -347,7 +347,7 @@ fn should_report_only_the_harnesses_whose_config_dir_exists() {
     assert_eq!(
         hook_report(&home),
         "ok   hooks     Codex hooks installed\n\
-         warn hooks     Pi has no Switchboard hooks\n"
+         warn hooks     Pi is missing Switchboard hooks\n"
     );
 }
 

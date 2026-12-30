@@ -42,7 +42,7 @@ switchboard setup --check
 
 It prints one line per check and exits 1 if any failed:
 
-| Check | Fails or warns when |
+| Check | Warnings & Failures |
 |---|---|
 | `daemon` | none is running, more than one is, or it does not answer |
 | `version` | the running daemon is not the installed release |
