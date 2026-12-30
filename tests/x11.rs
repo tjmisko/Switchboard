@@ -29,7 +29,7 @@ fn runtime() -> tokio::runtime::Runtime {
 
 struct Display(
     Option<std::ffi::OsString>,
-    #[allow(dead_code)] std::sync::MutexGuard<'static, ()>,
+    #[allow(dead_code, reason = "held only to keep the lock")] std::sync::MutexGuard<'static, ()>,
 );
 
 impl Display {

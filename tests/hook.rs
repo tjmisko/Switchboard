@@ -1,5 +1,12 @@
 // Helpers for the Linux-only renamed-process tests are unused elsewhere.
-#![cfg_attr(not(target_os = "linux"), allow(unused_imports, dead_code))]
+#![cfg_attr(
+    not(target_os = "linux"),
+    allow(
+        unused_imports,
+        dead_code,
+        reason = "only the Linux tests use some of these"
+    )
+)]
 use serde_json::json;
 use switchboard::model::status::Status;
 use switchboard::{

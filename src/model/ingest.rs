@@ -52,7 +52,10 @@ pub async fn run(
     .await
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the board task takes every channel it owns"
+)]
 pub async fn run_with(
     mut board: Switchboard,
     mut rx: mpsc::Receiver<Event>,

@@ -321,7 +321,10 @@ async fn clock(events: mpsc::Sender<Event>) {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "called once, at startup, with every channel the readers need"
+)]
 async fn spawn_readers(
     commands: CommandListener,
     live: &watch::Receiver<Arc<LiveView>>,

@@ -819,7 +819,10 @@ fn without_cost(mut value: Value) -> Value {
     value
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "one argument for each kind of history row"
+)]
 fn build(
     history: History,
     window: &Window,

@@ -16,7 +16,13 @@ pub mod macos;
 mod unix;
 #[cfg(windows)]
 mod windows;
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(
+    not(windows),
+    allow(
+        dead_code,
+        reason = "built everywhere to test it, but used only on Windows"
+    )
+)]
 mod winlogic;
 
 #[cfg(target_os = "linux")]
