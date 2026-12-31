@@ -1,6 +1,7 @@
 //! Parses hook payloads into events.
 
 pub mod emit;
+pub mod payload;
 
 use crate::{
     model::agents::AgentKey,
