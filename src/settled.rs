@@ -1,7 +1,7 @@
 //! The rows history stores. The board collects them in `Settled` as agents,
 //! runs and waits end.
 
-use crate::{model::agents::AgentKey, model::events::Focus};
+use crate::{model::agents::AgentKey, model::events::Focus, model::worktrees::Worktree};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct AgentRow {
@@ -71,6 +71,12 @@ pub struct ClosedWait {
     pub end: i64,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct WorktreeRow {
+    pub session: String,
+    pub worktree: Worktree,
+}
+
 #[derive(Debug, Default)]
 pub struct Settled {
     pub workflows: Vec<crate::model::workflows::Run>,
@@ -82,6 +88,7 @@ pub struct Settled {
     pub revised: Vec<(AgentKey, String, i64)>,
     pub attention: Vec<ClosedAttention>,
     pub tool_waits: Vec<ClosedWait>,
+    pub worktrees: Vec<WorktreeRow>,
     pub activity: Vec<(i64, bool)>,
     pub focus: Vec<(i64, Focus)>,
     #[cfg(feature = "attention")]
@@ -101,6 +108,7 @@ impl Settled {
             && self.revised.is_empty()
             && self.attention.is_empty()
             && self.tool_waits.is_empty()
+            && self.worktrees.is_empty()
             && self.activity.is_empty()
             && self.focus.is_empty()
             && self.attention_edges_empty()

@@ -126,7 +126,7 @@ fn should_keep_existing_rows_when_reopening_an_existing_database() {
     let version: i64 = conn
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 12);
+    assert_eq!(version, 13);
     assert_eq!(history::read(&conn, 0, 1000).unwrap().len(), 1);
 }
 
@@ -380,7 +380,7 @@ fn should_add_the_suspect_column_and_keep_rows_when_a_version_5_database_is_open
     let path = v5_path("migrate-v5");
     let conn = history::open(&path).unwrap();
     assert_eq!(suspect_columns(&conn), 1);
-    assert_eq!(version(&conn), 12);
+    assert_eq!(version(&conn), 13);
     let rows = history::read(&conn, 0, 1000).unwrap();
     assert_eq!(rows.len(), 2);
     assert!(rows.iter().all(|row| !row.suspect));
@@ -393,7 +393,7 @@ fn should_change_nothing_when_a_migrated_database_is_opened_again() {
     drop(history::open(&path).unwrap());
     let mut conn = history::open(&path).unwrap();
     assert_eq!(suspect_columns(&conn), 1);
-    assert_eq!(version(&conn), 12);
+    assert_eq!(version(&conn), 13);
     assert_eq!(history::read(&conn, 0, 1000).unwrap().len(), 2);
     history::write(
         &mut conn,
@@ -422,7 +422,7 @@ fn should_finish_the_migration_when_the_column_exists_but_the_version_is_still_5
     drop(old);
     let conn = history::open(&path).unwrap();
     assert_eq!(suspect_columns(&conn), 1);
-    assert_eq!(version(&conn), 12);
+    assert_eq!(version(&conn), 13);
 }
 
 #[test]
@@ -501,7 +501,7 @@ fn legacy(conn: &Connection, id: &str) -> Vec<bool> {
 #[test]
 fn should_mark_merged_subagent_rows_as_legacy_when_a_version_8_database_is_opened() {
     let conn = history::open(&v8_path("migrate-v8")).unwrap();
-    assert_eq!(version(&conn), 12);
+    assert_eq!(version(&conn), 13);
     assert_eq!(history::read(&conn, 0, 100_000).unwrap().len(), 3);
     assert_eq!(legacy(&conn, "kid"), [true]);
     assert_eq!(legacy(&conn, "wf_1"), [false]);
@@ -543,7 +543,7 @@ fn should_mark_workflow_rows_by_kind_when_a_version_8_database_is_opened() {
 #[test]
 fn should_add_the_kind_column_and_mark_workflow_rows_when_a_version_11_database_is_opened() {
     let conn = history::open(&v11_path("kind-v11")).unwrap();
-    assert_eq!(version(&conn), 12);
+    assert_eq!(version(&conn), 13);
     let rows = history::read(&conn, 0, 1000).unwrap();
     assert_eq!(
         kinds(&rows),
@@ -1175,7 +1175,7 @@ fn should_add_the_tool_calls_table_and_keep_rows_when_a_version_9_database_is_op
         .unwrap();
     }
     let mut conn = history::open(&path).unwrap();
-    assert_eq!(version(&conn), 12);
+    assert_eq!(version(&conn), 13);
     assert_eq!(history::read(&conn, 0, 1000).unwrap().len(), 1);
     history::write_calls(&mut conn, &[tool_call("", "a", 1, 2, "ls")]).unwrap();
     assert_eq!(stored_calls(&conn).len(), 1);

@@ -427,10 +427,10 @@ fn should_treat_a_non_numeric_argument_as_a_session_id() {
 #[test]
 fn should_refuse_a_schema_newer_than_it_understands() {
     let (conn, path) = db("query-newer");
-    conn.pragma_update(None, "user_version", 13).unwrap();
+    conn.pragma_update(None, "user_version", 14).unwrap();
     drop(conn);
     let error = query::open_read_only(&path).unwrap_err();
-    assert!(error.contains("v13") && error.contains("newer"), "{error}");
+    assert!(error.contains("v14") && error.contains("newer"), "{error}");
 }
 
 #[test]

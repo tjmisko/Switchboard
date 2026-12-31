@@ -285,7 +285,8 @@ fn session_fields(conn: &Connection, session: &str, process: &Value) -> rusqlite
     let harness = harness.or_else(|| process["harness"].as_str().map(String::from));
     let parent = parent_session.map(|s| json!({"session": s, "kind": parent_kind}));
     Ok(
-        json!({"harness": harness, "provider": provider, "model": model, "parent": parent, "cwd": process["cwd"]}),
+        json!({"harness": harness, "provider": provider, "model": model, "parent": parent, "cwd": process["cwd"],
+            "worktrees": worktrees(conn, session)?}),
     )
 }
 
@@ -308,6 +309,33 @@ fn identity(conn: &Connection, session: &str, v: u32) -> rusqlite::Result<Value>
             .extend(fields.as_object().unwrap().clone());
     }
     Ok(value)
+}
+
+fn worktrees(conn: &Connection, session: &str) -> rusqlite::Result<Vec<Value>> {
+    let stored: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'worktrees')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !stored {
+        return Ok(Vec::new());
+    }
+    let mut stmt = conn.prepare(
+        "SELECT root, repo, writer, last_written, last_read, last_mentioned FROM worktrees
+        WHERE session = ?1 ORDER BY last_written DESC, last_read DESC, last_mentioned DESC, root",
+    )?;
+    stmt.query_map([session], |row| {
+        let writer = row.get::<_, String>(2)?;
+        Ok(json!({
+            "root": row.get::<_, String>(0)?,
+            "repo": row.get::<_, String>(1)?,
+            "subagent": (!writer.is_empty()).then_some(writer),
+            "last_written": row.get::<_, Option<i64>>(3)?,
+            "last_read": row.get::<_, Option<i64>>(4)?,
+            "last_mentioned": row.get::<_, Option<i64>>(5)?,
+        }))
+    })?
+    .collect()
 }
 
 fn not_found(target: &str, v: u32) -> Value {

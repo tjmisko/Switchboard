@@ -50,8 +50,8 @@ Each worktree:
 
 `cwd` stays the directory the agent was started in. `worktrees` is empty for harnesses
 that do not report it; [hooks.md](hooks.md#worktrees) lists what each one gives.
-Worktrees survive a daemon restart while the agent runs. They are not in the history
-database, and remote rows do not have them.
+Worktrees survive a daemon restart while the agent runs, and `switchboard query session`
+lists them after it ends. Remote rows do not have them.
 
 ## Remote rows
 
