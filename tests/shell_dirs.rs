@@ -9,7 +9,8 @@ fn dirs_with(command: &str, base: Option<&str>, missing: &[&str]) -> Vec<String>
         is_dir: &|path| !missing.iter().any(|gone| path == Path::new(gone)),
     };
     let dirs: Vec<PathBuf> = shell_dirs(command, &context);
-    dirs.iter().map(|d| d.display().to_string()).collect()
+    let text = |dir: &PathBuf| dir.display().to_string().replace('\\', "/");
+    dirs.iter().map(text).collect()
 }
 
 fn dirs(command: &str) -> Vec<String> {
