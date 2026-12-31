@@ -143,9 +143,8 @@ fn should_find_nothing_when_the_worktree_is_not_there_yet() {
 
 #[test]
 fn should_take_the_nearest_repo_when_a_submodule_is_inside_another() {
-    let Repo { main, linked } = repo("submodule");
-    let source = linked.to_str().unwrap();
-    git(&main, &["submodule", "--quiet", "add", source, "sub"]);
+    let Repo { main, .. } = repo("submodule");
+    git(&main, &["submodule", "--quiet", "add", "../linked", "sub"]);
     let file = json!({"file_path":main.join("sub/a.rs")});
     let found = used(Harness::Claude, "ToolEnd", &call("Edit", &main, file));
     let own = main.join(".git/modules/sub");

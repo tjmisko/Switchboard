@@ -353,7 +353,8 @@ impl Walk<'_> {
             return None;
         }
         let path = Path::new(path);
-        let path = if path.is_absolute() {
+        // On Windows /a has a root but is not absolute.
+        let path = if path.has_root() {
             path.to_path_buf()
         } else {
             base?.join(path)

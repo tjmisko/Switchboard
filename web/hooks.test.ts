@@ -29,7 +29,9 @@ function plain(cell: string): string {
 }
 
 function docsMapping(markdown: string): Mapping {
-  const rows = markdown.split("\n").filter((line) => line.startsWith("|"));
+  // The guide mirrors the event table, which comes before the first subheading.
+  const events = markdown.split("\n## ")[0];
+  const rows = events.split("\n").filter((line) => line.startsWith("|"));
   const cells = (line: string) => line.split("|").slice(1, -1).map((cell) => cell.trim());
   const header = cells(rows[0]);
   const mapping: Mapping = {};
