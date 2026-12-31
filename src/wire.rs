@@ -7,10 +7,12 @@ use crate::{
     model::agents::AgentKey,
     model::events::{
         Action, ChildKind, ChildObservation, Descendant, Event, EventKind, Hook, TaskDeclared,
-        ToolCall, ToolWait, TreeDiff, Usage,
+        ToolCall, ToolWait, TreeDiff, Usage, WorktreesUsed,
     },
     model::tasks::{EndReason, ProcessOrigin, Role, TaskId, TaskKind},
+    model::worktrees::{Touch, Used},
     process::{Process, ProcessKey},
+    worktrees::MAX_USED,
 };
 use std::io;
 
@@ -132,6 +134,37 @@ fn nested(out: &mut Vec<u8>, tag: u8, entries: &[Vec<u8>]) -> io::Result<()> {
     field(out, tag, &joined)
 }
 
+fn worktree(used: &Used) -> io::Result<Vec<u8>> {
+    let mut out = vec![match used.touch {
+        Touch::Write => 0,
+        Touch::Read => 1,
+        Touch::Mention => 2,
+    }];
+    field(&mut out, 1, path_bytes(&used.root))?;
+    field(&mut out, 2, path_bytes(&used.repo))?;
+    Ok(out)
+}
+
+fn decode_worktree(bytes: &[u8]) -> io::Result<Used> {
+    let mut r = Reader(bytes);
+    let touch = match r.byte()? {
+        0 => Touch::Write,
+        1 => Touch::Read,
+        2 => Touch::Mention,
+        _ => return Err(invalid()),
+    };
+    let fields = r.fields()?;
+    let path = |tag: u8| {
+        let path = path_from_bytes(fields.get(&tag).ok_or_else(invalid)?);
+        path.is_absolute().then_some(path).ok_or_else(invalid)
+    };
+    Ok(Used {
+        root: path(1)?,
+        repo: path(2)?,
+        touch,
+    })
+}
+
 fn keys(out: &mut Vec<u8>, tag: u8, keys: &[ProcessKey]) -> io::Result<()> {
     let joined: Vec<u8> = keys
         .iter()
@@ -161,6 +194,7 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
         EventKind::TaskEnded { .. } => 17,
         EventKind::TaskSnapshot { .. } => 18,
         EventKind::ProcessTreeObserved(_) => 19,
+        EventKind::WorktreesUsed(_) => 25,
         #[cfg(feature = "attention")]
         EventKind::Window(_) => 20,
         #[cfg(feature = "attention")]
@@ -275,6 +309,12 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
         | EventKind::SourceTasks { .. }
         | EventKind::Provided(_) => {}
         EventKind::Activity { active } => out.push(u8::from(*active)),
+        EventKind::WorktreesUsed(w) => {
+            field(&mut out, 2, w.session.as_bytes())?;
+            field(&mut out, 3, w.writer.as_bytes())?;
+            let used: Vec<Vec<u8>> = w.used.iter().map(worktree).collect::<io::Result<_>>()?;
+            nested(&mut out, 4, &used)?;
+        }
         EventKind::ProcessSuspend { key: k, suspended } => {
             key(&mut out, AgentKey::Process(*k));
             out.push(u8::from(*suspended));
@@ -1182,6 +1222,22 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
                 id,
                 reason,
             }
+        }
+        25 => {
+            let fields = r.fields()?;
+            let writer = text(&fields, 3)?.unwrap_or_default();
+            let used = entries(fields.get(&4).ok_or_else(invalid)?)?;
+            if writer.len() > 256 || used.is_empty() || used.len() > MAX_USED {
+                return Err(invalid());
+            }
+            EventKind::WorktreesUsed(WorktreesUsed {
+                session: session(&fields)?,
+                writer,
+                used: used
+                    .into_iter()
+                    .map(decode_worktree)
+                    .collect::<io::Result<_>>()?,
+            })
         }
         18 => {
             let key = r.optional_key()?;

@@ -37,3 +37,31 @@ report column is the `event` field on `events.sock` (see `docs/reports.md`).
 Hooks installed by older releases pass native names such as `PreToolUse` or
 `PermissionResolved`. Each harness keeps an alias table that maps them to these
 names, so those installs keep working.
+
+## Worktrees
+
+`switchboard-hook` also reports the git worktrees that a tool call used. It takes the
+paths from the call, finds the nearest git root on disk, and sends only that root, its
+repo and how it was used. Commands, patches and file contents are not sent.
+
+| | Claude Code | Codex | pi | opencode | report |
+|---|---|---|---|---|---|
+| Supported | yes | yes | no | no | no |
+| Write | `ToolEnd` of `Edit`, `MultiEdit`, `Write`: `file_path`; `NotebookEdit`: `notebook_path` | `ToolEnd` of `apply_patch`: file lines in `command` | — | — | — |
+| Read | `ToolEnd` of `Read`: `file_path`; `Grep`, `Glob`: `path` | — | — | — | — |
+| Mention | `ToolStart` of `Bash`: `cd`, `pushd` and `git -C` in `command` | `ToolStart` of `Bash`: `cwd`, and the same commands in `command` | — | — | — |
+| Relative paths start at | `cwd` | `cwd` | — | — | — |
+| Subagent | `agent_id` | `agent_id` | — | — | — |
+| Not counted | failed and denied edits | failed patches, remote and review-only calls | — | — | — |
+
+- A shell command is read at `ToolStart` because Claude Code's `cwd` is the directory
+  before the command there, and the directory after it at `ToolEnd`.
+- `cd` steps are followed in order. Quotes, `~`, subshells and variables set in the
+  command or in the harness's environment are understood. Nothing is run, so a target
+  such as `$(...)` is skipped, and so are relative targets after it.
+- A `cd` target that does not exist yet is skipped.
+- A file changed by a shell command counts as a mention, not a write.
+- A home directory that is itself a git repo counts only when the call started there.
+- A submodule is a repo of its own.
+
+`docs/live.md` describes the published `worktrees` field.

@@ -35,6 +35,7 @@ fn codex(pid: i32, session: Option<&str>) -> Target {
         subagents: Vec::new(),
         waiting_on: Vec::new(),
         services: Vec::new(),
+        worktrees: Vec::new(),
         parent: None,
     }
 }

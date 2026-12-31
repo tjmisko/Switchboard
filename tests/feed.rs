@@ -62,6 +62,7 @@ fn target(key: switchboard::model::agents::AgentKey) -> Target {
         parent: None,
         waiting_on: Vec::new(),
         services: Vec::new(),
+        worktrees: Vec::new(),
     }
 }
 

@@ -160,6 +160,7 @@ mod sample {
             subagents: Vec::new(),
             waiting_on: Vec::new(),
             services: Vec::new(),
+            worktrees: Vec::new(),
             parent: None,
         }
     }

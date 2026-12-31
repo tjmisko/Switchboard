@@ -31,7 +31,9 @@ pub async fn run(
             continue;
         };
         let route = match event.kind {
-            EventKind::Hook(_) | EventKind::Activity { .. } => Route::Lossy,
+            EventKind::Hook(_) | EventKind::WorktreesUsed(_) | EventKind::Activity { .. } => {
+                Route::Lossy
+            }
             EventKind::Usage(_)
             | EventKind::ChildObserved(_)
             | EventKind::ToolWaitObserved(_)

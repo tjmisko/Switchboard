@@ -1,8 +1,13 @@
 use crate::{
-    claude, codex, harness::Harness, model::events::Event, opencode, pi, process::ProcessKey,
+    claude, codex,
+    harness::Harness,
+    model::events::{Event, EventKind, WorktreesUsed},
+    opencode, pi,
+    process::ProcessKey,
+    worktrees,
 };
 use serde_json::Value;
-use std::borrow::Cow;
+use std::{borrow::Cow, path::Path};
 
 pub fn prepare_hook(harness: Harness, payload: &mut Value) {
     if harness == Harness::Claude && payload.get("provider").is_none() {
@@ -44,14 +49,40 @@ pub fn hook_events(
     let event = neutral_event(harness, event);
     let payload = user_input(harness, payload);
     let payload = payload.as_ref();
-    match harness {
+    let mut events = match harness {
         Harness::Claude => claude::tasks::parse_all(payload, event, key, at),
         Harness::Codex | Harness::Pi | Harness::Opencode | Harness::External(_) => {
             crate::hook::parse(payload, event, key, at)
                 .into_iter()
                 .collect()
         }
+    };
+    events.extend(worktrees_used(harness, payload, event, at));
+    events
+}
+
+fn worktrees_used(harness: Harness, payload: &Value, event: &str, at: i64) -> Option<Event> {
+    let when = worktrees::when(event, payload)?;
+    let paths = match harness {
+        Harness::Claude => claude::tool_paths::tool_paths(payload, when),
+        Harness::Codex => codex::tool_paths::tool_paths(payload, when),
+        Harness::Pi | Harness::Opencode | Harness::External(_) => return None,
+    };
+    let text = |name: &str| payload.get(name).and_then(Value::as_str);
+    let session = text("session_id").filter(|id| !id.is_empty() && id.len() <= 256)?;
+    let writer = text("agent_id").unwrap_or_default();
+    let used = worktrees::used(&paths, text("cwd").map(Path::new));
+    if used.is_empty() || writer.len() > 256 {
+        return None;
     }
+    Some(Event {
+        at,
+        kind: EventKind::WorktreesUsed(WorktreesUsed {
+            session: session.to_owned(),
+            writer: writer.to_owned(),
+            used,
+        }),
+    })
 }
 
 fn user_input(harness: Harness, payload: &Value) -> Cow<'_, Value> {

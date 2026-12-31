@@ -25,6 +25,7 @@ pub mod paths;
 pub mod recovery;
 pub mod rollout;
 pub mod titles;
+pub mod tool_paths;
 
 const MAX_LINE: u64 = 1024 * 1024;
 const MAX_ID: usize = 200;

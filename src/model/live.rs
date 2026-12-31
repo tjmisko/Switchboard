@@ -4,6 +4,9 @@ use crate::model::agents::AgentKey;
 use crate::model::location::Location;
 use crate::model::status::Status;
 use crate::model::switchboard::Switchboard;
+use crate::model::worktrees::Worktree;
+
+const MAX_WORKTREES: usize = 64;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Target {
@@ -27,6 +30,7 @@ pub struct Target {
     pub parent: Option<crate::process::ProcessKey>,
     pub waiting_on: Vec<crate::model::tasks::Held>,
     pub services: Vec<crate::model::tasks::Held>,
+    pub worktrees: Vec<Worktree>,
 }
 
 impl Target {
@@ -74,6 +78,11 @@ impl LiveView {
                 parent: a.process().and_then(|p| p.parent),
                 waiting_on: a.spans.waiting_on(),
                 services: a.spans.services(),
+                worktrees: a
+                    .session
+                    .as_deref()
+                    .map(|session| board.worktrees(session))
+                    .unwrap_or_default(),
             })
             .collect();
         targets.sort_by_key(order);
@@ -114,6 +123,7 @@ impl Target {
             "workspace": self.place.map(|p| p.workspace),
             "waiting_on": self.waiting_on.iter().map(held).collect::<Vec<_>>(),
             "services": self.services.iter().map(held).collect::<Vec<_>>(),
+            "worktrees": self.worktrees.iter().take(MAX_WORKTREES).map(worktree).collect::<Vec<_>>(),
         });
         match self.key {
             AgentKey::Process(key) => {
@@ -132,6 +142,15 @@ impl Target {
         }
         row
     }
+}
+
+fn worktree(used: &Worktree) -> serde_json::Value {
+    serde_json::json!({
+        "root": used.root, "repo": used.repo,
+        "subagent": (!used.writer.is_empty()).then_some(&used.writer),
+        "last_written": used.last_written, "last_read": used.last_read,
+        "last_mentioned": used.last_mentioned,
+    })
 }
 
 fn held(held: &crate::model::tasks::Held) -> serde_json::Value {

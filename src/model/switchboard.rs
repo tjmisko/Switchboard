@@ -5,6 +5,7 @@ use crate::model::agents::AgentKey;
 use crate::model::events::{Action, Event, EventKind};
 use crate::model::location::Location;
 use crate::model::status::Status;
+use crate::model::worktrees::{Worktree, Worktrees};
 use crate::settled::{AgentRow, BindingChange, ClosedAttention, RunRow, SessionRow, Settled};
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -79,6 +80,8 @@ pub struct Switchboard {
     last_hooks: HashMap<AgentKey, i64>,
     bindings: Vec<BindingChange>,
     parents: HashMap<String, String>,
+    // By session, so a resumed session keeps them in its next process.
+    worktrees: HashMap<String, Worktrees>,
     seen: HashMap<AgentKey, i64>,
     #[cfg(feature = "attention")]
     pub operator: crate::model::operator::Operator,
@@ -130,6 +133,7 @@ impl Switchboard {
             | EventKind::Activity { .. }
             | EventKind::Focus(_)
             | EventKind::SourceTasks { .. }
+            | EventKind::WorktreesUsed(_)
             | EventKind::Provided(_) => None,
             #[cfg(feature = "attention")]
             EventKind::Window(_)
@@ -285,6 +289,14 @@ impl Switchboard {
                 }
                 changed |= agent.spans.heartbeat(&hook.writer, event.at);
                 changed | agent.spans.apply(&hook, event.at)
+            }
+            EventKind::WorktreesUsed(w) => {
+                let known = self.worktrees.entry(w.session).or_default();
+                let mut changed = false;
+                for used in &w.used {
+                    changed |= known.touch(&w.writer, used, event.at);
+                }
+                changed
             }
             EventKind::BlockSighting(sighting) => {
                 let answers = self.sighting_answers(&sighting, event.at);
@@ -1099,11 +1111,23 @@ impl Switchboard {
                 .or_else(|| self.sessions.get(session).copied())
                 .or(*key),
             EventKind::ProcessTreeObserved(diff) => Some(AgentKey::Process(diff.harness)),
+            EventKind::WorktreesUsed(w) => self.sessions.get(&w.session).copied(),
             _ => None,
         }
     }
 
+    pub fn worktrees(&self, session: &str) -> Vec<Worktree> {
+        self.worktrees
+            .get(session)
+            .map(Worktrees::ranked)
+            .unwrap_or_default()
+    }
+
     pub fn prune(&mut self, ended_before: i64) -> usize {
+        let sessions = &self.sessions;
+        self.worktrees.retain(|session, known| {
+            sessions.contains_key(session) || known.last_touched() >= ended_before
+        });
         let before = self.agents.len();
         self.agents
             .retain(|a| a.ended_at.is_none_or(|end| end >= ended_before));
