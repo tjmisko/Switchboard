@@ -736,7 +736,6 @@ dependencies = [
  "procfs",
  "rusqlite",
  "rustix",
- "serde",
  "serde_json",
  "smithay-client-toolkit",
  "tokio",
