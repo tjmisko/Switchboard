@@ -281,6 +281,17 @@ mod stored {
         if v["cwd"].is_string() {
             out += &format!("cwd       {}\n", text(&v["cwd"]));
         }
+        for worktree in v["worktrees"].as_array().into_iter().flatten() {
+            let used = ["written", "read", "mentioned"]
+                .into_iter()
+                .find(|used| worktree[format!("last_{used}")].is_i64());
+            let who = worktree["subagent"].as_str().unwrap_or("main agent");
+            out += &format!(
+                "worktree  {}  {} by {who}\n",
+                text(&worktree["root"]),
+                used.unwrap_or("used")
+            );
+        }
         let sessions = v["sessions"].as_array().map_or(0, Vec::len);
         if sessions > 1 {
             out += &format!("resumed   {sessions} sessions in this process\n");

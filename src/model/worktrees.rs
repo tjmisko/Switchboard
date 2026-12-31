@@ -1,6 +1,6 @@
 //! Git worktrees used by the agents of a session.
 
-use std::path::PathBuf;
+use std::{collections::HashSet, path::PathBuf};
 
 pub const PER_WRITER: usize = 32;
 // A repeat within this time is not a change.
@@ -50,19 +50,22 @@ impl Worktree {
 }
 
 #[derive(Debug, Default)]
-pub struct Worktrees(Vec<Worktree>);
+pub struct Worktrees {
+    known: Vec<Worktree>,
+    unsaved: HashSet<(String, PathBuf)>,
+}
 
 impl Worktrees {
     // Returns whether anything worth publishing changed.
     pub fn touch(&mut self, writer: &str, used: &Used, at: i64) -> bool {
         let newest = self
-            .0
+            .known
             .iter()
             .filter(|w| w.writer == writer)
             .max_by_key(|w| w.last_touched())
             .is_some_and(|w| w.root == used.root);
         if let Some(known) = self
-            .0
+            .known
             .iter_mut()
             .find(|w| w.writer == writer && w.root == used.root)
         {
@@ -72,6 +75,7 @@ impl Worktrees {
             }
             *slot = Some(at);
             known.repo.clone_from(&used.repo);
+            self.unsaved.insert((writer.to_owned(), used.root.clone()));
             return true;
         }
         let mut worktree = Worktree {
@@ -83,31 +87,42 @@ impl Worktrees {
             last_mentioned: None,
         };
         *worktree.slot(used.touch) = Some(at);
-        self.0.push(worktree);
-        let mine = self.0.iter().filter(|w| w.writer == writer);
+        self.unsaved.insert((writer.to_owned(), used.root.clone()));
+        self.known.push(worktree);
+        let mine = self.known.iter().filter(|w| w.writer == writer);
         if mine.count() > PER_WRITER {
             let oldest = self
-                .0
+                .known
                 .iter()
                 .enumerate()
                 .filter(|(_, w)| w.writer == writer)
                 .min_by_key(|(_, w)| w.last_touched())
                 .map(|(at, _)| at);
             if let Some(oldest) = oldest {
-                self.0.remove(oldest);
+                self.known.remove(oldest);
             }
         }
         true
     }
 
+    // Takes the worktrees that changed since the last call.
+    pub fn take_unsaved(&mut self) -> Vec<Worktree> {
+        let unsaved = std::mem::take(&mut self.unsaved);
+        let changed = |w: &&Worktree| unsaved.contains(&(w.writer.clone(), w.root.clone()));
+        if unsaved.is_empty() {
+            return Vec::new();
+        }
+        self.known.iter().filter(changed).cloned().collect()
+    }
+
     pub fn last_touched(&self) -> i64 {
-        let last = self.0.iter().map(Worktree::last_touched);
+        let last = self.known.iter().map(Worktree::last_touched);
         last.max().unwrap_or(0)
     }
 
     // Written first, then read, then mentioned; the newest first in each.
     pub fn ranked(&self) -> Vec<Worktree> {
-        let mut out = self.0.clone();
+        let mut out = self.known.clone();
         out.sort_by_key(|w| std::cmp::Reverse((w.last_written, w.last_read, w.last_mentioned)));
         out
     }

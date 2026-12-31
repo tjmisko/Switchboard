@@ -8,7 +8,7 @@ use crate::{
     journal,
     model::agents::AgentKey,
     model::events::{ChildKind, Event, Focus, ToolCall, Usage},
-    settled::{AgentRow, BindingChange, ClosedAttention, RunRow, SessionRow, Settled},
+    settled::{AgentRow, BindingChange, ClosedAttention, RunRow, SessionRow, Settled, WorktreeRow},
     stored::Stored,
 };
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
@@ -93,6 +93,16 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
         );
         CREATE INDEX IF NOT EXISTS tool_waits_start ON tool_waits (start);
         CREATE INDEX IF NOT EXISTS tool_waits_end ON tool_waits (end);
+        CREATE TABLE IF NOT EXISTS worktrees (
+            session TEXT NOT NULL,
+            writer TEXT NOT NULL,
+            root TEXT NOT NULL,
+            repo TEXT NOT NULL,
+            last_written INTEGER,
+            last_read INTEGER,
+            last_mentioned INTEGER,
+            PRIMARY KEY (session, writer, root)
+        );
         CREATE TABLE IF NOT EXISTS tool_calls (
             session TEXT NOT NULL,
             writer TEXT NOT NULL,
@@ -330,7 +340,7 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
     Ok(conn)
 }
 
-pub const SCHEMA_VERSION: i64 = 12;
+pub const SCHEMA_VERSION: i64 = 13;
 
 // Rows stored before the kind column name workflow runs only by their id.
 const LEGACY_WORKFLOW: &str = "id GLOB 'wf_*'";
@@ -897,6 +907,7 @@ pub fn write_settled(conn: &mut Connection, settled: &Settled) -> rusqlite::Resu
             ])?;
         }
         write_waits(&tx, &settled.tool_waits)?;
+        write_worktrees(&tx, &settled.worktrees)?;
         let mut edge =
             tx.prepare_cached("INSERT OR IGNORE INTO activity_edges (at, active) VALUES (?1, ?2)")?;
         for (at, active) in &settled.activity {
@@ -939,6 +950,31 @@ fn write_attention_edges(
                 .execute(params![at, pid])?,
             Edge::Activity(_) | Edge::Focus(_) => 0,
         };
+    }
+    Ok(())
+}
+
+fn write_worktrees(tx: &rusqlite::Transaction, rows: &[WorktreeRow]) -> rusqlite::Result<()> {
+    // Scalar max is null when either side is, and a replayed event must not move a time back.
+    let mut upsert = tx.prepare_cached(
+        "INSERT INTO worktrees (session, writer, root, repo, last_written, last_read, last_mentioned)
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+        ON CONFLICT (session, writer, root) DO UPDATE SET
+            repo = excluded.repo,
+            last_written = coalesce(max(last_written, excluded.last_written), last_written, excluded.last_written),
+            last_read = coalesce(max(last_read, excluded.last_read), last_read, excluded.last_read),
+            last_mentioned = coalesce(max(last_mentioned, excluded.last_mentioned), last_mentioned, excluded.last_mentioned)",
+    )?;
+    for WorktreeRow { session, worktree } in rows {
+        upsert.execute(params![
+            session,
+            worktree.writer,
+            worktree.root.to_string_lossy(),
+            worktree.repo.to_string_lossy(),
+            worktree.last_written,
+            worktree.last_read,
+            worktree.last_mentioned,
+        ])?;
     }
     Ok(())
 }
@@ -1866,6 +1902,7 @@ struct Pending {
     workers: HashMap<(String, String), crate::model::workflows::Worker>,
     children: HashMap<(String, String), Vec<Closed>>,
     waits: HashMap<(String, String, i64), crate::settled::ClosedWait>,
+    worktrees: HashMap<(String, String, PathBuf), WorktreeRow>,
     usage: HashMap<(String, String), (i64, Usage)>,
     calls: HashMap<(String, String, String), ToolCall>,
     agents: HashMap<AgentKey, AgentRow>,
@@ -1887,6 +1924,7 @@ impl Pending {
     fn is_empty(&self) -> bool {
         self.children.is_empty()
             && self.waits.is_empty()
+            && self.worktrees.is_empty()
             && self.workflows.is_empty()
             && self.workers.is_empty()
             && self.usage.is_empty()
@@ -1999,6 +2037,15 @@ impl Pending {
             self.waits
                 .insert(id, crate::settled::ClosedWait { end, ..wait });
         }
+        for row in settled.worktrees {
+            let worktree = &row.worktree;
+            let id = (
+                row.session.clone(),
+                worktree.writer.clone(),
+                worktree.root.clone(),
+            );
+            self.worktrees.insert(id, row);
+        }
         self.activity.extend(settled.activity);
         self.focus.extend(settled.focus);
         #[cfg(feature = "attention")]
@@ -2087,6 +2134,7 @@ fn flush_into(
             .collect(),
         attention: pending.attention.values().cloned().collect(),
         tool_waits: pending.waits.values().cloned().collect(),
+        worktrees: pending.worktrees.values().cloned().collect(),
         activity: pending.activity.clone(),
         focus: pending.focus.clone(),
         #[cfg(feature = "attention")]

@@ -6,7 +6,9 @@ use crate::model::events::{Action, Event, EventKind};
 use crate::model::location::Location;
 use crate::model::status::Status;
 use crate::model::worktrees::{Worktree, Worktrees};
-use crate::settled::{AgentRow, BindingChange, ClosedAttention, RunRow, SessionRow, Settled};
+use crate::settled::{
+    AgentRow, BindingChange, ClosedAttention, RunRow, SessionRow, Settled, WorktreeRow,
+};
 use std::collections::{HashMap, HashSet, VecDeque};
 
 const MAX_UNBOUND: usize = 4096;
@@ -647,6 +649,13 @@ impl Switchboard {
             }
         }
         out.bindings = std::mem::take(&mut self.bindings);
+        for (session, known) in &mut self.worktrees {
+            let rows = known.take_unsaved().into_iter();
+            out.worktrees.extend(rows.map(|worktree| WorktreeRow {
+                session: session.clone(),
+                worktree,
+            }));
+        }
         out
     }
 

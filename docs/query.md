@@ -66,6 +66,8 @@ Without `--json` the output is a plain-text summary. With it:
 {"v":2,"found":true,"session":"6f1c...",
  "harness":"claude","provider":"anthropic","model":"claude-opus-4-5",
  "parent":{"session":"a0b1...","kind":"resume"},"cwd":"/home/me/switchboard",
+ "worktrees":[{"root":"/home/me/worktrees/fix","repo":"/home/me/switchboard/.git","subagent":null,
+               "last_written":1730903500000,"last_read":null,"last_mentioned":1730903400000}],
  "sessions":[{"session":"6f1c...","first_start":1730900000000,"last_end":1730903600000}],
  "process":{"pid":1234,"starttime":5678,"boot":"<hex>","harness":"claude",
             "project":"switchboard","title":"...","observed_at":1730900000000,"ended_at":null,
@@ -95,6 +97,10 @@ millionths of a dollar, from the reported cost when present, else the cached pri
 catalog; it is null when nothing could be priced, and `cost_complete` is false when
 some messages were not. The price catalog is read from its cache file only, never
 the network.
+
+`worktrees` has the fields described in [live.md](live.md#contract-v2), in the same
+order, for every worktree the session used. It is empty for a database last written
+before schema v13.
 
 Not found is `{"v":2,"found":false,"query":"<target>"}`.
 
