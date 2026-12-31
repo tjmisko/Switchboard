@@ -163,6 +163,7 @@ struct Lines {
     listen: Option<String>,
     summarize: Option<String>,
     terminal: Option<String>,
+    picker: Option<String>,
     plan: Option<String>,
     prices: Option<String>,
     pricing: Option<String>,
@@ -336,6 +337,7 @@ fn parse_lines(text: &str) -> io::Result<Lines> {
             "listen" => &mut lines.listen,
             "summarize" => &mut lines.summarize,
             "terminal" => &mut lines.terminal,
+            "picker" => &mut lines.picker,
             "plan" => &mut lines.plan,
             "prices" => &mut lines.prices,
             "pricing" => &mut lines.pricing,
@@ -509,6 +511,22 @@ pub fn terminal() -> io::Result<Vec<String>> {
         Err(error) => return Err(error),
     };
     resolve_terminal(file.as_deref())
+}
+
+pub fn resolve_picker(file: Option<&str>) -> io::Result<Option<Vec<String>>> {
+    let lines = parse_lines(file.unwrap_or_default())?;
+    let words = lines.picker.unwrap_or_default();
+    let words: Vec<String> = words.split_whitespace().map(str::to_owned).collect();
+    Ok((!words.is_empty()).then_some(words))
+}
+
+pub fn picker() -> io::Result<Option<Vec<String>>> {
+    let file = match std::fs::read_to_string(config_path()) {
+        Ok(text) => Some(text),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
+    resolve_picker(file.as_deref())
 }
 
 pub fn resolve_plan(file: Option<&str>) -> io::Result<Option<PathBuf>> {

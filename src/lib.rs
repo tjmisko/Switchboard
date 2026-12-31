@@ -33,6 +33,7 @@ pub mod codex;
 pub mod collector;
 pub mod config;
 pub mod counters;
+pub mod exec;
 pub mod explain;
 pub mod federation;
 pub mod feed;
