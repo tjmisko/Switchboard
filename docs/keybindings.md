@@ -7,6 +7,10 @@ registers the keys itself.
 `switchboard mode attention` makes `next` and `prev` visit only the sessions that
 need you; `switchboard mode all` goes back.
 
+`switchboard exec` runs a command in the worktree of the focused session, so a key
+can open an editor or a code review there. See
+[usage.md](usage.md#running-a-command-for-a-session).
+
 Each block below is a file in `examples/`, checked by
 `tests/keybindings_test.py`.
 

@@ -39,6 +39,13 @@ The line may repeat:
 wrapper queue run    # queue run -- cargo test counts as cargo test
 ```
 
+A `picker` line names the command that `switchboard exec` asks with. It reads one
+choice per line on stdin and prints the chosen line, as `rofi -dmenu` does:
+
+```
+picker rofi -dmenu -i
+```
+
 ## Session summaries
 
 Off by default. A `summarize` line in the config file names a command, and the

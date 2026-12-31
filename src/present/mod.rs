@@ -6,7 +6,10 @@ use crate::{
     process::{self, ProcessKey},
 };
 use serde_json::Value;
-use std::{io, path::Path};
+use std::{
+    io,
+    path::{Path, PathBuf},
+};
 
 pub mod subscribe;
 #[cfg(unix)]
@@ -26,7 +29,9 @@ pub struct Row {
     pub selector: String,
     pub title: String,
     pub project: String,
+    pub session: String,
     pub cwd: String,
+    pub worktrees: Vec<Worktree>,
     pub agent: String,
     pub status: Status,
     pub suspended: bool,
@@ -63,13 +68,41 @@ fn text(row: &Value, field: &str) -> String {
     row[field].as_str().unwrap_or_default().to_owned()
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Worktree {
+    pub root: PathBuf,
+    pub repo: PathBuf,
+    pub subagent: Option<String>,
+    pub written: bool,
+    pub read: bool,
+}
+
+impl Worktree {
+    fn from_json(row: &Value) -> Worktree {
+        Worktree {
+            root: text(row, "root").into(),
+            repo: text(row, "repo").into(),
+            subagent: row["subagent"].as_str().map(str::to_owned),
+            written: row["last_written"].is_i64(),
+            read: row["last_read"].is_i64(),
+        }
+    }
+}
+
 impl Row {
     pub fn from_json(row: &Value) -> Row {
         Row {
             selector: selector_of(row),
             title: text(row, "title"),
             project: text(row, "project"),
+            session: text(row, "session"),
             cwd: text(row, "cwd"),
+            worktrees: row["worktrees"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(Worktree::from_json)
+                .collect(),
             agent: text(row, "agent"),
             status: Status::from_json(&row["status"]),
             suspended: row["suspended"] == true,

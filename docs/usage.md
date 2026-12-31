@@ -77,6 +77,61 @@ Bind the commands to keys in your compositor; [keybindings.md](keybindings.md)
 has a tested example for each. On macOS Switchboard registers the hotkeys itself;
 see [macos.md](macos.md).
 
+## Running a command for a session
+
+`switchboard exec -- COMMAND [ARG...]` runs a command in the directory of the
+focused session. Bind it to a key to open an editor, a terminal or a code review
+beside the agent. The agent keeps working.
+
+```sh
+switchboard exec -- foot nvim
+switchboard exec -- sh -c 'notify-send "$SWITCHBOARD_PROJECT"'
+```
+
+It chooses the directory from the git worktrees the session has used:
+
+| The session and its subagents | Directory |
+|---|---|
+| wrote files in one worktree | that worktree |
+| wrote files in several, or only read or mentioned others | asks with a picker |
+| used no other worktree | where the agent was started |
+
+| Option | Meaning |
+|---|---|
+| `--target SELECTOR` or `--target PID` | Use this session, not the focused one. |
+| `--choose` | Always ask. |
+| `--start-dir` | Use the directory the agent was started in. |
+| `--dir PATH` | Use this directory. |
+
+The picker lists the session's worktrees, the start directory, then the other
+worktrees of those repos. You can also type the path of a directory. It is the `picker` line in
+the config file, or the first of `fuzzel`, `rofi`, `wofi`, `bemenu` and `dmenu` that
+is installed.
+
+The command runs without a shell, so arguments arrive as written. These variables
+are set when the value is known:
+
+| Variable | Value |
+|---|---|
+| `SWITCHBOARD_WORKTREE` | Git root of the directory the command runs in |
+| `SWITCHBOARD_CWD` | Directory the agent was started in |
+| `SWITCHBOARD_PROJECT` | Project name |
+| `SWITCHBOARD_SESSION_ID`, `SWITCHBOARD_HARNESS`, `SWITCHBOARD_PID` | The session, its harness and its process |
+| `SWITCHBOARD_STATUS` | Status name, such as `working` |
+| `SWITCHBOARD_SELECTOR` | For `switchboard focus` |
+
+To use a variable in a key binding, put it inside `sh -c '...'` with single quotes.
+Without them, the shell that starts `switchboard` expands it too early.
+
+| Exit code | Meaning |
+|---|---|
+| 1 | Error, such as a session on another host |
+| 2 | Bad arguments |
+| 3 | No session is focused |
+| 4 | Nothing was chosen in the picker |
+
+Otherwise the exit code is the command's own.
+
 ## Hooks
 
 `install.sh` offers to install hooks for each agent it finds.
