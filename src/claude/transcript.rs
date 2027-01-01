@@ -89,6 +89,7 @@ fn marks(value: &Value) -> Vec<Value> {
                     continue;
                 };
                 out.push(json!(["result", id, background_task(value, block)]));
+                out.extend(stopped_task(block).map(|task| json!(["done", task])));
             }
             if !inbound.is_empty() {
                 out.push(json!(["in"]));
@@ -141,6 +142,20 @@ pub fn call_details(value: &Value) -> Vec<(String, CallDetail)> {
             Some((id, detail))
         })
         .collect()
+}
+
+fn stopped_task(block: &Value) -> Option<String> {
+    let text = block["content"]
+        .as_str()
+        .or_else(|| block["content"][0]["text"].as_str())
+        .filter(|text| text.starts_with('{'))?;
+    let result: Value = serde_json::from_str(text).ok()?;
+    let message = result["message"].as_str()?;
+    if !message.starts_with("Successfully stopped task: ") {
+        return None;
+    }
+    let id = result["task_id"].as_str().filter(|id| safe_id(id))?;
+    Some(id.to_owned())
 }
 
 fn background_task<'a>(value: &'a Value, block: &'a Value) -> Option<&'a str> {

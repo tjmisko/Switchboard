@@ -1501,6 +1501,29 @@ fn should_keep_finished_waits_when_a_background_task_is_still_running() {
 }
 
 #[test]
+fn should_end_a_wait_at_the_stop_when_the_agent_stops_its_background_task() {
+    let rest = [
+        (
+            "assistant",
+            "2026-11-05T12:03:00Z",
+            "{\"stop_reason\":\"tool_use\",\"content\":[{\"type\":\"tool_use\",\"id\":\"toolu_k\",\"name\":\"TaskStop\",\"input\":{\"task_id\":\"btask\"}}]}",
+        ),
+        (
+            "user",
+            "2026-11-05T12:04:00Z",
+            "{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"toolu_k\",\"content\":\"{\\\"message\\\":\\\"Successfully stopped task: btask (cargo test)\\\",\\\"task_id\\\":\\\"btask\\\",\\\"task_type\\\":\\\"local_bash\\\"}\"}]}",
+        ),
+        (
+            "assistant",
+            "2026-11-05T12:30:00Z",
+            "{\"stop_reason\":\"end_turn\",\"content\":[]}",
+        ),
+    ];
+    let waits = rebuilt_waits("rebuild-stopped", &rest, NOON + DAY, &[]);
+    assert_eq!(waits, [(String::new(), 1, 4)]);
+}
+
+#[test]
 fn should_keep_a_subagents_stored_waits_when_its_transcript_is_gone() {
     let rest = [(
         "assistant",
