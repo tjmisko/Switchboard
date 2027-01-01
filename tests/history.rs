@@ -1410,3 +1410,108 @@ fn should_store_a_workflow_workers_tool_waits_and_calls_when_rebuilding() {
         .unwrap();
     assert_eq!(calls, [("worker".to_string(), "toolu_w".to_string())]);
 }
+
+const LAUNCH: [(&str, &str, &str); 3] = [
+    ("user", "2026-11-05T12:00:00Z", "{\"content\":\"go\"}"),
+    (
+        "assistant",
+        "2026-11-05T12:01:00Z",
+        "{\"stop_reason\":\"tool_use\",\"content\":[{\"type\":\"tool_use\",\"id\":\"toolu_b\",\"name\":\"Bash\",\"input\":{\"command\":\"cargo test\"}}]}",
+    ),
+    (
+        "user",
+        "2026-11-05T12:01:00Z",
+        "{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"toolu_b\",\"content\":\"Command running in background with ID: btask\"}]}",
+    ),
+];
+
+fn rebuilt_waits(
+    name: &str,
+    rest: &[(&str, &str, &str)],
+    now: i64,
+    stored: &[(&str, i64, i64)],
+) -> Vec<(String, i64, i64)> {
+    let path = db_path(name);
+    let projects = path.parent().unwrap().join("projects");
+    let project = projects.join("-tmp-project");
+    std::fs::create_dir_all(&project).unwrap();
+    let rows: Vec<_> = LAUNCH.iter().chain(rest).copied().collect();
+    std::fs::write(project.join("s.jsonl"), jsonl(&rows)).unwrap();
+    let mut conn = history::open(&path).unwrap();
+    for (writer, start, end) in stored {
+        conn.execute(
+            "INSERT INTO tool_waits (session, writer, start, end) VALUES ('s', ?1, ?2, ?3)",
+            rusqlite::params![writer, NOON + start * 60_000, NOON + end * 60_000],
+        )
+        .unwrap();
+    }
+    conn.execute("INSERT INTO workflows (session, id, name, start, last_activity, status) VALUES ('s', 'wf_1', 'run', 1, 1, 'completed')", []).unwrap();
+    rebuild(&mut conn, &projects, now).unwrap();
+    let mut waits: Vec<_> = history::read_stored(&conn, 0, i64::MAX)
+        .unwrap()
+        .tool_waits
+        .into_iter()
+        .map(|w| (w.writer, (w.start - NOON) / 60_000, (w.end - NOON) / 60_000))
+        .collect();
+    waits.sort();
+    waits
+}
+
+#[test]
+fn should_end_a_wait_at_the_last_entry_when_the_background_task_never_finished() {
+    let rest = [(
+        "assistant",
+        "2026-11-05T12:20:00Z",
+        "{\"stop_reason\":\"end_turn\",\"content\":[]}",
+    )];
+    let waits = rebuilt_waits("rebuild-unfinished", &rest, NOON + DAY, &[("", 1, 121)]);
+    assert_eq!(waits, [(String::new(), 1, 20)]);
+}
+
+#[test]
+fn should_cap_a_wait_at_two_hours_when_the_session_outlives_an_unfinished_background_task() {
+    let rest = [
+        (
+            "assistant",
+            "2026-11-05T12:20:00Z",
+            "{\"stop_reason\":\"end_turn\",\"content\":[]}",
+        ),
+        ("user", "2026-11-05T18:00:00Z", "{\"content\":\"more\"}"),
+    ];
+    let waits = rebuilt_waits("rebuild-capped", &rest, NOON + DAY, &[]);
+    assert_eq!(waits, [(String::new(), 1, 121)]);
+}
+
+#[test]
+fn should_keep_finished_waits_when_a_background_task_is_still_running() {
+    let rest = [
+        (
+            "assistant",
+            "2026-11-05T12:05:00Z",
+            "{\"stop_reason\":\"tool_use\",\"content\":[{\"type\":\"tool_use\",\"id\":\"toolu_c\",\"name\":\"Bash\",\"input\":{\"command\":\"cargo build\"}}]}",
+        ),
+        (
+            "user",
+            "2026-11-05T12:09:00Z",
+            "{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"toolu_c\",\"content\":\"ok\"}]}",
+        ),
+    ];
+    let waits = rebuilt_waits("rebuild-running", &rest, NOON + 600_000, &[]);
+    assert_eq!(waits, [(String::new(), 1, 9)]);
+}
+
+#[test]
+fn should_keep_a_subagents_stored_waits_when_its_transcript_is_gone() {
+    let rest = [(
+        "assistant",
+        "2026-11-05T12:20:00Z",
+        "{\"stop_reason\":\"end_turn\",\"content\":[]}",
+    )];
+    let waits = rebuilt_waits(
+        "rebuild-expired",
+        &rest,
+        NOON + DAY,
+        &[("", 30, 40), ("gone", 3, 9)],
+    );
+    assert_eq!(waits, [(String::new(), 1, 20), ("gone".to_string(), 3, 9)]);
+}
