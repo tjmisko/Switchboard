@@ -57,20 +57,45 @@ fn workers(subagents: &Path) -> Vec<(String, String, PathBuf)> {
     out
 }
 
+#[derive(Default)]
+struct Reread {
+    waits: Vec<crate::settled::ClosedWait>,
+    calls: Vec<crate::model::events::ToolCall>,
+}
+
+fn forget_writer(conn: &Connection, session: &str, writer: &str) -> rusqlite::Result<()> {
+    conn.execute(
+        "DELETE FROM tool_waits WHERE session = ?1 AND writer = ?2",
+        params![session, writer],
+    )?;
+    conn.execute(
+        "DELETE FROM tool_calls WHERE session = ?1 AND writer = ?2",
+        params![session, writer],
+    )?;
+    Ok(())
+}
+
 fn rebuild_workers(
     conn: &mut Connection,
     session: &str,
     subagents: &Path,
     now: i64,
-    tool_waits: &mut Vec<crate::settled::ClosedWait>,
-    calls: &mut Vec<crate::model::events::ToolCall>,
+    reread: &mut Reread,
+    writers: &mut HashSet<(String, String)>,
     report: &mut Report,
 ) -> rusqlite::Result<()> {
     let mut runs: HashMap<String, i64> = HashMap::new();
     for (run, id, path) in workers(subagents) {
         let (found, details) = read_with_details(&path);
-        tool_waits.extend(closed_waits(&found, now, session, &id));
-        calls.extend(closed_calls(&found, &details, now, session, &id));
+        if found.is_empty() {
+            continue;
+        }
+        forget_writer(conn, session, &id)?;
+        writers.insert((session.to_owned(), id.clone()));
+        reread.waits.extend(closed_waits(&found, now, session, &id));
+        reread
+            .calls
+            .extend(closed_calls(&found, &details, now, session, &id));
         let out = segment(&found, now);
         let last = out.last.unwrap_or_default();
         let label = agent_label(path.parent().unwrap_or(subagents), &id);
@@ -180,45 +205,52 @@ pub fn rebuild(
         .filter(|session| found.contains_key(session))
         .collect();
     sessions.sort();
-    forget_journaled_waits(conn, &sessions)?;
+    let mut writers = HashSet::new();
     for session in sessions {
         let Some(project) = found.get(&session) else {
             continue;
         };
         report.sessions += 1;
-        conn.execute(
-            "DELETE FROM tool_waits WHERE session = ?1",
-            params![session],
-        )?;
-        conn.execute(
-            "DELETE FROM tool_calls WHERE session = ?1",
-            params![session],
-        )?;
         let (root, root_details) = read_with_details(&project.join(format!("{session}.jsonl")));
-        let mut tool_waits = closed_waits(&root, now, &session, "");
+        if !root.is_empty() {
+            forget_writer(conn, &session, "")?;
+            writers.insert((session.clone(), String::new()));
+        }
+        let mut reread = Reread {
+            waits: closed_waits(&root, now, &session, ""),
+            calls: closed_calls(&root, &root_details, now, &session, ""),
+        };
         let subagents = project.join(&session).join("subagents");
-        let mut calls = closed_calls(&root, &root_details, now, &session, "");
         for (id, path) in agent_transcripts(&subagents) {
             let (found, details) = read_with_details(&path);
-            tool_waits.extend(closed_waits(&found, now, &session, &id));
-            calls.extend(closed_calls(&found, &details, now, &session, &id));
+            if found.is_empty() {
+                continue;
+            }
+            forget_writer(conn, &session, &id)?;
+            writers.insert((session.clone(), id.clone()));
+            reread
+                .waits
+                .extend(closed_waits(&found, now, &session, &id));
+            reread
+                .calls
+                .extend(closed_calls(&found, &details, now, &session, &id));
         }
         rebuild_workers(
             conn,
             &session,
             &subagents,
             now,
-            &mut tool_waits,
-            &mut calls,
+            &mut reread,
+            &mut writers,
             report,
         )?;
-        crate::history::write_calls(conn, &calls)?;
-        report.calls += calls.len();
-        report.waits += tool_waits.len();
+        crate::history::write_calls(conn, &reread.calls)?;
+        report.calls += reread.calls.len();
+        report.waits += reread.waits.len();
         crate::history::write_settled(
             conn,
             &Settled {
-                tool_waits,
+                tool_waits: reread.waits,
                 ..Settled::default()
             },
         )?;
@@ -263,6 +295,7 @@ pub fn rebuild(
             }
         }
     }
+    forget_journaled_waits(conn, &writers)?;
     let left: i64 = conn.query_row(
         "SELECT count(*) FROM subagents WHERE legacy = 1",
         params![],

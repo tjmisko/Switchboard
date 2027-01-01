@@ -1,5 +1,6 @@
 use crate::{model::bursts::Entry, settled::ClosedWait, wire};
 use rusqlite::{Connection, params};
+use std::collections::HashSet;
 
 const TOOL_WAIT_KIND: u8 = 14;
 
@@ -14,7 +15,10 @@ pub struct Report {
     pub missing: usize,
 }
 
-pub fn forget_journaled_waits(conn: &mut Connection, sessions: &[String]) -> rusqlite::Result<()> {
+pub fn forget_journaled_waits(
+    conn: &mut Connection,
+    writers: &HashSet<(String, String)>,
+) -> rusqlite::Result<()> {
     let rows: Vec<(i64, Vec<u8>)> = conn
         .prepare("SELECT seq, bytes FROM events WHERE kind = ?1")?
         .query_map(params![TOOL_WAIT_KIND], |row| {
@@ -25,7 +29,7 @@ pub fn forget_journaled_waits(conn: &mut Connection, sessions: &[String]) -> rus
     for (seq, bytes) in rows {
         let keep = match wire::decode(&bytes).map(|event| event.kind) {
             Ok(crate::model::events::EventKind::ToolWaitObserved(wait)) => {
-                !sessions.contains(&wait.session)
+                !writers.contains(&(wait.session, wait.writer))
             }
             _ => false,
         };
@@ -37,8 +41,7 @@ pub fn forget_journaled_waits(conn: &mut Connection, sessions: &[String]) -> rus
 }
 
 pub fn closed_waits(found: &[Entry], now: i64, session: &str, writer: &str) -> Vec<ClosedWait> {
-    crate::model::bursts::segment(found, now)
-        .waits
+    crate::model::bursts::settled_waits(found, now)
         .into_iter()
         .filter_map(|wait| {
             Some(ClosedWait {

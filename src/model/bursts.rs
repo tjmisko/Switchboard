@@ -207,6 +207,24 @@ pub fn segment(entries: &[Entry], now: i64) -> Segments {
     run(entries, now).0
 }
 
+pub fn settled_waits(entries: &[Entry], now: i64) -> Vec<Segment> {
+    let (out, state) = run(entries, now);
+    let last = out.last.unwrap_or_default();
+    let recorded = out.waits.iter().map(|wait| Segment {
+        start: wait.start,
+        end: Some(wait.end.unwrap_or(last)),
+    });
+    let unfinished = state.tasks.values().map(|&start| Segment {
+        start,
+        end: Some(last.min(start + BACKGROUND_LIMIT_MS)),
+    });
+    let long = recorded
+        .chain(unfinished)
+        .filter(|wait| wait.end.is_some_and(|end| waited(wait.start, end)))
+        .collect();
+    union(long)
+}
+
 pub fn keep_from(entries: &[Entry], now: i64) -> Option<i64> {
     let (segments, state) = run(entries, now);
     let newest = segments.bursts.last()?.start;
