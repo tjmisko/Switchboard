@@ -59,6 +59,7 @@ them a session is listed with unknown status.
 | [Usage](docs/usage.md) | commands, navigation, hooks, limits |
 | [Configuration](docs/configuration.md) | environment, config file, session summaries, HTTP |
 | [Key bindings](docs/keybindings.md) | binding and changing the keys on each platform |
+| [Focus concepts](docs/focus.md) | what windows, workspaces and panes are on each platform, and what focus can do |
 | [Bars and pickers](docs/bars.md) | Waybar, the macOS menu bar, Polybar, or any bar that runs a command |
 | [macOS](docs/macos.md) | Accessibility, Terminal.app, hotkeys |
 | [live.json](docs/live.md) | the published feed, for your own consumers |
