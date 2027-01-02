@@ -90,7 +90,7 @@ pub async fn run(mut live: watch::Receiver<Arc<LiveView>>, events: mpsc::Sender<
     loop {
         wake.arm(&dirs);
         let (sessions, journal) = (sessions.clone(), journal.clone());
-        let Ok(reading) = tokio::task::spawn_blocking(move || {
+        let Ok(mut reading) = tokio::task::spawn_blocking(move || {
             links::read(&sessions, &journal, process::boot_id(), |key| {
                 process::key_for_pid(key.pid) == Some(key)
             })
@@ -101,6 +101,9 @@ pub async fn run(mut live: watch::Receiver<Arc<LiveView>>, events: mpsc::Sender<
         };
         let at = now();
         let view = live.borrow_and_update().clone();
+        reading
+            .unparked
+            .retain(|key| view.targets.iter().any(|t| t.key == (*key).into()));
         for event in links.observe(&reading, &view.views, at) {
             if events.send(event).await.is_err() {
                 return;
@@ -120,6 +123,7 @@ pub async fn run(mut live: watch::Receiver<Arc<LiveView>>, events: mpsc::Sender<
             let terminals: Vec<_> = view
                 .views
                 .iter()
+                .filter(|view| links.follows(view.terminal))
                 .map(|view| (view.terminal, view.location))
                 .collect();
             let done = round_done.clone();

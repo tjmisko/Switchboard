@@ -697,6 +697,47 @@ fn should_drop_a_claim_when_a_terminal_with_no_agent_closes() {
     assert_eq!(stage.sessions()[2].2, Status::Idle);
 }
 
+fn never_parked(tag: &str) -> Stage {
+    let mut stage = Stage::new(tag);
+    stage.hide(ONE, false);
+    let record = format!(r#"{{"pid":{ONE},"procStart":"7","kind":"interactive"}}"#);
+    stage.write(ONE, &record);
+    stage.rest();
+    stage
+}
+
+#[test]
+fn should_show_its_own_session_again_when_a_terminal_that_was_never_parked_leaves_another() {
+    let mut stage = never_parked("home");
+    for id in ["x", "y"] {
+        stage.open(id, ONE, A);
+        assert_eq!(stage.link(ONE), shows(A));
+        stage.flag(A, true);
+        stage.rest();
+        assert_eq!(stage.link(ONE), shows(ONE));
+    }
+}
+
+#[test]
+fn should_show_its_own_session_again_when_what_a_terminal_opened_never_came_on_screen() {
+    let mut stage = never_parked("home-unknown");
+    stage.entry("x", ONE, stage.at);
+    stage.rest();
+    assert_eq!(stage.link(ONE), Link::Unknown);
+    stage.until(stage.at + 11_000);
+    assert_eq!(stage.link(ONE), shows(ONE));
+}
+
+#[test]
+fn should_stay_unknown_when_a_session_on_screen_could_be_the_one_it_opened() {
+    let mut stage = never_parked("home-tie");
+    stage.open("x", TWO, A);
+    stage.until(5_000);
+    stage.entry("y", ONE, 5_000);
+    stage.until(20_000);
+    assert_eq!(stage.link(ONE), Link::Unknown);
+}
+
 #[test]
 fn should_become_unknown_when_the_agent_on_screen_ends() {
     let mut stage = Stage::new("ended");

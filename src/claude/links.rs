@@ -4,9 +4,10 @@ use crate::{
     claude::sessions,
     model::agents::AgentKey,
     model::events::{Event, EventKind},
-    model::views::{Link, View},
+    model::views::{Link, OWN, View},
     process::ProcessKey,
 };
+use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
@@ -41,6 +42,8 @@ pub struct Opening {
 pub struct Reading {
     pub workers: Vec<Worker>,
     pub openings: Vec<Opening>,
+    // Terminals whose process still runs its own session.
+    pub unparked: HashSet<ProcessKey>,
 }
 
 fn json_files(dir: &Path) -> Vec<(String, PathBuf)> {
@@ -62,15 +65,19 @@ fn json_files(dir: &Path) -> Vec<(String, PathBuf)> {
         .collect()
 }
 
-fn worker(name: &str, path: &Path, boot: u128) -> Option<Worker> {
+fn session(name: &str, path: &Path, boot: u128) -> Option<(ProcessKey, Value)> {
     let pid: i32 = name.parse().ok()?;
     let record = sessions::object(path)?;
     let key = sessions::owner(&record, boot).filter(|key| key.pid == pid)?;
-    if !sessions::background(&record) || !sessions::in_use(&record) {
+    Some((key, record))
+}
+
+fn worker(key: ProcessKey, record: &Value) -> Option<Worker> {
+    if !sessions::in_use(record) {
         return None;
     }
     let watched = match &record["unwatched"] {
-        serde_json::Value::Null => true,
+        Value::Null => true,
         flag => !flag.as_bool()?,
     };
     Some(Worker {
@@ -86,10 +93,19 @@ pub fn read(
     boot: u128,
     alive: impl Fn(ProcessKey) -> bool,
 ) -> Reading {
-    let workers = json_files(sessions)
+    let (background, own): (Vec<_>, Vec<_>) = json_files(sessions)
         .into_iter()
-        .filter_map(|(name, path)| worker(&name, &path, boot))
-        .filter(|worker| alive(worker.key))
+        .filter_map(|(name, path)| session(&name, &path, boot))
+        .filter(|(key, _)| alive(*key))
+        .partition(|(_, record)| sessions::background(record));
+    let workers = background
+        .iter()
+        .filter_map(|(key, record)| worker(*key, record))
+        .collect();
+    let unparked = own
+        .iter()
+        .filter(|(_, record)| !sessions::parked(record))
+        .map(|(key, _)| *key)
         .collect();
     let openings = json_files(journal)
         .into_iter()
@@ -102,7 +118,11 @@ pub fn read(
             })
         })
         .collect();
-    Reading { workers, openings }
+    Reading {
+        workers,
+        openings,
+        unparked,
+    }
 }
 
 struct Session {
@@ -150,7 +170,14 @@ impl Links {
         self.follow(views, at);
         self.decide(at);
         self.explain(at);
-        self.events(views, at)
+        let mut events = self.go_home(&reading.unparked, views, at);
+        events.extend(self.events(views, at));
+        events
+    }
+
+    // Whether this terminal may show a session other than its own.
+    pub fn follows(&self, terminal: ProcessKey) -> bool {
+        self.viewers.contains(&terminal) || self.shown.contains_key(&terminal)
     }
 
     // Whether something read so far needs another look within the window.
@@ -335,6 +362,42 @@ impl Links {
             .map(|(key, _)| *key)
             .collect();
         self.wanted.extend(lone);
+    }
+
+    // A terminal that was never parked is back at its own session once it shows no other.
+    fn go_home(&mut self, unparked: &HashSet<ProcessKey>, views: &[View], at: i64) -> Vec<Event> {
+        let watched = self.sessions.values().any(|s| s.watched);
+        let home: Vec<_> = self
+            .shown
+            .iter()
+            .filter(|(terminal, _)| unparked.contains(terminal))
+            .filter(|(terminal, _)| !self.pending.iter().any(|(t, _)| t == *terminal))
+            .filter(|(_, shown)| match shown.link {
+                Link::Agent(_) => false,
+                Link::Nothing => true,
+                Link::Unknown => !watched && at - shown.at >= FORGET_MS,
+            })
+            .map(|(terminal, _)| *terminal)
+            .collect();
+        for terminal in &home {
+            self.shown.remove(terminal);
+            self.viewers.remove(terminal);
+        }
+        home.into_iter()
+            .filter(|terminal| {
+                views
+                    .iter()
+                    .any(|v| v.terminal == *terminal && !v.shows_itself())
+            })
+            .map(|terminal| Event {
+                at,
+                kind: EventKind::ViewLinked {
+                    terminal,
+                    link: Link::Agent(terminal.into()),
+                    evidence: OWN,
+                },
+            })
+            .collect()
     }
 
     fn events(&self, views: &[View], at: i64) -> Vec<Event> {
