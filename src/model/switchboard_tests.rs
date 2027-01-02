@@ -187,7 +187,7 @@ fn should_label_a_snapshot_binding_by_its_evidence_when_any_harness_sends_one() 
             session: "s".into(),
             previous: None,
             since: 10,
-            status: crate::model::status::Status::Idle,
+            status: Status::Idle,
             user_input: false,
         }),
     ));

@@ -297,7 +297,7 @@ unsafe fn ns_image(image: &Image, scale: f64) -> Id {
 /// Everything the status item callbacks reach; touched only on the main thread.
 struct Ui {
     poll: Poll,
-    act: std::rc::Rc<dyn Fn(Action)>,
+    act: Rc<dyn Fn(Action)>,
     /// Set while the menu is on screen; the item keeps its length then.
     menu_open: bool,
     item: Id,
@@ -670,7 +670,7 @@ unsafe fn make_target() -> io::Result<Id> {
     // `extern "C" fn(Id, Id, Id)` handlers.
     unsafe {
         let name = c"SwitchboardBoardTarget";
-        let mut class = appkit::class(name);
+        let mut class = class(name);
         if class.is_null() {
             class = objc_allocateClassPair(appkit::class(c"NSObject"), name.as_ptr(), 0);
             if class.is_null() {

@@ -1942,10 +1942,8 @@ mod tests {
     }
 
     fn scratch(name: &str) -> PathBuf {
-        let dir = super::scratch_helper::scratch(format!(
-            "switchboard-board-{}-{name}",
-            std::process::id()
-        ));
+        let dir =
+            scratch_helper::scratch(format!("switchboard-board-{}-{name}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         dir.join("live.json")
     }

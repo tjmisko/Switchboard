@@ -231,7 +231,7 @@ async fn connection(
         })
         .await
         .map_err(io::Error::other)?
-        .unwrap_or((404, crate::history::query::error("not found")));
+        .unwrap_or((404, query::error("not found")));
         return respond(
             &mut stream,
             status_line(status),
@@ -386,8 +386,8 @@ fn percent_decode(text: &str, plus_is_space: bool) -> Result<String, String> {
     Ok(decoded)
 }
 
-fn list_query(query: &str) -> Result<crate::history::query::ListQuery, String> {
-    let mut list = crate::history::query::ListQuery::default();
+fn list_query(query: &str) -> Result<query::ListQuery, String> {
+    let mut list = query::ListQuery::default();
     for pair in query.split('&').filter(|pair| !pair.is_empty()) {
         let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
         let value = percent_decode(value, true).map_err(|e| format!("{key}: {e}"))?;
@@ -421,11 +421,11 @@ fn list_query(query: &str) -> Result<crate::history::query::ListQuery, String> {
 }
 
 fn query_version(qs: &str) -> Result<u32, String> {
-    let mut version = crate::history::query::VERSION;
+    let mut version = query::VERSION;
     for pair in qs.split('&') {
         match pair.split_once('=') {
-            Some(("v", "1")) => version = crate::history::query::V1,
-            Some(("v", "2")) => version = crate::history::query::VERSION,
+            Some(("v", "1")) => version = query::V1,
+            Some(("v", "2")) => version = query::VERSION,
             Some(("v", _)) => return Err("v must be 1 or 2".into()),
             _ => {}
         }

@@ -1017,8 +1017,8 @@ fn should_track_status_and_since_when_a_host_goes_down_and_up() {
     assert_eq!(hosts.statuses()[0].since, 600);
 }
 
-fn status(up: bool, reason: Option<&str>) -> switchboard::federation::HostStatus {
-    switchboard::federation::HostStatus {
+fn status(up: bool, reason: Option<&str>) -> HostStatus {
+    HostStatus {
         name: "alpha".into(),
         up,
         reason: reason.map(str::to_owned),
@@ -1063,13 +1063,13 @@ fn should_publish_hosts_when_there_are_no_remote_rows() {
         revision: 2,
         rows: Vec::new(),
         hosts: vec![
-            switchboard::federation::HostStatus {
+            HostStatus {
                 name: "alpha".into(),
                 up: false,
                 reason: Some("cannot resolve alpha".into()),
                 since: 55,
             },
-            switchboard::federation::HostStatus {
+            HostStatus {
                 name: "beta".into(),
                 up: true,
                 reason: None,

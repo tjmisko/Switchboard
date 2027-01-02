@@ -27,7 +27,7 @@ fn rows(statuses: &[u8]) -> Vec<Target> {
             project: String::new(),
             session: None,
             observed_at: 0,
-            status: switchboard::model::status::Status::from_u8(*status),
+            status: Status::from_u8(*status),
             suspended: false,
             status_since: 0,
             harness: Harness::Claude,

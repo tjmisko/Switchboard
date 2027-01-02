@@ -1,14 +1,11 @@
 //! The single owner and single writer of the board.
 
 #[cfg(feature = "attention")]
-use crate::model::{
-    events::Action,
-    operator::{Known, Operator, OperatorInput, OperatorRules, Who},
-};
+use crate::model::operator::{Known, Operator, OperatorInput, OperatorRules, Who};
 use crate::{
     history::{Edge, History},
     model::agents::AgentKey,
-    model::events::{Event, EventKind},
+    model::events::{Action, Event, EventKind},
     model::live::LiveView,
     model::switchboard::Switchboard,
     process, report,
@@ -52,7 +49,10 @@ pub async fn run(
     .await
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the board task takes every channel it owns"
+)]
 pub async fn run_with(
     mut board: Switchboard,
     mut rx: mpsc::Receiver<Event>,
@@ -304,8 +304,8 @@ fn apply(
         };
         let tick = matches!(event.kind, EventKind::Tick);
         let tick_at = event.at;
-        if matches!(&event.kind, EventKind::Hook(h) if h.action == crate::model::events::Action::Rescan)
-            || matches!(&event.kind, EventKind::Hook(h) if h.action == crate::model::events::Action::RunEnd
+        if matches!(&event.kind, EventKind::Hook(h) if h.action == Action::Rescan)
+            || matches!(&event.kind, EventKind::Hook(h) if h.action == Action::RunEnd
             && h.writer.is_empty()
             && h.key.is_some_and(|key| board.agents().any(|a| {
                 a.key() == key && a.harness.rules().rescans_on_run_end
@@ -995,7 +995,7 @@ mod tests {
                 "{live:?}"
             );
             let day = START - START % 86_400_000;
-            let rules = crate::model::operator::OperatorRules::default();
+            let rules = OperatorRules::default();
             crate::history::operator::rebuild(&mut conn, day, at(400_000), rules).unwrap();
             let mut replayed =
                 crate::history::operator::read(&conn, day, day + 86_400_000).unwrap();

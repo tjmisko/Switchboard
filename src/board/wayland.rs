@@ -1779,7 +1779,7 @@ mod tests {
                 dim: false,
                 remote: false,
                 tooltip: String::new(),
-                card: crate::bar::card::Card::default(),
+                card: Card::default(),
                 project: 0,
             })
             .collect();

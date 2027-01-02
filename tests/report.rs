@@ -1,6 +1,13 @@
 #![cfg(feature = "history")]
 // Helpers for the Linux-only renamed-process tests are unused elsewhere.
-#![cfg_attr(not(target_os = "linux"), allow(unused_imports, dead_code))]
+#![cfg_attr(
+    not(target_os = "linux"),
+    allow(
+        unused_imports,
+        dead_code,
+        reason = "only the Linux tests use some of these"
+    )
+)]
 mod common;
 
 use serde_json::{Value, json};
@@ -797,7 +804,7 @@ async fn should_refuse_the_65th_live_reported_row_when_a_sender_floods_new_sessi
 
 fn local_row() -> Switchboard {
     let mut board = Switchboard::new();
-    let own = switchboard::process::key_for_pid(std::process::id() as i32).unwrap();
+    let own = process::key_for_pid(std::process::id() as i32).unwrap();
     let process = Process {
         pid: own.pid,
         ppid: 1,
@@ -1081,7 +1088,7 @@ async fn should_end_a_bound_row_when_its_process_dies() {
         Vec::new(),
         rig.live.clone(),
         &[],
-        tokio::sync::mpsc::channel(16).1,
+        mpsc::channel(16).1,
     ));
     tokio::time::sleep(Duration::from_millis(700)).await;
     assert_eq!(rig.rows().await.len(), 1);
@@ -1273,7 +1280,7 @@ fn should_reject_or_trim_identity_fields_when_not_strings_or_too_long() {
 
 #[test]
 fn should_carry_provider_and_model_onto_the_hook_when_expanding_a_datagram() {
-    let board = switchboard::Switchboard::new();
+    let board = Switchboard::new();
     let mut value = base();
     value["provider"] = json!("openrouter");
     value["model"] = json!("m");

@@ -296,7 +296,7 @@ fn waiting_board() -> Switchboard {
             key: None,
             session: "s".into(),
             id: TaskId::Harness(id.into()),
-            reason: switchboard::model::tasks::EndReason::Exited,
+            reason: EndReason::Exited,
         },
     };
     board.apply(ended("a1", 25));

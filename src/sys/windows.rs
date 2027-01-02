@@ -301,7 +301,7 @@ impl Drop for OwnerOnly {
 
 /// Whether the kernel object behind `handle` (a pipe) is owned by this user.
 /// The handle needs READ_CONTROL.
-pub fn owned_by_this_user(object: &impl std::os::windows::io::AsRawHandle) -> bool {
+pub fn owned_by_this_user(object: &impl AsRawHandle) -> bool {
     let Some(ours) = own_user() else {
         return false;
     };

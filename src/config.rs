@@ -770,7 +770,7 @@ pub fn set_record(value: &str) -> io::Result<PathBuf> {
     Ok(path)
 }
 
-pub fn dashboard_settings() -> std::io::Result<serde_json::Value> {
+pub fn dashboard_settings() -> io::Result<serde_json::Value> {
     let mut settings = serde_json::json!({"away_after_ms": 120000, "switch_recovery_ms": 60000,
         "switch_flicker_ms": 500, "min_engage_ms": 15000, "switch_engage_ms": 2000,
         "excursion_limit_ms": 600000});
@@ -780,11 +780,9 @@ pub fn dashboard_settings() -> std::io::Result<serde_json::Value> {
     match std::fs::read(path) {
         Ok(bytes) => {
             let values: serde_json::Value =
-                serde_json::from_slice(&bytes).map_err(std::io::Error::other)?;
+                serde_json::from_slice(&bytes).map_err(io::Error::other)?;
             if !values.is_object() {
-                return Err(std::io::Error::other(
-                    "dashboard settings must be an object",
-                ));
+                return Err(io::Error::other("dashboard settings must be an object"));
             }
             for key in [
                 "away_after_ms",
@@ -799,7 +797,7 @@ pub fn dashboard_settings() -> std::io::Result<serde_json::Value> {
                 }
             }
         }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(error),
     }
     Ok(settings)

@@ -29,7 +29,10 @@ pub use edges::{Edge, EdgeLog, Edges};
 pub use sqlite::*;
 use std::path::PathBuf;
 
-#[cfg_attr(feature = "attention", allow(clippy::large_enum_variant))]
+#[cfg_attr(
+    feature = "attention",
+    allow(clippy::large_enum_variant, reason = "the daemon holds only one")
+)]
 pub enum History {
     Off,
     #[cfg(feature = "history")]

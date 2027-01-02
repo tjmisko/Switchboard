@@ -1,5 +1,12 @@
 // Helpers for the Linux-only socket-owner test are unused elsewhere.
-#![cfg_attr(not(target_os = "linux"), allow(unused_imports, dead_code))]
+#![cfg_attr(
+    not(target_os = "linux"),
+    allow(
+        unused_imports,
+        dead_code,
+        reason = "only the Linux tests use some of these"
+    )
+)]
 mod common;
 
 #[cfg(target_os = "linux")]
@@ -487,11 +494,10 @@ async fn websocket_transport_resolves_real_socket_owners_and_handles_switches_an
         );
         let mut reused = target.clone();
         let held = reused.key.process().unwrap();
-        reused.key =
-            switchboard::model::agents::AgentKey::Process(switchboard::process::ProcessKey {
-                starttime: held.starttime + 1,
-                ..held
-            });
+        reused.key = switchboard::model::agents::AgentKey::Process(ProcessKey {
+            starttime: held.starttime + 1,
+            ..held
+        });
         assert!(
             recovery::owner(format!("127.0.0.1:{port}").parse().unwrap(), &[reused])
                 .unwrap()
