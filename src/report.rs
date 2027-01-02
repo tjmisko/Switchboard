@@ -271,8 +271,8 @@ pub fn expand(board: &Switchboard, heard: &mut Heard, provided: Provided, at: i6
                 .agents()
                 .filter(|a| {
                     a.ended_at.is_none()
-                        && a.location.is_none()
                         && matches!(a.harness, Harness::External(_))
+                        && board.location(a.key()).is_none()
                 })
                 .count();
             if rows >= REPORT_SESSIONS {

@@ -48,9 +48,10 @@ impl LiveView {
         let mut targets: Vec<Target> = board
             .agents()
             .filter(|a| a.ended_at.is_none())
-            .map(|a| Target {
+            .map(|a| (a, board.location(a.key())))
+            .map(|(a, location)| Target {
                 key: a.key(),
-                location: a.location,
+                location,
                 title: a.title.chars().take(256).collect(),
                 project: a.project.chars().take(256).collect(),
                 session: a.session.clone(),
@@ -67,7 +68,7 @@ impl LiveView {
                 cwd: a.cwd.clone(),
                 children: a.spans.live_children(),
                 children_seen: a.spans.children_seen(),
-                place: a.location.and_then(|l| board.place(l)),
+                place: location.and_then(|l| board.place(l)),
                 provider: a.provider.clone(),
                 model: a.model.clone(),
                 subagents: a.spans.subagents(),

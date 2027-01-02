@@ -5,6 +5,7 @@ use crate::model::agents::AgentKey;
 use crate::model::events::{Action, Event, EventKind};
 use crate::model::location::Location;
 use crate::model::status::Status;
+use crate::model::views::{View, location_of};
 use crate::settled::{AgentRow, BindingChange, ClosedAttention, RunRow, SessionRow, Settled};
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -66,6 +67,7 @@ impl UnboundHooks {
 #[derive(Default)]
 pub struct Switchboard {
     agents: Vec<Agent>,
+    views: Vec<View>,
     index: HashMap<AgentKey, usize>,
     sessions: HashMap<String, AgentKey>,
     horizon: i64,
@@ -166,7 +168,7 @@ impl Switchboard {
         {
             changed |= agent.spans.set_claim(
                 self.claim_source,
-                agent.location.and_then(|l| self.claims.get(&l).copied()),
+                location_of(&self.views, agent.key()).and_then(|l| self.claims.get(&l).copied()),
                 at,
             );
         }
@@ -199,12 +201,20 @@ impl Switchboard {
             self.bindings
                 .push(BindingChange::Close { session, key, end });
         }
+        self.views.retain(|v| Some(v.terminal) != key.process());
         true
     }
 
     fn apply_inner(&mut self, event: Event) -> bool {
         match event.kind {
-            EventKind::ProcessDetect(process) => self.detect(Agent::new(process, event.at)),
+            EventKind::ProcessDetect(process) => {
+                let view = View::of_itself(&process);
+                if !self.detect(Agent::new(process, event.at)) {
+                    return false;
+                }
+                self.views.extend(view);
+                true
+            }
             EventKind::ReportedDetect {
                 source,
                 serial,
@@ -398,7 +408,8 @@ impl Switchboard {
                 for agent in self.agents.iter_mut().filter(|a| a.ended_at.is_none()) {
                     if agent.spans.set_claim(
                         self.claim_source,
-                        agent.location.and_then(|l| self.claims.get(&l).copied()),
+                        location_of(&self.views, agent.key())
+                            .and_then(|l| self.claims.get(&l).copied()),
                         event.at,
                     ) {
                         agent
@@ -538,6 +549,14 @@ impl Switchboard {
 
     pub fn agents(&self) -> std::slice::Iter<'_, Agent> {
         self.agents.iter()
+    }
+
+    pub fn views(&self) -> std::slice::Iter<'_, View> {
+        self.views.iter()
+    }
+
+    pub fn location(&self, agent: AgentKey) -> Option<Location> {
+        location_of(&self.views, agent)
     }
 
     pub fn place(&self, location: Location) -> Option<crate::model::events::Place> {
