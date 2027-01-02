@@ -206,6 +206,7 @@ impl Projects {
 pub enum Shape {
     #[default]
     Chip,
+    // The bars can draw it, but `cells` makes none until its design is settled.
     Circle,
     Listing,
 }
@@ -265,16 +266,24 @@ pub fn next_change(feed: &Feed, now: i64) -> Option<i64> {
         .min()
 }
 
-// In drawing order: chips and listings by workspace, then the circles.
+// Chips and listings by workspace. A session with no window is left out once it settles.
 pub fn cells(feed: &Feed, projects: &Projects, now: i64) -> Vec<Cell> {
-    let rows: Vec<&Row> = feed.rows.iter().filter(|row| !row.nested).collect();
+    let gone = |row: &Row| {
+        row.windowless_since
+            .is_some_and(|since| settled(since, now))
+    };
+    let rows: Vec<&Row> = feed
+        .rows
+        .iter()
+        .filter(|row| !row.nested && !gone(row))
+        .collect();
     let names: Vec<Name> = rows.iter().map(|row| display_name(row, projects)).collect();
-    let (circles, mut cells): (Vec<Cell>, Vec<Cell>) = rows
+    let mut cells: Vec<Cell> = rows
         .iter()
         .zip(&names)
         .zip(short_ids(&rows, &names))
         .map(|((row, name), id)| cell(row, name, &id, now))
-        .partition(|cell| cell.shape == Shape::Circle);
+        .collect();
     let order = |workspace: Option<i64>| {
         (
             workspace.is_none(),
@@ -289,7 +298,6 @@ pub fn cells(feed: &Feed, projects: &Projects, now: i64) -> Vec<Cell> {
             .map_or(0, |index| index + 1);
         cells.insert(at, listing_cell(listing));
     }
-    cells.extend(circles);
     cells
 }
 
@@ -387,13 +395,10 @@ fn cell(row: &Row, (project, full, task): &Name, id: &str, now: i64) -> Cell {
     } else {
         format!("{label}\n{status}")
     };
-    let circle = row
-        .windowless_since
-        .is_some_and(|since| settled(since, now));
     Cell {
         selector: row.selector.clone(),
-        shape: if circle { Shape::Circle } else { Shape::Chip },
-        clickable: !circle || row.attachable,
+        shape: Shape::Chip,
+        clickable: true,
         label,
         project: project.clone(),
         full: full.clone(),

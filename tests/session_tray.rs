@@ -1,7 +1,12 @@
 use serde_json::{Value, json};
 use switchboard::{
     Harness, Process, Switchboard,
-    bar::{Bar, Format, card::Card, card::Missing, format::waybar},
+    bar::{
+        Bar, Format,
+        card::Card,
+        card::Missing,
+        format::{summary, waybar},
+    },
     model::events::{Event, EventKind, Place},
     model::live::LiveView,
     model::location::Location,
@@ -150,11 +155,7 @@ fn should_keep_the_chip_in_its_place_for_two_seconds_when_a_session_leaves_the_s
     assert_eq!(shapes(&board, 1_000 + WINDOWLESS_DELAY_MS - 1), chips);
     assert_eq!(
         shapes(&board, 1_000 + WINDOWLESS_DELAY_MS),
-        [
-            (101, Shape::Listing),
-            (202, Shape::Chip),
-            (201, Shape::Circle)
-        ]
+        [(101, Shape::Listing), (202, Shape::Chip),]
     );
 }
 
@@ -177,25 +178,18 @@ fn should_stay_a_chip_when_another_terminal_still_shows_the_session() {
     link(&mut board, ONE, Link::Nothing, 20);
     assert_eq!(
         shapes(&board, NOW),
-        [
-            (101, Shape::Listing),
-            (201, Shape::Chip),
-            (202, Shape::Circle)
-        ]
+        [(101, Shape::Listing), (201, Shape::Chip),]
     );
 }
 
 #[test]
-fn should_show_a_circle_and_no_listing_when_the_link_is_unknown() {
+fn should_show_nothing_when_no_link_is_known() {
     let board = board();
-    assert_eq!(
-        shapes(&board, NOW),
-        [(201, Shape::Circle), (202, Shape::Circle)]
-    );
+    assert_eq!(shapes(&board, NOW), []);
 }
 
 #[test]
-fn should_show_a_circle_with_no_click_when_its_own_terminal_shows_another_session() {
+fn should_show_only_the_session_on_screen_when_a_terminal_switches() {
     let mut board = Switchboard::new();
     for (pid, tty) in [(ONE, ONE), (A, 0)] {
         board.apply(Event {
@@ -208,15 +202,9 @@ fn should_show_a_circle_with_no_click_when_its_own_terminal_shows_another_sessio
         .iter()
         .map(|cell| (cell.pid.unwrap(), cell.shape, cell.clickable))
         .collect();
-    assert_eq!(
-        drawn,
-        [(201, Shape::Chip, true), (101, Shape::Circle, false)]
-    );
+    assert_eq!(drawn, [(201, Shape::Chip, true)]);
     link(&mut board, ONE, shows(ONE), 20);
-    assert_eq!(
-        shapes(&board, NOW),
-        [(101, Shape::Chip), (201, Shape::Circle)]
-    );
+    assert_eq!(shapes(&board, NOW), [(101, Shape::Chip)]);
 }
 
 #[test]
@@ -237,20 +225,16 @@ fn should_start_as_a_chip_when_a_spare_worker_takes_a_session() {
 }
 
 #[test]
-fn should_agree_with_navigation_when_a_row_is_drawn_as_a_circle() {
+fn should_draw_only_what_navigation_can_raise_when_sessions_have_settled() {
     let mut board = board();
     link(&mut board, ONE, shows(A), 10);
     let view = LiveView::new(&board, 1, 1);
-    for cell in cells(&feed(&board), NOW) {
-        let pid = cell.pid.unwrap() as i32;
-        let chosen = choose(&view, None, &format!("focus {}", cell.selector));
-        let opened = windowless::find(&view, &cell.selector, NOW);
-        match cell.shape {
-            Shape::Chip => assert_eq!((chosen, opened), (Some(key(pid).into()), None)),
-            Shape::Circle => assert!(chosen.is_none() && opened.is_some()),
-            Shape::Listing => unreachable!(),
-        }
-    }
+    let drawn = cells(&feed(&board), NOW);
+    assert_eq!(drawn.len(), 1);
+    let chosen = choose(&view, None, &format!("focus {}", drawn[0].selector));
+    assert_eq!(chosen, Some(key(A).into()));
+    // The session left out can still be opened by name.
+    assert!(windowless::find(&view, &format!("{B}:7"), NOW).is_some());
 }
 
 #[test]
@@ -312,7 +296,7 @@ fn should_keep_the_chip_when_a_row_has_no_location_for_another_reason() {
 }
 
 #[test]
-fn should_draw_circles_last_and_listings_by_workspace_when_building_cells() {
+fn should_place_listings_by_workspace_when_building_cells() {
     let found: Vec<_> = cells(&tray(), NOW)
         .iter()
         .map(|cell| (cell.pid.unwrap(), cell.shape, cell.clickable))
@@ -323,8 +307,6 @@ fn should_draw_circles_last_and_listings_by_workspace_when_building_cells() {
             (3, Shape::Chip, true),
             (9, Shape::Listing, true),
             (4, Shape::Chip, true),
-            (1, Shape::Circle, true),
-            (2, Shape::Circle, false),
         ]
     );
 }
@@ -349,42 +331,30 @@ fn should_name_the_shape_and_count_only_sessions_when_the_format_is_json() {
     let board: Value = serde_json::from_str(&draw(Format::Json, None)).unwrap();
     assert_eq!(
         (&board["count"], &board["attention"]),
-        (&json!(4), &json!(1))
+        (&json!(2), &json!(0))
     );
     let sessions = board["sessions"].as_array().unwrap();
     let field = |name: &str| sessions.iter().map(|s| s[name].clone()).collect::<Vec<_>>();
-    assert_eq!(
-        field("shape"),
-        ["chip", "listing", "chip", "circle", "circle"]
-    );
-    assert_eq!(field("clickable"), [true, true, true, true, false]);
+    assert_eq!(field("shape"), ["chip", "listing", "chip"]);
+    assert_eq!(field("clickable"), [true, true, true]);
     assert!(sessions[1]["status"].is_null());
-    assert_eq!(sessions[3]["status"], "permission");
 }
 
 #[test]
-fn should_mark_circles_and_leave_the_listing_bare_when_the_format_is_text() {
+fn should_leave_the_listing_bare_when_the_format_is_text() {
     assert_eq!(
         draw(Format::Text, None),
-        "demo Task 3 (working)  session list  demo Task 4 (working)  \
-         \u{25cb} demo Task 1 (permission)  \u{25cb} demo Task 2 (working)"
+        "demo Task 3 (working)  session list  demo Task 4 (working)"
     );
 }
 
 #[test]
-fn should_leave_out_the_click_when_a_polybar_circle_cannot_be_attached() {
+fn should_draw_the_listing_bare_and_leave_later_slots_empty_when_the_format_is_polybar() {
     assert_eq!(
         draw(Format::Polybar, Some(1)),
         r"%{A1:switchboard focus boot\:01\:pid\:9\:start\:7:}%{F#9399b2}session list%{F-}%{A}"
     );
-    assert_eq!(
-        draw(Format::Polybar, Some(3)),
-        "%{A1:switchboard focus boot\\:01\\:pid\\:1\\:start\\:7:}%{F#f38ba8}\u{25cb}%{F-} demo Task 1%{A}"
-    );
-    assert_eq!(
-        draw(Format::Polybar, Some(4)),
-        "%{F#a6e3a1}\u{25cb}%{F-} demo Task 2"
-    );
+    assert_eq!(draw(Format::Polybar, Some(3)), "");
 }
 
 #[test]
@@ -393,12 +363,6 @@ fn should_class_the_slots_and_keep_the_hover_when_the_format_is_waybar() {
     let slot = |index: usize| -> Value { serde_json::from_str(&slots[index]).unwrap() };
     assert_eq!(slot(1)["class"], json!(["unknown", "listing"]));
     assert_eq!(slot(1)["tooltip"], "session list");
-    assert_eq!(slot(3)["class"], json!(["permission", "circle"]));
-    assert_eq!(
-        slot(3)["text"],
-        "<span foreground='#f38ba8'>\u{25cf}</span>"
-    );
-    assert!(slot(3)["tooltip"].as_str().unwrap().contains("Task 1"));
     assert_eq!(slot(0)["class"], json!(["working"]));
 }
 
@@ -406,14 +370,21 @@ fn should_class_the_slots_and_keep_the_hover_when_the_format_is_waybar() {
 fn should_list_the_session_in_its_card_but_no_status_for_a_listing_when_hovering() {
     let cells = cells(&tray(), NOW);
     assert_eq!(Card::of(&cells[1], Missing::Drop).lines.len(), 1);
-    assert_eq!(Card::of(&cells[4], Missing::Drop).lines.len(), 4);
+    assert_eq!(Card::of(&cells[2], Missing::Drop).lines.len(), 4);
 }
 
 #[test]
-fn should_mark_circles_when_watching_in_a_terminal() {
+fn should_give_the_listing_no_status_when_watching_in_a_terminal() {
     let body = watch_body(&cells(&tray(), NOW));
     let lines: Vec<_> = body.lines().collect();
     assert!(lines[0].starts_with("  working"), "{body}");
     assert!(lines[1].contains("session list") && !lines[1].contains("unknown"));
-    assert!(lines[3].starts_with("\u{25cb} permission"), "{body}");
+    assert_eq!(lines.len(), 3, "{body}");
+}
+
+#[test]
+fn should_count_only_sessions_on_the_bar_when_the_format_is_one_line() {
+    let line: Value = serde_json::from_str(&summary::bar(&tray())).unwrap();
+    assert_eq!(line["text"], "2 agents · 2 working · 0 attention");
+    assert_eq!(line["class"], "normal");
 }

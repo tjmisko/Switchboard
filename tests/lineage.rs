@@ -8,7 +8,7 @@ use switchboard::{
     model::live::LiveView,
     model::location::Location,
     model::views::{Link, View},
-    present::{Feed, Projects, Shape, cells},
+    present::{Feed, Projects, cells},
     process::ProcessKey,
     scan::Scanner,
     settled::SessionRow,
@@ -251,22 +251,23 @@ fn should_follow_its_own_window_when_a_parked_session_opens_in_another_terminal(
 }
 
 #[test]
-fn should_keep_the_order_among_circles_when_a_parked_session_has_no_window() {
-    let mut stage = Stage::new("circles");
+fn should_keep_the_order_in_the_feed_when_a_parked_session_has_no_window() {
+    let mut stage = Stage::new("no-window");
     stage.detect(150, 0, 150);
     stage.start(150, "older");
     stage.park();
-    let circles = |stage: &Stage| -> Vec<i64> {
+    let windowless = |stage: &Stage| -> Vec<i64> {
         let json = LiveView::new(&stage.board, 1, 400).json();
-        cells(&Feed::from_json(&json), &Projects::default(), 100_000)
+        Feed::from_json(&json)
+            .rows
             .iter()
-            .filter(|cell| cell.shape == Shape::Circle)
-            .filter_map(|cell| cell.pid)
+            .filter(|row| row.windowless_since.is_some())
+            .filter_map(|row| row.pid)
             .collect()
     };
-    assert_eq!(circles(&stage), [WORKER, 150].map(i64::from));
+    assert_eq!(windowless(&stage), [WORKER, 150].map(i64::from));
     stage.apply(600, EventKind::ProcessDeath(key(TERMINAL)));
-    assert_eq!(circles(&stage), [WORKER, 150].map(i64::from));
+    assert_eq!(windowless(&stage), [WORKER, 150].map(i64::from));
 }
 
 #[test]
@@ -374,7 +375,7 @@ fn should_record_no_parent_when_the_parked_job_is_not_running() {
 }
 
 #[test]
-fn should_draw_continued_and_forked_sessions_when_the_bar_reads_the_feed() {
+fn should_draw_continued_and_forked_sessions_until_they_settle_with_no_window() {
     let mut stage = Stage::new("cells");
     stage.park();
     stage.fork(Some(FORK_STATE));
@@ -386,6 +387,5 @@ fn should_draw_continued_and_forked_sessions_when_the_bar_reads_the_feed() {
             .collect()
     };
     assert_eq!(drawn(500), [BEFORE, WORKER, AFTER, FORK].map(i64::from));
-    // Two seconds with no window makes both of them circles, which come last.
-    assert_eq!(drawn(9_000), [BEFORE, AFTER, WORKER, FORK].map(i64::from));
+    assert_eq!(drawn(9_000), [BEFORE, AFTER].map(i64::from));
 }

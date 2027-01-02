@@ -220,7 +220,7 @@ async fn should_print_only_its_own_cell_when_following_one_slot() {
 }
 
 #[tokio::test]
-async fn should_print_the_circle_by_itself_when_two_seconds_pass_with_no_window() {
+async fn should_empty_the_slot_by_itself_when_two_seconds_pass_with_no_window() {
     let path = scratch("settles");
     let key = process::key_for_pid(std::process::id() as i32).unwrap();
     let since = chrono::Utc::now().timestamp_millis();
@@ -236,7 +236,7 @@ async fn should_print_the_circle_by_itself_when_two_seconds_pass_with_no_window(
         .line(SOON * 5)
         .await
         .expect("line with no new feed");
-    assert_eq!(settled["shape"], "circle");
+    assert_eq!(settled, json!({}));
     let now = chrono::Utc::now().timestamp_millis();
     assert!(now - since >= present::WINDOWLESS_DELAY_MS);
     assert!(follower.line(QUIET).await.is_none());
