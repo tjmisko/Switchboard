@@ -69,6 +69,7 @@ pub struct Nav {
     confirmations: Confirmations,
     max_queue: usize,
     in_flight: usize,
+    opens: usize,
     stale_route: u64,
     attention_only: bool,
     last_completed: Instant,
@@ -106,6 +107,7 @@ impl Nav {
             confirmations: Confirmations::default(),
             max_queue: 0,
             in_flight: 0,
+            opens: 0,
             stale_route: 0,
             attention_only: false,
             last_completed: Instant::now(),
@@ -128,6 +130,11 @@ impl Nav {
 
     pub fn in_flight(&self) -> usize {
         self.in_flight
+    }
+
+    // A terminal still opening raises nothing itself, so focus is followed meanwhile.
+    fn raising(&self) -> bool {
+        self.in_flight > self.opens
     }
 
     pub fn focus_target(&self) -> crate::model::events::Focus {
@@ -173,7 +180,7 @@ impl Nav {
 
     pub fn on_map(&mut self, map: Arc<Map>, view: &LiveView) {
         self.map = map;
-        if self.in_flight != 0 || self.map.sampled <= self.last_completed {
+        if self.raising() || self.map.sampled <= self.last_completed {
             return;
         }
         self.focused_at = self.map.focused;
@@ -189,13 +196,6 @@ impl Nav {
     }
 
     pub fn on_views(&mut self, view: &LiveView) {
-        let observed = Self::key_at(view, self.focused_at);
-        if still_shown || observed == current {
-            return;
-        }
-        self.set_focused(observed);
-        self.observed_remote = match observed {
-            Some(_) => None,
         let current = *self.focused.borrow();
         // Two sessions can share a terminal, so the one chosen stays while it is still shown there.
         let still_shown = current.is_some_and(|key| {
@@ -203,9 +203,16 @@ impl Nav {
                 .iter()
                 .any(|v| Some(v.location) == self.focused_at && v.shows(key))
         });
+        let observed = Self::key_at(view, self.focused_at);
+        if still_shown || observed == current {
+            return;
+        }
+        self.set_focused(observed);
+        self.observed_remote = match observed {
+            Some(_) => None,
             None => self.remote_at(self.focused_at),
         };
-        if self.in_flight > 0 {
+        if self.raising() {
             return;
         }
         self.selected = observed;
@@ -234,7 +241,7 @@ impl Nav {
             Some(_) => None,
             None => self.remote_at(tty),
         };
-        if self.in_flight > 0 {
+        if self.raising() {
             return;
         }
         self.selected = observed;
@@ -317,7 +324,7 @@ impl Nav {
                 self.last_completed = Instant::now();
                 self.focused_at = location;
                 self.set_focused(key);
-                if self.in_flight == 0 {
+                if !self.raising() {
                     self.selected = key;
                     self.selected_at = location;
                 }
@@ -332,7 +339,7 @@ impl Nav {
         } else if bound.is_some() && self.observed_remote == bound {
             self.observed_remote = None;
         }
-        if self.in_flight > 0 {
+        if self.raising() {
             return;
         }
         if state.focused {
@@ -436,7 +443,11 @@ impl Nav {
             (None, None) => return,
         };
         let (release, queued) = oneshot::channel::<()>();
-        let wait = self.last_gate.replace(queued);
+        let wait = match planned.opened {
+            true => None,
+            false => self.last_gate.replace(queued),
+        };
+        self.opens += usize::from(planned.opened);
         let done = self.done.clone();
         self.in_flight += 1;
         self.max_queue = self.max_queue.max(self.in_flight);
@@ -643,7 +654,10 @@ impl Nav {
 
     pub fn on_done(&mut self, done: Done, active: Option<String>) {
         self.in_flight -= 1;
-        self.last_completed = Instant::now();
+        self.opens -= usize::from(done.opened);
+        if !done.opened {
+            self.last_completed = Instant::now();
+        }
         let Done {
             reply,
             result,

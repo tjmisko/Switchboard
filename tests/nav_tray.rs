@@ -27,7 +27,10 @@ use switchboard::{
     remote,
     wm::Wm,
 };
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::{
+    sync::{mpsc, oneshot, watch},
+    time::timeout,
+};
 
 struct Worker(Child);
 
@@ -289,8 +292,10 @@ async fn should_answer_the_next_command_when_a_terminal_is_still_opening() {
     let circle = Command::Navigate(Verb::Focus(short(worker.key())));
     stage.nav.on_command(circle, reply, started, &view);
 
-    let reply = stage.focus(&short(listed), &view).await;
+    let selector = short(listed);
+    let reply = timeout(SPAWN_GRACE, stage.focus(&selector, &view))
+        .await
+        .unwrap();
     assert_eq!(reply, "error: terminal/window route unavailable\n");
     assert!(opening.try_recv().is_err());
-    assert!(started.elapsed() < SPAWN_GRACE);
 }
