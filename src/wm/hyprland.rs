@@ -6,6 +6,8 @@ use serde_json::Value;
 use std::io;
 #[cfg(unix)]
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
+#[cfg(unix)]
+use tokio::sync::mpsc;
 
 #[cfg(unix)]
 pub(super) async fn watch_hyprland(
@@ -40,6 +42,39 @@ pub(super) async fn watch_hyprland(
         }
         tokio::time::sleep(std::time::Duration::from_secs(2)).await;
     }
+}
+
+#[cfg(unix)]
+pub(super) async fn hyprland_titles() -> Option<mpsc::Receiver<(String, String)>> {
+    let stream = tokio::net::UnixStream::connect(event_socket()?)
+        .await
+        .ok()?;
+    let (found, titles) = mpsc::channel(256);
+    tokio::spawn(async move {
+        let mut lines = tokio::io::BufReader::new(stream).lines();
+        loop {
+            let line = tokio::select! {
+                line = lines.next_line() => line,
+                () = found.closed() => return,
+            };
+            let Ok(Some(line)) = line else {
+                return;
+            };
+            let Some((address, title)) = line
+                .strip_prefix("windowtitlev2>>")
+                .and_then(|payload| payload.split_once(','))
+            else {
+                continue;
+            };
+            let Some(address) = event_address(address) else {
+                continue;
+            };
+            if found.send((address, title.into())).await.is_err() {
+                return;
+            }
+        }
+    });
+    Some(titles)
 }
 
 pub fn event_address(payload: &str) -> Option<String> {
