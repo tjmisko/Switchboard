@@ -7,6 +7,7 @@ use crate::model::live::Seat;
 use crate::model::location::Location;
 use crate::model::status::Status;
 use crate::model::views::{Link, OWN, View, location_of};
+use crate::model::windowless::Windowless;
 use crate::process::ProcessKey;
 use crate::settled::{AgentRow, BindingChange, ClosedAttention, RunRow, SessionRow, Settled};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -79,6 +80,7 @@ impl UnboundHooks {
 pub struct Switchboard {
     agents: Vec<Agent>,
     views: Vec<View>,
+    windowless: Windowless,
     index: HashMap<AgentKey, usize>,
     sessions: HashMap<String, AgentKey>,
     horizon: i64,
@@ -155,7 +157,18 @@ impl Switchboard {
             | EventKind::ReaderDetach { .. } => None,
         };
         let at = event.at;
+        let moves_views = matches!(
+            event.kind,
+            EventKind::ProcessDetect(_)
+                | EventKind::ProcessDeath(_)
+                | EventKind::ViewDetect(_)
+                | EventKind::ViewLinked { .. }
+                | EventKind::AgentHidden { .. }
+        );
         let mut changed = self.apply_inner(event);
+        if changed && moves_views {
+            self.windowless.observe(&self.agents, &self.views, at);
+        }
         if let Some(key) = affected.filter(|_| changed) {
             self.dirty.insert(key);
             let seen = self.seen.entry(key).or_insert(at);
@@ -641,6 +654,10 @@ impl Switchboard {
         self.views.iter()
     }
 
+    pub fn windowless(&self) -> &Windowless {
+        &self.windowless
+    }
+
     pub fn location(&self, agent: AgentKey) -> Option<Location> {
         location_of(&self.views, agent)
     }
@@ -827,6 +844,7 @@ impl Switchboard {
         Some(Seat {
             place: self
                 .location(agent.key())
+                .or_else(|| self.windowless.last_location(agent.key()))
                 .and_then(|location| self.place(location))
                 .or_else(|| self.place(left?.location)),
             observed_at,

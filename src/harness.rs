@@ -1,6 +1,7 @@
 //! Agent harness types, capabilities, and per-harness differences the core reads.
 
 use crate::process::DAEMON;
+use crate::transcript::safe_id;
 use std::io::Read;
 use std::str::FromStr;
 
@@ -55,6 +56,8 @@ pub struct HarnessRules {
     pub batch_verbs: &'static [&'static str],
     pub worker_verbs: &'static [&'static str],
     pub viewer_verbs: &'static [&'static str],
+    // The verb that opens a background session, given its id, in the terminal it runs in.
+    pub attach_verb: Option<&'static str>,
     pub interactive_flags: &'static [&'static str],
     pub user_input_tools: &'static [&'static str],
     pub tool_runner: Option<ToolRunner>,
@@ -116,6 +119,7 @@ impl Harness {
                 ],
                 worker_verbs: &[],
                 viewer_verbs: &[],
+                attach_verb: None,
                 interactive_flags: &[],
                 user_input_tools: &["request_user_input"],
                 tool_runner: None,
@@ -143,6 +147,7 @@ impl Harness {
                 ],
                 worker_verbs: &["bg-spare"],
                 viewer_verbs: &["agents", "attach"],
+                attach_verb: Some("attach"),
                 interactive_flags: &["-p", "--print"],
                 user_input_tools: &["AskUserQuestion", "ExitPlanMode"],
                 tool_runner: Some(ToolRunner::Snapshot),
@@ -163,6 +168,7 @@ impl Harness {
                 batch_verbs: &[],
                 worker_verbs: &[],
                 viewer_verbs: &[],
+                attach_verb: None,
                 interactive_flags: &[],
                 user_input_tools: &[],
                 tool_runner: Some(ToolRunner::Script),
@@ -202,6 +208,7 @@ impl Harness {
                 ],
                 worker_verbs: &[],
                 viewer_verbs: &[],
+                attach_verb: None,
                 interactive_flags: &[],
                 user_input_tools: &[],
                 // Tools run under the background server, not under the TUI process.
@@ -219,6 +226,7 @@ impl Harness {
                 batch_verbs: &[],
                 worker_verbs: &[],
                 viewer_verbs: &[],
+                attach_verb: None,
                 interactive_flags: &[],
                 user_input_tools: &[],
                 tool_runner: None,
@@ -249,6 +257,12 @@ impl Harness {
             ToolRunner::Snapshot => None,
             ToolRunner::Script => Some(script.clone()),
         }
+    }
+
+    // The arguments that attach a terminal to session `id`; none for an id that could be an option.
+    pub fn attach_args(self, id: &str) -> Option<Vec<String>> {
+        let verb = self.rules().attach_verb?;
+        attachable_id(id).then(|| vec![verb.to_owned(), id.to_owned()])
     }
 
     pub fn still_live(self, key: crate::process::ProcessKey) -> bool {
@@ -330,6 +344,10 @@ impl Harness {
             .ok()
             .or_else(|| Source::parse(s).map(Harness::External))
     }
+}
+
+pub fn attachable_id(id: &str) -> bool {
+    safe_id(id) && !id.starts_with('-')
 }
 
 fn titled(arg0: &str) -> Option<(&str, &str)> {

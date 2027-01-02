@@ -17,11 +17,11 @@ fn draw(format: Format, slot: Option<usize>) -> String {
     Bar { format, slot }.draw(&feed, &cells, true, "bars")
 }
 
-const JSON_CELL: &str = r#"{"dim":false,"focused":true,"label":"a&b<c%{d}e","selector":"boot:01:pid:42:start:100","status":"permission","tone":"permission","tooltip":"a&b<c%{d}e\npermission"}"#;
+const JSON_CELL: &str = r#"{"clickable":true,"dim":false,"focused":true,"label":"a&b<c%{d}e","selector":"boot:01:pid:42:start:100","shape":"chip","status":"permission","tone":"permission","tooltip":"a&b<c%{d}e\npermission"}"#;
 
 #[test]
 fn should_print_the_documented_fields_when_the_format_is_json() {
-    let second = r#"{"dim":true,"focused":false,"label":"proj Fix The Bug","selector":"boot:01:pid:43:start:200","status":"working","tone":"working","tooltip":"proj Fix The Bug\nworking"}"#;
+    let second = r#"{"clickable":true,"dim":true,"focused":false,"label":"proj Fix The Bug","selector":"boot:01:pid:43:start:200","shape":"chip","status":"working","tone":"working","tooltip":"proj Fix The Bug\nworking"}"#;
     let board = format!(
         r#"{{"attention":1,"count":2,"mode":"bars","sessions":[{JSON_CELL},{second}],"up":true}}"#
     );

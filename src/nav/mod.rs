@@ -6,7 +6,6 @@ use crate::{
     model::live::{LiveView, Target},
     model::location::Location,
     model::status::{Status, Tone},
-    model::views::View,
     process::ProcessKey,
     remote::{Link, Msg},
     route::{Route, join},
@@ -24,6 +23,7 @@ pub mod commands;
 pub mod focus;
 mod sample;
 mod state;
+pub mod windowless;
 
 pub use sample::{PaneSample, PaneTitle};
 pub use state::{Done, Nav};
@@ -355,14 +355,7 @@ pub fn choose(view: &LiveView, selected: Option<AgentKey>, command: &str) -> Opt
                 .and_then(|id| {
                     rows.iter().find(|t| {
                         let named = match t.key {
-                            AgentKey::Process(key) => {
-                                id == format!("{}:{}", key.pid, key.starttime)
-                                    || id
-                                        == format!(
-                                            "boot:{:032x}:pid:{}:start:{}",
-                                            key.boot, key.pid, key.starttime
-                                        )
-                            }
+                            AgentKey::Process(key) => windowless::named(key, id),
                             AgentKey::Reported { serial } => {
                                 id == format!("{}:{serial}", t.harness.name())
                             }
@@ -386,13 +379,13 @@ pub fn holds_location(key: ProcessKey, location: Location) -> bool {
 }
 
 async fn focus(
-    view: View,
+    (terminal, location): (ProcessKey, Location),
     route: &Route,
     received: Instant,
     raise: bool,
     desktop: (Wm, FocusStrategy),
 ) -> io::Result<u128> {
-    if !holds_location(view.terminal, view.location) {
+    if !holds_location(terminal, location) {
         return Err(io::Error::other("process lifetime ended"));
     }
     dispatch(desktop, route, received, raise).await

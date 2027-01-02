@@ -4,6 +4,31 @@ The daemon publishes every session to `live.json` after each change. A bar is
 anything that shows that file. There are three ways to get one, from most to
 least built in.
 
+## Chips, circles and the session list
+
+Every bar here shows three things:
+
+| Shown | What it is | Click |
+| --- | --- | --- |
+| Chip | A session with a window. | Raises the window. |
+| Circle | A running session that no terminal shows, in its status colour, in a tray at the end of the bar. | Opens a terminal on `claude attach ID`. Does nothing when the session cannot be attached. |
+| Faint chip, `session list` | A terminal on Claude Code's agent list. It has no status. | Raises the terminal. |
+
+A session keeps its chip for two seconds after its window goes, so switching
+sessions in one terminal does not flicker. Circles open in the terminal the
+`terminal` line of the config file names; see [live.md](live.md).
+
+Chips follow the order of `live.json`, and so do the circles among themselves. A
+parked Claude Code session takes the place of the session it continues in either one.
+With two terminals on one session, a click raises the one focused last.
+
+When two sessions would have the same label, each gets a short id after its project:
+the first four characters of its session id, the last four when the first are the
+same, or else its pid.
+
+The built-in bars show up to ten chips and ten more circles. Sessions on another
+host and sessions reported without a terminal stay chips.
+
 ## Built in
 
 - **Waybar** (Linux): ten `custom` modules with one dot or bar per session,
@@ -96,8 +121,8 @@ down it prints an empty board.
 | Format | Prints |
 | --- | --- |
 | `waybar` (default) | The object Waybar's `custom` module reads: `text`, `class`, `tooltip`, plus `up`. |
-| `polybar` | A Polybar line, each session clickable. `bar polybar` is the older spelling. |
-| `text` | `label (status)` for each session, two spaces apart. |
+| `polybar` | A Polybar line, each session clickable. A circle has `○` in place of `●`, and no click when it cannot be attached. `bar polybar` is the older spelling. |
+| `text` | `label (status)` for each session, two spaces apart. A circle starts with `○`; a session list is its label alone. |
 | `json` | The board as JSON, below. |
 
 `--slot N` prints session `N` alone, counting from 0, so each session can be its
@@ -112,10 +137,10 @@ eww, Quickshell or sketchybar.
 | Field | Meaning |
 | --- | --- |
 | `up` | `true` while the daemon publishing `live.json` is alive. |
-| `count` | Sessions shown. |
+| `count` | Sessions shown, not counting session lists. |
 | `attention` | Sessions waiting on a permission prompt, not counting suspended ones. |
 | `mode` | The display mode: `bars`, `dots` or `labels`. |
-| `sessions` | One object per session, in board order. |
+| `sessions` | One object per session or session list, in board order: circles last. |
 
 Each session, and the object `--slot N` prints:
 
@@ -123,7 +148,9 @@ Each session, and the object `--slot N` prints:
 | --- | --- |
 | `selector` | Pass it to `switchboard focus`. |
 | `label` | Project and task, as the board shows them. Not escaped. |
-| `status` | The status name, as in [live.md](live.md). |
+| `status` | The status name, as in [live.md](live.md). Null for a session list. |
+| `shape` | `chip`, `circle` or `listing`, as above. |
+| `clickable` | `false` when `switchboard focus` can do nothing: a circle that cannot be attached. |
 | `tone` | `working`, `idle`, `permission` or `unknown`: the colour to draw. |
 | `focused` | The session's window has focus. |
 | `dim` | Suspended or stale; draw it muted. |
@@ -151,8 +178,8 @@ Or one module per session, repeated for slots 0 to 9:
 }
 ```
 
-The click needs `jq`. The class is the tone, then the status and `focused`,
-`stale`, `suspended` or `remote`, so CSS can style
+The click needs `jq`. The class is the tone, then the status and `circle`,
+`listing`, `focused`, `stale`, `suspended` or `remote`, so CSS can style
 `#custom-switchboard-0.permission` and so on.
 
 ### Polybar

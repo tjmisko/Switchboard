@@ -1,6 +1,7 @@
 //! Board rendering in a terminal. (Occasionally useful, primarily for testing purposes.)
 
 use crate::model::live::LiveView;
+use crate::present::Shape;
 use std::fmt::Write as _; // write!/writeln! into a String
 use std::io::{IsTerminal, Write}; // write_all/flush on stdout
 use std::{sync::Arc, time::Duration};
@@ -43,11 +44,17 @@ pub fn watch_body(cells: &[crate::present::Cell]) -> String {
     let mut body = String::new();
     for cell in cells {
         let workspace = cell.workspace.map(|n| n.to_string()).unwrap_or_default();
-        let focus = if cell.focused { '*' } else { ' ' };
+        let focus = match cell.shape {
+            _ if cell.focused => '*',
+            Shape::Circle => '\u{25cb}',
+            Shape::Chip | Shape::Listing => ' ',
+        };
         writeln!(
             body,
             "{focus} {:<10} {:>3} {} \u{b7} {}",
-            if cell.suspended {
+            if cell.shape == Shape::Listing {
+                ""
+            } else if cell.suspended {
                 "suspended"
             } else {
                 cell.status.name()

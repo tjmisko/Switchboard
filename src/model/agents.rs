@@ -150,6 +150,14 @@ impl Agent {
         }
     }
 
+    // With no view it has no window: it is a worker, or its own terminal shows another agent.
+    pub fn needs_view(&self) -> bool {
+        !self.harness.rules().worker_verbs.is_empty()
+            && self
+                .process()
+                .is_some_and(|process| process.tty != 0 || process.parent.is_none())
+    }
+
     pub fn process(&self) -> Option<&Process> {
         match &self.host {
             Host::Process(process) => Some(process),
