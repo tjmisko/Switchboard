@@ -33,14 +33,16 @@ impl Wake {
         Self::default()
     }
 
-    fn arm(&mut self, dirs: &[PathBuf]) {
+    // Whether the watch is new, so changes before it may have gone unseen.
+    fn arm(&mut self, dirs: &[PathBuf]) -> bool {
         let found: Vec<PathBuf> = dirs.iter().filter(|dir| dir.is_dir()).cloned().collect();
         if found == self.dirs {
-            return;
+            return false;
         }
         let paths: Vec<&Path> = found.iter().map(PathBuf::as_path).collect();
         self.watch = crate::sys::linux::watch_dirs(&paths, Vec::new()).ok();
         self.dirs = found;
+        true
     }
 
     fn watching(&self) -> bool {
@@ -66,7 +68,9 @@ impl Wake {
         Self
     }
 
-    fn arm(&mut self, _dirs: &[PathBuf]) {}
+    fn arm(&mut self, _dirs: &[PathBuf]) -> bool {
+        false
+    }
 
     fn watching(&self) -> bool {
         false
@@ -81,16 +85,33 @@ fn now() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
 
+fn viewers(live: &LiveView) -> bool {
+    live.views.iter().any(|view| !view.shows_itself())
+}
+
 pub async fn run(mut live: watch::Receiver<Arc<LiveView>>, events: mpsc::Sender<Event>) {
     let (sessions, journal) = (paths::sessions(), paths::attach_journal());
     let dirs = [sessions.clone(), journal.clone()];
     let mut wake = Wake::new();
     let mut links = Links::default();
     let (round_done, mut rounds) = mpsc::channel(1);
+    let mut look = true;
+    let mut background = false;
     loop {
-        wake.arm(&dirs);
+        look |= wake.arm(&dirs);
+        look |= background || viewers(&live.borrow());
+        look |= !wake.watching() && links.unread(&journal);
+        if !look {
+            live.borrow_and_update();
+            tokio::select! {
+                () = tokio::time::sleep(QUIET) => {}
+                () = wake.changed() => look = true,
+                changed = live.changed() => if changed.is_err() { return },
+            }
+            continue;
+        }
         let (sessions, journal) = (sessions.clone(), journal.clone());
-        let Ok(reading) = tokio::task::spawn_blocking(move || {
+        let Ok(mut reading) = tokio::task::spawn_blocking(move || {
             links::read(&sessions, &journal, process::boot_id(), |key| {
                 process::key_for_pid(key.pid) == Some(key)
             })
@@ -101,6 +122,10 @@ pub async fn run(mut live: watch::Receiver<Arc<LiveView>>, events: mpsc::Sender<
         };
         let at = now();
         let view = live.borrow_and_update().clone();
+        reading
+            .unparked
+            .retain(|key| view.targets.iter().any(|t| t.key == (*key).into()));
+        background = !reading.workers.is_empty();
         for event in links.observe(&reading, &view.views, at) {
             if events.send(event).await.is_err() {
                 return;
@@ -120,6 +145,7 @@ pub async fn run(mut live: watch::Receiver<Arc<LiveView>>, events: mpsc::Sender<
             let terminals: Vec<_> = view
                 .views
                 .iter()
+                .filter(|view| links.follows(view.terminal))
                 .map(|view| (view.terminal, view.location))
                 .collect();
             let done = round_done.clone();
@@ -128,16 +154,21 @@ pub async fn run(mut live: watch::Receiver<Arc<LiveView>>, events: mpsc::Sender<
                 let _ = done.send(seen).await;
             });
         }
-        let viewers = view.views.iter().any(|view| !view.shows_itself());
-        let pause = match (links.settling(at), viewers && !wake.watching()) {
+        let settling = links.settling(at);
+        background |= settling;
+        look = false;
+        let pause = match (settling, viewers(&view) && !wake.watching()) {
             (true, _) => SETTLING,
             (false, true) => UNWATCHED,
             (false, false) => QUIET,
         };
         tokio::select! {
             () = tokio::time::sleep(pause) => {}
-            () = wake.changed() => {}
-            Some(seen) = rounds.recv() => links.tagged(&seen, now()),
+            () = wake.changed() => look = true,
+            Some(seen) = rounds.recv() => {
+                links.tagged(&seen, now());
+                look = true;
+            }
             changed = live.changed() => if changed.is_err() { return },
         }
     }

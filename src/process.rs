@@ -870,6 +870,8 @@ pub async fn poll_processes(
 ) {
     let (deaths_tx, mut deaths_rx) = mpsc::channel::<ProcessKey>(64);
     let mut watched: HashSet<ProcessKey> = restored.iter().map(|(key, _)| *key).collect();
+    // An older version gave agents to terminals that only show sessions.
+    let mut restored_agents = watched.clone();
     let mut stopped: HashSet<ProcessKey> = restored
         .into_iter()
         .filter_map(|(key, suspended)| suspended.then_some(key))
@@ -931,11 +933,19 @@ pub async fn poll_processes(
                 let Scan { agents: processes, viewers } = scanned;
                 for view in viewers {
                     let key = view.terminal;
-                    if !watched.insert(key) {
+                    let was_agent = restored_agents.remove(&key);
+                    let new = watched.insert(key);
+                    if !new && !was_agent {
                         continue;
+                    }
+                    if was_agent && tx.send(Event::now(EventKind::ProcessDeath(key))).await.is_err() {
+                        return;
                     }
                     if tx.send(Event::now(EventKind::ViewDetect(view))).await.is_err() {
                         return;
+                    }
+                    if !new {
+                        continue;
                     }
                     match open_watch(key) {
                         Some(pidfd) => { tokio::spawn(watch_death(key, pidfd, deaths_tx.clone())); }

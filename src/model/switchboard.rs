@@ -239,18 +239,26 @@ impl Switchboard {
         for view in self.views.iter_mut().filter(|v| v.shows(key)) {
             (view.link, view.evidence) = (Link::Unknown, ENDED);
         }
-        let Some(a) = self.agents.iter_mut().find(|a| a.key() == key) else {
-            return self.views.len() != views;
+        let unviewed = self.views.len() != views;
+        let Some(a) = self
+            .agents
+            .iter_mut()
+            .find(|a| a.key() == key && a.ended_at.is_none())
+        else {
+            if unviewed {
+                self.claim_all(at);
+            }
+            return unviewed;
         };
-        if a.ended_at.is_some() {
-            return false;
-        }
         let end = at.max(a.observed_at);
         a.ended_at = Some(end);
         a.spans.close(at);
         if let (Some(session), Some(_)) = (a.session.clone(), key.process()) {
             self.bindings
                 .push(BindingChange::Close { session, key, end });
+        }
+        if unviewed {
+            self.claim_all(at);
         }
         true
     }
@@ -277,7 +285,7 @@ impl Switchboard {
                 link,
                 evidence,
             } => self.relink(terminal, link, evidence, event.at),
-            EventKind::AgentHidden { key, hidden } => self.hide(key, hidden),
+            EventKind::AgentHidden { key, hidden } => self.hide(key, hidden, event.at),
             EventKind::AttachId { key, id } => {
                 let Some(agent) = self
                     .agents
@@ -740,7 +748,7 @@ impl Switchboard {
         self.live(key).is_some_and(|agent| agent.hidden)
     }
 
-    fn hide(&mut self, key: AgentKey, hidden: bool) -> bool {
+    fn hide(&mut self, key: AgentKey, hidden: bool, at: i64) -> bool {
         let Some(agent) = self
             .agents
             .iter_mut()
@@ -760,6 +768,7 @@ impl Switchboard {
                 (view.link, view.evidence) = (Link::Unknown, PARKED);
             }
         }
+        self.claim_all(at);
         true
     }
 
@@ -774,12 +783,33 @@ impl Switchboard {
     }
 
     fn route_session(&self, key: Option<AgentKey>, session: &str) -> Option<AgentKey> {
+        if let Some(agent) = key.and_then(|key| self.live(key)) {
+            let others = agent.session.as_deref().is_some_and(|own| own != session);
+            // A replayed hook already names the agent it was routed to.
+            if self.deferred || !(agent.hidden || others) {
+                return Some(agent.key());
+            }
+        }
         let held = self.sessions.get(session).copied();
         held.and_then(|key| self.live(key))
             .filter(|agent| !agent.hidden)
             .or_else(|| self.live(key?))
             .map(Agent::key)
             .or(held)
+    }
+
+    // A closing hook from an agent that lost its session says nothing about the new holder.
+    pub(crate) fn closes_elsewhere(&self, hook: &Hook) -> bool {
+        closing(&hook.action)
+            && self
+                .route(hook)
+                .and_then(|key| self.live(key))
+                .is_some_and(|agent| {
+                    agent.session.is_none()
+                        && self
+                            .holder(&hook.session)
+                            .is_some_and(|holder| holder != agent.key() && !self.hidden(holder))
+                })
     }
 
     fn bind(&mut self, key: AgentKey, session: &str, at: i64, evidence: Evidence) -> Bound {
@@ -852,17 +882,11 @@ impl Switchboard {
                     || (hook.action == Action::RunStart
                         && hook.writer.is_empty()
                         && at > agent.session_bound_at)));
-        if !agent.harness.rules().binds_on_closing_hook
-            && needs_binding
-            && matches!(
-                hook.action,
-                Action::SessionEnd
-                    | Action::RunEnd
-                    | Action::RunFailed
-                    | Action::RunLimited
-                    | Action::AttentionClear
-            )
-        {
+        if !agent.harness.rules().binds_on_closing_hook && needs_binding && closing(&hook.action) {
+            return None;
+        }
+        // The journal leaves these out, and a replay does not know which agents were hidden.
+        if !self.deferred && self.closes_elsewhere(hook) {
             return None;
         }
         if !needs_binding && agent.session.as_deref() != Some(&hook.session) {
@@ -1222,6 +1246,17 @@ impl Switchboard {
             .retain(|session, _| sessions.contains_key(session));
         removed
     }
+}
+
+fn closing(action: &Action) -> bool {
+    matches!(
+        action,
+        Action::SessionEnd
+            | Action::RunEnd
+            | Action::RunFailed
+            | Action::RunLimited
+            | Action::AttentionClear
+    )
 }
 
 fn target_parent_session(

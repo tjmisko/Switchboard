@@ -9,6 +9,8 @@ const MAX_TITLE: usize = 256;
 const WAIT: Duration = Duration::from_millis(600);
 const POLL: Duration = Duration::from_millis(100);
 const SETTLE: Duration = Duration::from_millis(200);
+// What Claude itself shows for a session with no name.
+const UNNAMED: &str = "Claude Code";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PaneNow {
@@ -22,7 +24,8 @@ pub struct PaneNow {
 // What a tag needs from the desktop, so tests can stand in a fake.
 pub trait Screen: Sync {
     fn write(&self, worker: ProcessKey, title: &str) -> impl Future<Output = bool> + Send;
-    fn panes(&self) -> impl Future<Output = Vec<PaneNow>> + Send;
+    // None when the desktop could not be read, which says nothing about the titles.
+    fn panes(&self) -> impl Future<Output = Option<Vec<PaneNow>>> + Send;
     fn changes(&self) -> impl Future<Output = Option<mpsc::Receiver<(String, String)>>> + Send;
 }
 
@@ -86,13 +89,38 @@ impl Round<'_> {
     }
 }
 
+async fn first_panes(screen: &impl Screen) -> Vec<PaneNow> {
+    let until = Instant::now() + WAIT;
+    loop {
+        if let Some(panes) = screen.panes().await {
+            return panes;
+        }
+        if Instant::now() >= until {
+            return Vec::new();
+        }
+        tokio::time::sleep(POLL).await;
+    }
+}
+
+fn blank(title: &str) -> bool {
+    clean(title).trim().is_empty()
+}
+
 pub async fn round(
     screen: &impl Screen,
     workers: &[Tagged],
     terminals: &[(ProcessKey, Location)],
 ) -> Vec<(ProcessKey, ProcessKey)> {
     let mut changes = screen.changes().await;
-    let before = screen.panes().await;
+    let before = first_panes(screen).await;
+    let readable = before.iter().any(|pane| {
+        !pane.shared
+            && (changes.is_some() || !blank(&pane.title))
+            && terminals.iter().any(|(_, at)| *at == pane.location)
+    });
+    if !readable {
+        return Vec::new();
+    }
     let mut windows: HashMap<&str, Vec<Location>> = HashMap::new();
     for pane in &before {
         windows.entry(&pane.window).or_default().push(pane.location);
@@ -131,7 +159,7 @@ pub async fn round(
                 }
                 None => changes = None,
             },
-            () = tokio::time::sleep(POLL) => round.saw_panes(&screen.panes().await),
+            () = tokio::time::sleep(POLL) => round.saw_panes(&screen.panes().await.unwrap_or_default()),
         }
     }
     restore(screen, workers, &before, &round).await;
@@ -139,7 +167,7 @@ pub async fn round(
 }
 
 async fn restore(screen: &impl Screen, workers: &[Tagged], before: &[PaneNow], round: &Round<'_>) {
-    let now = screen.panes().await;
+    let now = screen.panes().await.unwrap_or_default();
     for (worker, tag) in &round.tags {
         let showing: Vec<Location> = round
             .seen
@@ -151,32 +179,33 @@ async fn restore(screen: &impl Screen, workers: &[Tagged], before: &[PaneNow], r
             })
             .collect();
         let still = now.iter().any(|pane| pane.title.contains(tag));
+        let replaced = now.iter().any(|pane| showing.contains(&pane.location)) && !still;
         // Claude has already written a newer title everywhere the tag was seen.
-        if !showing.is_empty() && !still {
+        if replaced {
             continue;
         }
         let old = before
             .iter()
-            .filter(|pane| !pane.title.contains(PREFIX))
+            .filter(|pane| !pane.title.contains(PREFIX) && !blank(&pane.title))
             .find(|pane| showing.contains(&pane.location))
             .map(|pane| pane.title.as_str());
         let name = workers
             .iter()
             .find(|tagged| tagged.worker == *worker)
-            .and_then(|tagged| tagged.name.as_deref());
-        screen.write(*worker, old.or(name).unwrap_or("")).await;
+            .and_then(|tagged| tagged.name.as_deref())
+            .filter(|name| !blank(name));
+        screen.write(*worker, old.or(name).unwrap_or(UNNAMED)).await;
     }
 }
 
 pub struct Desktop;
 
+// The controlling tty may be that of the terminal that started the daemon.
 fn worker_tty(worker: ProcessKey) -> Option<PathBuf> {
     if crate::process::key_for_pid(worker.pid) != Some(worker) {
         return None;
     }
-    crate::sys::stdin_path(worker.pid)
-        .filter(|path| path.starts_with("/dev/pts"))
-        .or_else(|| crate::sys::tty_path(crate::sys::stat(worker.pid).ok()??.tty))
+    crate::sys::stdin_path(worker.pid).filter(|path| path.starts_with("/dev/pts"))
 }
 
 impl Screen for Desktop {
@@ -189,11 +218,10 @@ impl Screen for Desktop {
         .unwrap_or(false)
     }
 
-    async fn panes(&self) -> Vec<PaneNow> {
-        let Ok(map) = crate::nav::refresh(Wm::detect()).await else {
-            return Vec::new();
-        };
-        map.routes
+    async fn panes(&self) -> Option<Vec<PaneNow>> {
+        let map = crate::nav::refresh(Wm::detect()).await.ok()?;
+        let panes = map
+            .routes
             .iter()
             .map(|(location, route)| {
                 let window = &route.window.address;
@@ -205,7 +233,8 @@ impl Screen for Desktop {
                     shared: route.pane().handle == PaneHandle::Window && panes.count() > 1,
                 }
             })
-            .collect()
+            .collect();
+        Some(panes)
     }
 
     async fn changes(&self) -> Option<mpsc::Receiver<(String, String)>> {

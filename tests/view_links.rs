@@ -11,7 +11,7 @@ use switchboard::{
     model::location::Location,
     model::status::Status,
     model::tasks::Classifier,
-    model::views::Link,
+    model::views::{Link, View},
     process::ProcessKey,
     scan::Scanner,
     sys::ProcState,
@@ -655,6 +655,87 @@ fn should_apply_a_claim_when_the_shown_agent_is_found_after_its_link() {
     stage.detect(203, 0);
     let agent = stage.board.agents().last().unwrap();
     assert_eq!(agent.spans.status(), Status::Permission);
+}
+
+#[test]
+fn should_drop_a_claim_when_the_terminal_runs_its_own_session_again_or_closes() {
+    let back = EventKind::AgentHidden {
+        key: key(ONE).into(),
+        hidden: false,
+    };
+    for (tag, kind) in [
+        ("back", back),
+        ("closed", EventKind::ProcessDeath(key(ONE))),
+    ] {
+        let mut stage = Stage::new(&format!("claim-{tag}"));
+        stage.board.apply(claims(&[(ONE, Status::Permission)], 10));
+        stage.board.apply(linked(ONE, shows(A), 20));
+        assert_eq!(stage.sessions()[2].2, Status::Permission);
+        stage.board.apply(event(30, kind));
+        assert_eq!(stage.sessions()[2].2, Status::Idle, "{tag}");
+    }
+}
+
+#[test]
+fn should_drop_a_claim_when_a_terminal_with_no_agent_closes() {
+    let mut stage = Stage::new("claim-viewer");
+    stage
+        .board
+        .apply(event(5, EventKind::ProcessDeath(key(ONE))));
+    let view = View {
+        terminal: key(ONE),
+        location: Location::Tty(ONE),
+        link: shows(A),
+        evidence: "test",
+    };
+    stage.board.apply(event(6, EventKind::ViewDetect(view)));
+    stage.board.apply(claims(&[(ONE, Status::Permission)], 10));
+    assert_eq!(stage.sessions()[2].2, Status::Permission);
+    stage
+        .board
+        .apply(event(20, EventKind::ProcessDeath(key(ONE))));
+    assert_eq!(stage.sessions()[2].2, Status::Idle);
+}
+
+fn never_parked(tag: &str) -> Stage {
+    let mut stage = Stage::new(tag);
+    stage.hide(ONE, false);
+    let record = format!(r#"{{"pid":{ONE},"procStart":"7","kind":"interactive"}}"#);
+    stage.write(ONE, &record);
+    stage.rest();
+    stage
+}
+
+#[test]
+fn should_show_its_own_session_again_when_a_terminal_that_was_never_parked_leaves_another() {
+    let mut stage = never_parked("home");
+    for id in ["x", "y"] {
+        stage.open(id, ONE, A);
+        assert_eq!(stage.link(ONE), shows(A));
+        stage.flag(A, true);
+        stage.rest();
+        assert_eq!(stage.link(ONE), shows(ONE));
+    }
+}
+
+#[test]
+fn should_show_its_own_session_again_when_what_a_terminal_opened_never_came_on_screen() {
+    let mut stage = never_parked("home-unknown");
+    stage.entry("x", ONE, stage.at);
+    stage.rest();
+    assert_eq!(stage.link(ONE), Link::Unknown);
+    stage.until(stage.at + 11_000);
+    assert_eq!(stage.link(ONE), shows(ONE));
+}
+
+#[test]
+fn should_stay_unknown_when_a_session_on_screen_could_be_the_one_it_opened() {
+    let mut stage = never_parked("home-tie");
+    stage.open("x", TWO, A);
+    stage.until(5_000);
+    stage.entry("y", ONE, 5_000);
+    stage.until(20_000);
+    assert_eq!(stage.link(ONE), Link::Unknown);
 }
 
 #[test]
