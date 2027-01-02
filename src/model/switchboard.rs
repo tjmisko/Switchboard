@@ -131,6 +131,7 @@ impl Switchboard {
             EventKind::Usage(_)
             | EventKind::ViewDetect(_)
             | EventKind::ViewLinked { .. }
+            | EventKind::ViewFocused(_)
             | EventKind::ToolCallObserved(_)
             | EventKind::Placement(_)
             | EventKind::StatusClaims(_)
@@ -221,6 +222,22 @@ impl Switchboard {
         true
     }
 
+    // The view focused last goes first, so it is the one that gives its agent a location.
+    fn focus_view(&mut self, terminal: ProcessKey, at: i64) -> bool {
+        let Some(index) = self.views.iter().position(|v| v.terminal == terminal) else {
+            return false;
+        };
+        let moved = match self.views[index].link {
+            Link::Agent(key) => self.views[..index].iter().any(|v| v.shows(key)),
+            Link::Nothing | Link::Unknown => false,
+        };
+        self.views[..=index].rotate_right(1);
+        if moved {
+            self.claim_all(at);
+        }
+        moved
+    }
+
     fn detect(&mut self, mut agent: Agent) -> bool {
         let key = agent.key();
         if self.index.contains_key(&key) {
@@ -285,6 +302,7 @@ impl Switchboard {
                 link,
                 evidence,
             } => self.relink(terminal, link, evidence, event.at),
+            EventKind::ViewFocused(terminal) => self.focus_view(terminal, event.at),
             EventKind::AgentHidden { key, hidden } => self.hide(key, hidden, event.at),
             EventKind::AttachId { key, id } => {
                 let Some(agent) = self

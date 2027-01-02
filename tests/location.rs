@@ -149,8 +149,8 @@ fn should_write_tty_0_and_navigable_false_to_live_json_when_a_session_has_no_loc
 fn should_refuse_a_focus_when_the_process_no_longer_holds_the_tty_it_was_routed_by() {
     let key = key_for_pid(std::process::id() as i32).unwrap();
     let held = switchboard::sys::stat(key.pid).unwrap().unwrap().tty;
-    assert!(holds_location(key.into(), Location::Tty(held)));
-    assert!(!holds_location(key.into(), Location::Tty(held + 1)));
+    assert!(holds_location(key, Location::Tty(held)));
+    assert!(!holds_location(key, Location::Tty(held + 1)));
 }
 
 #[test]
@@ -161,5 +161,5 @@ fn should_refuse_a_focus_when_the_process_lifetime_differs() {
         starttime: key.starttime + 1,
         ..key
     };
-    assert!(!holds_location(reused.into(), Location::Tty(held)));
+    assert!(!holds_location(reused, Location::Tty(held)));
 }

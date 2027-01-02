@@ -15,6 +15,7 @@ use crate::{
     model::live::LiveView,
     model::location::Location,
     model::status::Status,
+    process::ProcessKey,
     reattach::Unbound,
     remote::{Link, Msg},
     route::Route,
@@ -34,6 +35,7 @@ pub struct Done {
     address: Option<String>,
     route: Option<Route>,
     pid: i64,
+    location: Option<Location>,
     local: Option<AgentKey>,
     remote: Option<RemoteKey>,
     received: Instant,
@@ -45,6 +47,7 @@ struct Planned {
     address: Option<String>,
     route: Option<Route>,
     pid: i64,
+    location: Option<Location>,
     local: Option<AgentKey>,
     remote: Option<RemoteKey>,
 }
@@ -53,6 +56,8 @@ pub struct Nav {
     map: Arc<Map>,
     selected: Option<AgentKey>,
     selected_remote: Option<RemoteKey>,
+    selected_at: Option<Location>,
+    focused_at: Option<Location>,
     observed_remote: Option<RemoteKey>,
     confirmations: Confirmations,
     max_queue: usize,
@@ -87,6 +92,8 @@ impl Nav {
             map,
             selected: None,
             selected_remote: None,
+            selected_at: None,
+            focused_at: None,
             observed_remote: None,
             confirmations: Confirmations::default(),
             max_queue: 0,
@@ -142,12 +149,12 @@ impl Nav {
         });
     }
 
-    fn key_at(view: &LiveView, tty: Option<Location>) -> Option<AgentKey> {
-        let tty = tty?;
-        view.targets
-            .iter()
-            .find(|t| t.location == Some(tty))
-            .map(|t| t.key)
+    pub fn focused_terminal(&self, view: &LiveView) -> Option<ProcessKey> {
+        Some(view.view_at(self.focused_at?)?.terminal)
+    }
+
+    fn key_at(view: &LiveView, location: Option<Location>) -> Option<AgentKey> {
+        view.shown_at(location?)
     }
 
     fn remote_at(&self, tty: Option<Location>) -> Option<RemoteKey> {
@@ -160,7 +167,9 @@ impl Nav {
         if self.in_flight != 0 || self.map.sampled <= self.last_completed {
             return;
         }
-        self.selected = Self::key_at(view, self.map.focused);
+        self.focused_at = self.map.focused;
+        self.selected_at = self.focused_at;
+        self.selected = Self::key_at(view, self.focused_at);
         self.set_focused(self.selected);
         let remote = match self.selected {
             Some(_) => None,
@@ -168,6 +177,24 @@ impl Nav {
         };
         self.observed_remote = remote.clone();
         self.selected_remote = remote;
+    }
+
+    pub fn on_views(&mut self, view: &LiveView) {
+        let observed = Self::key_at(view, self.focused_at);
+        if observed == *self.focused.borrow() {
+            return;
+        }
+        self.set_focused(observed);
+        self.observed_remote = match observed {
+            Some(_) => None,
+            None => self.remote_at(self.focused_at),
+        };
+        if self.in_flight > 0 {
+            return;
+        }
+        self.selected = observed;
+        self.selected_at = self.focused_at;
+        self.selected_remote = self.observed_remote.clone();
     }
 
     pub fn on_active_window(&mut self, map: Arc<Map>, address: Option<String>, view: &LiveView) {
@@ -178,19 +205,14 @@ impl Nav {
         if let Some(address) = address.as_ref().filter(|_| by_event) {
             self.confirmations.confirm(address, Instant::now());
         }
-        let current = self.selected.and_then(|k| {
-            view.targets
-                .iter()
-                .find(|t| t.key == k)
-                .and_then(|t| t.location)
-        });
-        let tty = route_for_address(&self.map.routes, address.as_deref(), current);
+        let tty = route_for_address(&self.map.routes, address.as_deref(), self.selected_at);
         let mut next = (*self.map).clone();
         next.focused = tty;
         self.map = Arc::new(next);
         self.maps.send_replace(self.map.clone());
         let observed = Self::key_at(view, tty);
         self.last_completed = Instant::now();
+        self.focused_at = tty;
         self.set_focused(observed);
         self.observed_remote = match observed {
             Some(_) => None,
@@ -200,6 +222,7 @@ impl Nav {
             return;
         }
         self.selected = observed;
+        self.selected_at = tty;
         self.selected_remote = self.observed_remote.clone();
     }
 
@@ -268,23 +291,19 @@ impl Nav {
             crate::counters::FOCUS_PANE.arrived(delay_us);
         }
         if let Some(tty) = pane_tty(&self.map.routes, state) {
-            let key = Self::key_at(view, Some(tty));
-            let current = self.selected.and_then(|k| {
-                view.targets
-                    .iter()
-                    .find(|t| t.key == k)
-                    .and_then(|t| t.location)
-            });
-            let next = match (state.focused, key) {
-                (true, key) => Some(key),
-                (false, _) if current == Some(tty) => Some(None),
-                _ => None,
+            let next = match state.focused {
+                true => Some(Some(tty)),
+                false if self.selected_at == Some(tty) => Some(None),
+                false => None,
             };
-            if let Some(next) = next {
+            if let Some(location) = next {
+                let key = Self::key_at(view, location);
                 self.last_completed = Instant::now();
-                self.set_focused(next);
+                self.focused_at = location;
+                self.set_focused(key);
                 if self.in_flight == 0 {
-                    self.selected = next;
+                    self.selected = key;
+                    self.selected_at = location;
                 }
             }
         }
@@ -403,6 +422,7 @@ impl Nav {
                 address,
                 route,
                 pid,
+                location,
                 local,
                 remote,
             } = planned;
@@ -414,6 +434,7 @@ impl Nav {
                 address,
                 route,
                 pid,
+                location,
                 local,
                 remote,
                 received,
@@ -431,26 +452,30 @@ impl Nav {
     ) -> Planned {
         self.selected = Some(key);
         self.selected_remote = None;
-        let location = view
-            .targets
-            .iter()
-            .find(|t| t.key == key)
-            .and_then(|t| t.location);
-        let routed = location.and_then(|location| {
-            route_for_command(&self.map.routes, location, self.map.sampled, Instant::now())
-                .map(|found| (location, found))
+        let shown = view.view_of(key).copied();
+        let location = shown.map(|v| v.location);
+        self.selected_at = location;
+        let routed = shown.and_then(|v| {
+            route_for_command(
+                &self.map.routes,
+                v.location,
+                self.map.sampled,
+                Instant::now(),
+            )
+            .map(|found| (v, found))
         });
         let mut planned = Planned {
             work: Box::pin(async { Err(io::Error::other("terminal/window route unavailable")) }),
             address: None,
             route: None,
             pid: i64::from(key.parts().0),
+            location,
             local: Some(key),
             remote: None,
         };
         #[cfg(target_os = "macos")]
         if routed.is_none() {
-            let pid = key.parts().0;
+            let pid = shown.map_or(key.parts().0, |v| v.terminal.pid);
             planned.work = Box::pin(async move {
                 let parent = |pid| crate::sys::stat(pid).ok().flatten().map(|stat| stat.ppid);
                 tokio::task::spawn_blocking(move || {
@@ -461,15 +486,16 @@ impl Nav {
                 Ok(received.elapsed().as_micros())
             });
         }
-        if let Some((location, (route, stale))) = routed {
+        if let Some((shown, (route, stale))) = routed {
             self.stale_route += u64::from(stale);
             planned.address = Some(route.window.address.clone());
             planned.route = Some(route.clone());
             let raise = multi_window(desktop.1.is_app_level(), &self.map.routes, route);
             let route = route.clone();
-            planned.work = Box::pin(async move {
-                super::focus(key, location, &route, received, raise, desktop).await
-            });
+            planned.work =
+                Box::pin(
+                    async move { super::focus(shown, &route, received, raise, desktop).await },
+                );
         }
         planned
     }
@@ -485,21 +511,20 @@ impl Nav {
         let remote = self.link.view.borrow().clone();
         let row = remote.rows.iter().find(|r| r.key == *key);
         let pane = row.and_then(|r| r.pane);
-        let route = pane
-            .and_then(|(gui, window, pane)| {
-                let state = PaneState {
-                    gui,
-                    window,
-                    pane,
-                    focused: false,
-                    seen_ms: None,
-                };
-                route_for_command(
-                    &self.map.routes,
-                    pane_tty(&self.map.routes, &state)?,
-                    self.map.sampled,
-                    Instant::now(),
-                )
+        let location = pane.and_then(|(gui, window, pane)| {
+            let state = PaneState {
+                gui,
+                window,
+                pane,
+                focused: false,
+                seen_ms: None,
+            };
+            pane_tty(&self.map.routes, &state)
+        });
+        self.selected_at = location;
+        let route = location
+            .and_then(|location| {
+                route_for_command(&self.map.routes, location, self.map.sampled, Instant::now())
             })
             .map(|(route, stale)| {
                 self.stale_route += u64::from(stale);
@@ -510,6 +535,7 @@ impl Nav {
             address: None,
             route: None,
             pid: key.pid,
+            location,
             local: None,
             remote: Some(key.clone()),
         };
@@ -548,6 +574,7 @@ impl Nav {
             address,
             route,
             pid,
+            location,
             local,
             remote,
             received,
@@ -561,6 +588,7 @@ impl Nav {
                 return;
             }
         };
+        self.focused_at = location;
         self.set_focused(local);
         self.observed_remote = remote;
         match (strategy.confirm(), address, route) {

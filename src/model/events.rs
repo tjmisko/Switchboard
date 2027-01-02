@@ -34,6 +34,7 @@ pub enum EventKind {
         link: Link,
         evidence: &'static str,
     },
+    ViewFocused(ProcessKey),
     ProcessDeath(ProcessKey),
     ReportedEnd {
         serial: u64,

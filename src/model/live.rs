@@ -110,6 +110,27 @@ impl LiveView {
             && self.attach_ids == other.attach_ids
     }
 
+    // Views are ordered by when each was last focused, newest first.
+    pub fn view_of(&self, agent: AgentKey) -> Option<&View> {
+        self.views.iter().find(|view| view.shows(agent))
+    }
+
+    pub fn view_at(&self, location: Location) -> Option<&View> {
+        let here = || self.views.iter().filter(|view| view.location == location);
+        self.targets
+            .iter()
+            .find_map(|target| here().find(|view| view.shows(target.key)))
+            .or_else(|| here().next())
+    }
+
+    pub fn shown_at(&self, location: Location) -> Option<AgentKey> {
+        let view = self.view_at(location)?;
+        self.targets
+            .iter()
+            .map(|target| target.key)
+            .find(|key| view.shows(*key))
+    }
+
     pub fn views_itself(&self, agent: AgentKey) -> bool {
         self.views
             .iter()
