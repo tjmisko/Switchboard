@@ -102,6 +102,19 @@ pub fn ssh_args(key: &RemoteKey) -> Vec<String> {
     ]
 }
 
+/// mosh starts a program without a shell, so `sh` finds the home directory. mosh also drops
+/// the exit status, so a failure waits for Enter on the host, where its message is.
+pub fn mosh_args(key: &RemoteKey) -> Vec<String> {
+    let attach = format!("~/.local/bin/{} attach {}", crate::config::NAME, key.tail());
+    vec![
+        "--".into(),
+        key.host.clone(),
+        "sh".into(),
+        "-c".into(),
+        format!("{attach} || {{ printf 'press Enter to close'; read -r _; }}"),
+    ]
+}
+
 // The command that attaches a terminal to session `id`. The program is looked up where the
 // session's own process would find it, since the daemon's PATH may not have it.
 pub fn session_command(
@@ -193,6 +206,25 @@ async fn keep_reporting(key: RemoteKey, mut told: bool) {
     }
 }
 
+// Whether mosh ran and ended well. ssh takes its place otherwise.
+async fn over_mosh(key: &RemoteKey) -> bool {
+    match crate::config::attach_mosh() {
+        Ok(true) => {}
+        Ok(false) => return false,
+        Err(error) => {
+            eprintln!("switchboard: {error}; using ssh");
+            return false;
+        }
+    }
+    let mut mosh = tokio::process::Command::new("mosh");
+    match mosh.args(mosh_args(key)).status().await {
+        Ok(status) if status.success() => return true,
+        Ok(_) => eprintln!("switchboard: mosh failed; using ssh"),
+        Err(error) => eprintln!("switchboard: mosh: {error}; using ssh"),
+    }
+    false
+}
+
 async fn attach_remote(selector: &str) -> io::Result<()> {
     let key = RemoteKey::from_selector(selector)
         .ok_or_else(|| io::Error::other("attach: malformed selector"))?;
@@ -205,6 +237,10 @@ async fn attach_remote(selector: &str) -> io::Result<()> {
         let mut out = io::stdout();
         let _ = out.write_all(&bytes);
         let _ = out.flush();
+    }
+    if over_mosh(&key).await {
+        reports.abort();
+        return Ok(());
     }
     let status = tokio::process::Command::new("ssh")
         .args(ssh_args(&key))

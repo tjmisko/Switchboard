@@ -126,6 +126,16 @@ terminal that is running: WezTerm first, then foot, kitty or Alacritty.
 terminal wezterm start --
 ```
 
+`attach mosh` in the config file reaches the host over mosh instead of ssh, so the
+window survives sleep and a change of network. Both machines need mosh, and the host's
+firewall must let its UDP ports through (60000 to 61000 by default). If mosh is missing
+or exits with an error, ssh is used. If the UDP ports are blocked, mosh keeps trying
+instead: press `Ctrl-^ .` to leave it.
+
+```
+attach mosh
+```
+
 ## Live socket
 
 The daemon also pushes each view over `live.sock`, a Unix socket beside

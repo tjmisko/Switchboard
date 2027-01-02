@@ -73,6 +73,17 @@ fn should_open_the_terminal_in_use_when_none_is_configured() {
 }
 
 #[test]
+fn should_attach_over_ssh_when_the_config_does_not_name_mosh() {
+    let mosh = |text| switchboard::config::resolve_attach_mosh(text);
+    assert!(!mosh(None).unwrap());
+    assert!(!mosh(Some("attach ssh\n")).unwrap());
+    assert!(mosh(Some("attach mosh\n")).unwrap());
+    for bad in ["attach\n", "attach telnet\n", "attach mosh\nattach ssh\n"] {
+        assert!(mosh(Some(bad)).is_err(), "{bad:?}");
+    }
+}
+
+#[test]
 fn should_split_the_configured_terminal_when_the_config_names_one() {
     let terminal =
         switchboard::config::resolve_terminal(Some("terminal  foot  -e   # comment\n"), &[])
