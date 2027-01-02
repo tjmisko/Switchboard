@@ -47,6 +47,25 @@ def focused_pane(cli):
     return clients[0]["focused_pane_id"] if clients else None
 
 
+def outside_wezterm(env, socket):
+    cli = {k: v for k, v in env.items() if k != "WEZTERM_PANE"}
+    return {**cli, "WEZTERM_UNIX_SOCKET": str(socket)}
+
+
+def first_pane(cli):
+    listed = run("wezterm", "cli", "list", "--format", "json", env=cli)
+    panes = json.loads(listed) if listed else []
+    return str(panes[0]["pane_id"]) if panes else None
+
+
+def open_agents(cli, agent, timeout=10):
+    if until(lambda: first_pane(cli), timeout) is None:
+        sys.exit("throwaway GUI never listed a pane")
+    pane = first_pane(cli)
+    run("wezterm", "cli", "split-pane", "--pane-id", pane, "--right", "--", *agent, env=cli)
+    run("wezterm", "cli", "spawn", "--pane-id", pane, "--new-window", "--", *agent, env=cli)
+
+
 def targets():
     return json.loads(run(SWITCHBOARD, "list"))["targets"]
 
@@ -181,9 +200,8 @@ def main():
         socket = SOCKETS / f"gui-sock-{gui.pid}"
         if not until(socket.exists, 10):
             sys.exit("throwaway GUI never opened its socket")
-        cli = {**ENV, "WEZTERM_UNIX_SOCKET": str(socket)}
-        run("wezterm", "cli", "split-pane", "--right", "--", *agent, env=cli)
-        run("wezterm", "cli", "spawn", "--new-window", "--", *agent, env=cli)
+        cli = outside_wezterm(ENV, socket)
+        open_agents(cli, agent)
         mine = lambda: [t for t in targets() if t["tty"] in {p["tty"] for p in panes()}]
         panes = lambda: [{"tty": os.stat(p["tty_name"]).st_rdev, "id": p["pane_id"], "active": p["is_active"]}
                          for p in json.loads(run("wezterm", "cli", "list", "--format", "json", env=cli))]
@@ -223,4 +241,5 @@ def main():
         subprocess.run([FRONT, str(original)], capture_output=True)
 
 
-main()
+if __name__ == "__main__":
+    main()
