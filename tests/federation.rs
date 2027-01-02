@@ -1,10 +1,10 @@
 use serde_json::{Value, json};
-use std::collections::HashMap;
 use switchboard::{
     Harness,
     federation::{transition_log as log, *},
     model::events::{Focus, Place},
     model::live::Target,
+    model::location::Location,
     process::ProcessKey,
 };
 use tokio::io::BufReader;
@@ -36,6 +36,15 @@ fn hosts_with(rows: Vec<Value>) -> Hosts {
 
 fn value(pid: i64, start: u64) -> String {
     format!("box:boot:{BOOT}:pid:{pid}:start:{start}")
+}
+
+fn alpha(pid: i64, starttime: u64) -> RemoteKey {
+    RemoteKey {
+        host: "alpha".into(),
+        boot: BOOT.into(),
+        pid,
+        starttime,
+    }
 }
 
 #[test]
@@ -313,7 +322,7 @@ fn should_bind_the_pane_when_the_session_is_known() {
     let key = bindings
         .bind(&hosts, &value(42, 100), (7, 1, 3), 0)
         .unwrap();
-    assert_eq!(bindings.bound[&key], (7, 1, 3));
+    assert_eq!(bindings.spots(&key), [Spot::Pane((7, 1, 3))]);
 }
 
 #[test]
@@ -325,7 +334,7 @@ fn should_reject_the_bind_when_the_starttime_is_stale() {
         Err(BindError::StaleStart)
     );
     bindings.retry(&hosts, 1);
-    assert!(bindings.bound.is_empty());
+    assert!(bindings.spots(&alpha(42, 99)).is_empty());
 }
 
 #[test]
@@ -362,7 +371,7 @@ fn should_bind_later_when_the_snapshot_arrives_after_the_user_var() {
     );
     hosts.apply("alpha", line(2, vec![row(42, 100, 1)]), 1100);
     bindings.retry(&hosts, 1100);
-    assert_eq!(bindings.bound.len(), 1);
+    assert_eq!(bindings.spots(&alpha(42, 100)).len(), 1);
 }
 
 #[test]
@@ -372,7 +381,7 @@ fn should_forget_a_pending_bind_when_it_waits_too_long() {
     let _ = bindings.bind(&hosts, &value(42, 100), (7, 1, 3), 0);
     hosts.apply("alpha", line(2, vec![row(42, 100, 1)]), 1100);
     bindings.retry(&hosts, PENDING_MS + 1);
-    assert!(bindings.bound.is_empty());
+    assert!(bindings.spots(&alpha(42, 100)).is_empty());
 }
 
 #[test]
@@ -385,8 +394,8 @@ fn should_move_the_binding_when_a_pane_shows_a_new_session() {
     bindings
         .bind(&hosts, &value(43, 101), (7, 1, 3), 0)
         .unwrap();
-    assert_eq!(bindings.bound.len(), 1);
-    assert_eq!(bindings.bound.keys().next().unwrap().pid, 43);
+    assert!(bindings.spots(&alpha(42, 100)).is_empty());
+    assert_eq!(bindings.spots(&alpha(43, 101)).len(), 1);
 }
 
 #[test]
@@ -398,7 +407,7 @@ fn should_drop_the_binding_when_the_session_leaves_the_snapshot() {
         .unwrap();
     hosts.apply("alpha", line(2, vec![]), 1100);
     bindings.prune(&hosts);
-    assert!(bindings.bound.is_empty());
+    assert!(bindings.spots(&alpha(42, 100)).is_empty());
 }
 
 #[test]
@@ -431,7 +440,7 @@ fn target(pid: i32, place: Option<Place>) -> Target {
             boot: 1,
         }
         .into(),
-        location: Some(switchboard::model::location::Location::Tty(1)),
+        location: Some(Location::Tty(1)),
         title: String::new(),
         project: String::new(),
         session: None,
@@ -453,14 +462,18 @@ fn target(pid: i32, place: Option<Place>) -> Target {
     }
 }
 
+fn seen(pane: Option<PaneId>, place: Option<Place>) -> Seen {
+    Seen { pane, place }
+}
+
 fn rendered(hosts: &Hosts, bound: &[(i64, PaneId, Option<Place>)], now: i64) -> Vec<RemoteRow> {
     let mut bindings = Bindings::default();
-    let mut panes = HashMap::new();
-    for (pid, pane, place) in bound {
+    let mut screen = Screen::new();
+    for (tty, (pid, pane, place)) in (1..).zip(bound) {
         bindings.bind(hosts, &value(*pid, 100), *pane, 0).unwrap();
-        panes.insert(*pane, *place);
+        screen.insert(Location::Tty(tty), seen(Some(*pane), *place));
     }
-    render(hosts, &bindings, &panes, now)
+    render(hosts, &bindings, &screen, now)
 }
 
 fn names(merged: &[Merged]) -> Vec<String> {
@@ -537,7 +550,7 @@ fn should_render_bound_rows_as_navigable_with_the_local_workspace() {
     let rows = rendered(&hosts, &[(42, (7, 1, 3), Some(place(4, 0)))], 1001);
     assert_eq!(rows[0].json["navigable"], true);
     assert_eq!(rows[0].json["workspace"], 4);
-    assert_eq!(rows[0].pane, Some((7, 1, 3)));
+    assert_eq!(rows[0].spot, Some(Spot::Pane((7, 1, 3))));
 }
 
 #[test]
@@ -961,7 +974,7 @@ fn should_bind_the_pane_when_the_value_names_the_host_alias() {
     let alias = format!("alpha:boot:{BOOT}:pid:42:start:100");
     let key = bindings.bind(&hosts, &alias, (7, 1, 3), 0).unwrap();
     assert_eq!(key.host, "alpha");
-    assert_eq!(bindings.bound[&key], (7, 1, 3));
+    assert_eq!(bindings.spots(&key), [Spot::Pane((7, 1, 3))]);
 }
 
 #[test]
@@ -1111,4 +1124,142 @@ fn should_read_forced_when_the_line_says_true_false_or_nothing() {
     assert!(flag(&snapshot(r#","forced":true"#)));
     assert!(!flag(&snapshot("")));
     assert!(!flag(&snapshot(r#","forced":"yes""#)));
+}
+
+fn viewer(pid: i32, tty: i32) -> Viewer {
+    Viewer {
+        process: ProcessKey {
+            pid,
+            starttime: 1,
+            boot: 1,
+        },
+        location: Location::Tty(tty),
+    }
+}
+
+// A screen where no terminal is WezTerm.
+fn ttys(numbers: &[i32]) -> Screen {
+    let at = |tty: &i32| (Location::Tty(*tty), seen(None, Some(place(4, 0))));
+    numbers.iter().map(at).collect()
+}
+
+#[test]
+fn should_render_the_row_as_navigable_when_a_viewer_shows_it_on_a_routed_tty() {
+    let hosts = hosts_with(vec![row(42, 100, 1)]);
+    let mut bindings = Bindings::default();
+    bindings.show(&hosts, alpha(42, 100), viewer(9, 5)).unwrap();
+    let rows = render(&hosts, &bindings, &ttys(&[5]), 1001);
+    assert_eq!(rows[0].json["navigable"], true);
+    assert_eq!(rows[0].json["workspace"], 4);
+    assert_eq!(rows[0].spot, Some(Spot::Viewer(viewer(9, 5))));
+    let rows = render(&hosts, &bindings, &ttys(&[6]), 1001);
+    assert_eq!(rows[0].json["navigable"], false);
+    assert_eq!(rows[0].spot, None);
+}
+
+#[test]
+fn should_refuse_the_viewer_when_the_row_is_not_known() {
+    let hosts = hosts_with(vec![row(42, 100, 1)]);
+    let mut bindings = Bindings::default();
+    let mut show = |row: RemoteKey| bindings.show(&hosts, row, viewer(9, 5));
+    assert_eq!(show(alpha(42, 99)), Err(BindError::StaleStart));
+    assert_eq!(show(alpha(43, 100)), Err(BindError::UnknownSession));
+    let stranger = RemoteKey {
+        host: "stranger".into(),
+        ..alpha(42, 100)
+    };
+    assert_eq!(show(stranger), Err(BindError::UnknownHost));
+    assert!(bindings.spots(&alpha(42, 100)).is_empty());
+}
+
+#[test]
+fn should_move_the_binding_when_a_viewer_shows_another_row() {
+    let hosts = hosts_with(vec![row(42, 100, 1), row(43, 100, 1)]);
+    let mut bindings = Bindings::default();
+    for pid in [42, 43] {
+        bindings
+            .show(&hosts, alpha(pid, 100), viewer(9, 5))
+            .unwrap();
+    }
+    assert!(bindings.spots(&alpha(42, 100)).is_empty());
+    assert_eq!(bindings.spots(&alpha(43, 100)).len(), 1);
+}
+
+#[test]
+fn should_fall_back_to_the_older_window_when_the_newest_one_closes() {
+    let hosts = hosts_with(vec![row(42, 100, 1)]);
+    let key = alpha(42, 100);
+    let (old, new) = (viewer(9, 5), viewer(10, 6));
+    let mut bindings = Bindings::default();
+    bindings.show(&hosts, key.clone(), old).unwrap();
+    bindings.show(&hosts, key.clone(), new).unwrap();
+    // A repeated report does not make the older window the newest.
+    bindings.show(&hosts, key, old).unwrap();
+    let spot = |bindings: &Bindings| render(&hosts, bindings, &ttys(&[5, 6]), 1)[0].spot;
+    assert_eq!(spot(&bindings), Some(Spot::Viewer(new)));
+    bindings.sweep(&ttys(&[5, 6]), |viewer| *viewer != new);
+    assert_eq!(spot(&bindings), Some(Spot::Viewer(old)));
+}
+
+#[test]
+fn should_give_the_tty_to_the_newest_process_when_two_processes_hold_it() {
+    let hosts = hosts_with(vec![row(42, 100, 1), row(43, 100, 1)]);
+    let mut bindings = Bindings::default();
+    bindings.show(&hosts, alpha(42, 100), viewer(9, 5)).unwrap();
+    bindings
+        .show(&hosts, alpha(43, 100), viewer(10, 5))
+        .unwrap();
+    let rows = render(&hosts, &bindings, &ttys(&[5]), 1);
+    let navigable = rows.iter().map(|r| r.json["navigable"] == true);
+    assert_eq!(navigable.collect::<Vec<_>>(), [false, true]);
+}
+
+#[test]
+fn should_unbind_the_wezterm_pane_as_well_when_the_viewer_in_it_ends() {
+    let hosts = hosts_with(vec![row(42, 100, 1)]);
+    let (key, pane) = (alpha(42, 100), (7, 1, 3));
+    let own = Screen::from([(Location::Tty(5), seen(Some(pane), None))]);
+    let other = Screen::from([
+        (Location::Tty(5), seen(None, None)),
+        (Location::Tty(6), seen(Some(pane), None)),
+    ]);
+    // The pane stays when it is a different window that is still there.
+    for (screen, left) in [(own, 0), (Screen::new(), 0), (other, 1)] {
+        let mut bindings = Bindings::default();
+        bindings.show(&hosts, key.clone(), viewer(9, 5)).unwrap();
+        bindings.bind(&hosts, &value(42, 100), pane, 0).unwrap();
+        bindings.sweep(&screen, |_| false);
+        assert_eq!(bindings.spots(&key).len(), left, "{screen:?}");
+    }
+}
+
+#[test]
+fn should_use_the_newest_window_when_wezterm_and_another_terminal_show_the_row() {
+    let hosts = hosts_with(vec![row(42, 100, 1)]);
+    let pane = (7, 1, 3);
+    let mut screen = ttys(&[5]);
+    screen.insert(Location::Tty(6), seen(Some(pane), None));
+    let mut bindings = Bindings::default();
+    bindings.bind(&hosts, &value(42, 100), pane, 0).unwrap();
+    bindings.show(&hosts, alpha(42, 100), viewer(9, 5)).unwrap();
+    let spot = |bindings: &Bindings| render(&hosts, bindings, &screen, 1)[0].spot;
+    assert_eq!(spot(&bindings), Some(Spot::Viewer(viewer(9, 5))));
+    bindings.bind(&hosts, &value(42, 100), pane, 0).unwrap();
+    assert_eq!(spot(&bindings), Some(Spot::Pane(pane)));
+}
+
+#[test]
+fn should_drop_the_viewer_when_the_session_leaves_the_snapshot() {
+    let mut hosts = hosts_with(vec![row(42, 100, 1)]);
+    let mut bindings = Bindings::default();
+    bindings.show(&hosts, alpha(42, 100), viewer(9, 5)).unwrap();
+    hosts.apply("alpha", line(2, vec![]), 1100);
+    bindings.prune(&hosts);
+    assert!(bindings.spots(&alpha(42, 100)).is_empty());
+}
+
+#[test]
+fn should_hold_nothing_when_the_process_is_gone_or_has_no_tty() {
+    assert_eq!(Viewer::of(i32::MAX), None);
+    assert!(!viewer(std::process::id() as i32, 5).holds());
 }

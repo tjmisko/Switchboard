@@ -1,10 +1,11 @@
 mod common;
 
 use serde_json::{Value, json};
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{sync::Arc, time::Duration};
 use switchboard::{
-    federation::{Hosts, Line},
+    federation::{Hosts, Line, Screen, Seen},
     model::events::Place,
+    model::location::Location,
     remote::{self, Msg},
 };
 use tokio::{
@@ -368,7 +369,11 @@ async fn should_publish_a_bound_row_with_its_local_place_when_the_hub_has_all_in
         col: 0,
         row: 0,
     };
-    tx.send(Msg::Panes(HashMap::from([((7, 1, 3), Some(place))])))
+    let seen = Seen {
+        pane: Some((7, 1, 3)),
+        place: Some(place),
+    };
+    tx.send(Msg::Screen(Screen::from([(Location::Tty(1), seen)])))
         .await
         .unwrap();
     let (reply, answer) = oneshot::channel();

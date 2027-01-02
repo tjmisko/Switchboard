@@ -1,7 +1,7 @@
 //! Parses commands accepted by the command socket (`commands.sock`).
 
 use super::{PaneState, parse_pane_state};
-use crate::federation::{self, PaneId};
+use crate::federation::{self, PaneId, RemoteKey};
 
 #[derive(Debug, PartialEq)]
 pub enum Verb {
@@ -32,6 +32,7 @@ pub enum Command {
     Mode { attention_only: bool },
     PaneState(PaneState),
     PaneBind { value: String, pane: PaneId },
+    TtyBind { row: RemoteKey, pid: i32 },
     Navigate(Verb),
 }
 
@@ -67,6 +68,10 @@ pub fn parse(text: &str) -> Result<Command, &'static str> {
         let (value, pane) =
             federation::parse_pane_bind(text).ok_or("usage: pane-bind VALUE GUI WINDOW PANE")?;
         return Ok(Command::PaneBind { value, pane });
+    }
+    if text.starts_with("tty-bind ") {
+        let (row, pid) = federation::parse_tty_bind(text).ok_or("usage: tty-bind SELECTOR PID")?;
+        return Ok(Command::TtyBind { row, pid });
     }
     match text.strip_prefix("focus ") {
         Some(selector) => Ok(Command::Navigate(Verb::Focus(selector.into()))),

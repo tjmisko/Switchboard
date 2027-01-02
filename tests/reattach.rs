@@ -35,7 +35,7 @@ fn row(stale: bool, reattach: Option<bool>) -> RemoteRow {
         status: 0,
         suspended: false,
         stale,
-        pane: None,
+        spot: None,
         place: None,
         observed_at: 0,
         json,
