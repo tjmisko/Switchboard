@@ -355,6 +355,49 @@ fn should_route_a_hook_to_the_sessions_holder_when_its_pid_is_another_live_agent
     );
 }
 
+fn resumed_twice() -> Switchboard {
+    board([
+        detect(1, 7, None, 1),
+        hook(1, "s", Action::SessionStart, 2),
+        detect(2, 8, None, 3),
+        hook(2, "s", Action::SessionStart, 4),
+    ])
+}
+
+#[test]
+fn should_work_in_the_terminal_that_was_typed_in_when_two_hold_one_session() {
+    for (typed, other) in [(1, 2), (2, 1)] {
+        let mut board = resumed_twice();
+        board.apply(hook(typed, "s", Action::RunStart, 10));
+        let status = |pid| rows(&board).iter().find(|row| row.0 == pid).unwrap().2;
+        assert_eq!(status(typed), Status::Working, "typed in {typed}");
+        assert_eq!(status(other), Status::Unknown, "typed in {typed}");
+    }
+}
+
+#[test]
+fn should_leave_the_other_terminals_run_alone_when_a_closing_hook_comes_from_the_first() {
+    for action in [Action::RunEnd, Action::SessionEnd] {
+        for (working, closing) in [(1, 2), (2, 1)] {
+            let mut board = resumed_twice();
+            board.apply(hook(working, "s", Action::RunStart, 10));
+            let before = rows(&board);
+            assert!(!board.apply(hook(closing, "s", action.clone(), 20)));
+            assert_eq!(rows(&board), before, "{action:?} from {closing}");
+            board.apply(hook(working, "s", action.clone(), 30));
+            assert!(rows(&board).iter().all(|row| row.2 != Status::Working));
+        }
+    }
+}
+
+#[test]
+fn should_keep_the_session_when_a_terminal_that_lost_it_closes() {
+    let mut board = resumed_twice();
+    board.apply(hook(1, "s", Action::SessionEnd, 10));
+    board.apply(death(1, 11));
+    assert_eq!(board.holder("s"), Some(key(2).into()));
+}
+
 #[test]
 fn should_keep_a_nested_run_on_its_own_agent_when_its_session_is_new() {
     let board = board([
@@ -490,6 +533,90 @@ fn should_rebuild_a_workers_row_when_the_journal_is_replayed() {
     let replayed = journal::replay(entries.into_iter().map(|(_, event)| event).collect());
     assert_eq!(rows(&replayed), rows(&live));
     assert_eq!(rows(&live)[1], (2, Some("fork".into()), Status::Working));
+}
+
+fn sessions_of(board: &Switchboard) -> Vec<(i32, Option<String>, Status)> {
+    board
+        .agents()
+        .map(|a| (a.key().parts().0, a.session.clone(), a.spans.status()))
+        .collect()
+}
+
+fn replays_the_same(events: impl IntoIterator<Item = Event>) -> Switchboard {
+    let mut live = Switchboard::new();
+    let mut entries = Vec::new();
+    for event in events {
+        journal::apply(&mut live, event, &mut entries);
+    }
+    // Only what the stored journal keeps.
+    let kept = entries.into_iter().filter_map(|(key, event)| {
+        let takeover = matches!(&event.kind, EventKind::SessionStart { key: taker, .. } if key != Some(*taker));
+        (!takeover).then_some(event)
+    });
+    let replayed = journal::replay(kept.collect());
+    assert_eq!(sessions_of(&replayed), sessions_of(&live));
+    live
+}
+
+#[test]
+fn should_replay_a_hook_to_the_same_agent_when_the_sessions_holder_was_hidden() {
+    for (own, action) in [
+        (Some("other"), Action::RunStart),
+        (None, Action::RunStart),
+        (None, Action::RunEnd),
+    ] {
+        let mut events = vec![
+            detect(1, 7, None, 1),
+            hook(1, "s", Action::RunEnd, 2),
+            hide(1, true, 3),
+            detect(2, 0, None, 4),
+        ];
+        events.extend(own.map(|own| hook(2, own, Action::RunEnd, 5)));
+        events.push(hook(2, "s", action, 6));
+        let live = replays_the_same(events);
+        assert_eq!(live.holder("s"), Some(key(2).into()));
+    }
+}
+
+#[test]
+fn should_replay_the_same_board_when_one_session_is_open_in_two_terminals() {
+    replays_the_same([
+        detect(1, 7, None, 1),
+        hook(1, "s", Action::SessionStart, 2),
+        detect(2, 8, None, 3),
+        hook(2, "s", Action::SessionStart, 4),
+        hook(2, "s", Action::RunStart, 5),
+        hook(1, "s", Action::RunEnd, 6),
+        hook(1, "s", Action::SessionEnd, 7),
+        death(1, 8),
+    ]);
+}
+
+#[test]
+fn should_journal_the_agent_a_hook_was_routed_to_when_it_carries_the_daemons_pid() {
+    let mut live = board([detect(2, 0, None, 1), hook(2, "fork", Action::RunEnd, 2)]);
+    let mut entries = Vec::new();
+    journal::apply(
+        &mut live,
+        hook(99, "fork", Action::RunStart, 3),
+        &mut entries,
+    );
+    let EventKind::Hook(stored) = &entries[0].1.kind else {
+        panic!("expected a hook");
+    };
+    assert_eq!(stored.key, Some(key(2).into()));
+}
+
+#[test]
+fn should_remove_the_view_when_a_terminal_whose_agent_already_ended_closes() {
+    let mut board = board([detect(5, TTY, None, 1), death(5, 2)]);
+    board.apply(Event {
+        at: 3,
+        kind: EventKind::ViewDetect(viewer(5)),
+    });
+    assert_eq!(board.views().count(), 1);
+    assert!(board.apply(death(5, 4)));
+    assert_eq!(board.views().count(), 0);
 }
 
 #[cfg(unix)]

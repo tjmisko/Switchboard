@@ -41,6 +41,17 @@ pub fn kept(kind: &EventKind) -> bool {
     )
 }
 
+// Routing can depend on hidden agents, which are not stored, so an event names its agent here.
+fn routed(mut event: Event, owner: Option<AgentKey>) -> Event {
+    match &mut event.kind {
+        EventKind::Hook(hook) => hook.key = owner,
+        EventKind::TaskStarted(declared) => declared.key = owner,
+        EventKind::TaskEnded { key, .. } | EventKind::TaskSnapshot { key, .. } => *key = owner,
+        _ => {}
+    }
+    event
+}
+
 pub fn apply(board: &mut Switchboard, event: Event, entries: &mut Vec<Entry>) -> bool {
     if let EventKind::BlockSighting(title) = &event.kind {
         let answers = board.sighting_answers(title, event.at);
@@ -51,6 +62,9 @@ pub fn apply(board: &mut Switchboard, event: Event, entries: &mut Vec<Entry>) ->
         return changed;
     }
     if !kept(&event.kind) {
+        return board.apply(event);
+    }
+    if matches!(&event.kind, EventKind::Hook(hook) if board.closes_elsewhere(hook)) {
         return board.apply(event);
     }
     let held = match &event.kind {
@@ -65,7 +79,8 @@ pub fn apply(board: &mut Switchboard, event: Event, entries: &mut Vec<Entry>) ->
             .map(|victim| (victim, session.clone()))
     });
     let at = event.at;
-    entries.push((board.owner(&event), event.clone()));
+    let owner = board.owner(&event);
+    entries.push((owner, routed(event.clone(), owner)));
     let changed = board.apply(event);
     // A takeover is filed under the agent that lost the session too, so its replay sees it.
     if let Some((victim, session)) = held
