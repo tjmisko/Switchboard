@@ -6,7 +6,11 @@ use crate::{
     process::{self, ProcessKey},
 };
 use serde_json::Value;
-use std::{io, path::Path};
+use std::{
+    collections::{HashMap, HashSet},
+    io,
+    path::Path,
+};
 
 pub mod subscribe;
 #[cfg(unix)]
@@ -66,6 +70,7 @@ pub struct Row {
     pub status_since: Option<i64>,
     pub children: u64,
     pub workspace: Option<i64>,
+    pub session: String,
     pub attachable: bool,
     pub windowless_since: Option<i64>,
 }
@@ -113,6 +118,7 @@ impl Row {
             status_since: row["status_since"].as_i64(),
             children: row["children"].as_u64().unwrap_or(0),
             workspace: row["workspace"].as_i64(),
+            session: text(row, "session"),
             attachable: row["attachable"].is_string(),
             windowless_since: row["windowless_since"]
                 .as_i64()
@@ -261,11 +267,13 @@ pub fn next_change(feed: &Feed, now: i64) -> Option<i64> {
 
 // In drawing order: chips and listings by workspace, then the circles.
 pub fn cells(feed: &Feed, projects: &Projects, now: i64) -> Vec<Cell> {
-    let (circles, mut cells): (Vec<Cell>, Vec<Cell>) = feed
-        .rows
+    let rows: Vec<&Row> = feed.rows.iter().filter(|row| !row.nested).collect();
+    let names: Vec<Name> = rows.iter().map(|row| display_name(row, projects)).collect();
+    let (circles, mut cells): (Vec<Cell>, Vec<Cell>) = rows
         .iter()
-        .filter(|row| !row.nested)
-        .map(|row| cell(row, projects, now))
+        .zip(&names)
+        .zip(short_ids(&rows, &names))
+        .map(|((row, name), id)| cell(row, name, &id, now))
         .partition(|cell| cell.shape == Shape::Circle);
     let order = |workspace: Option<i64>| {
         (
@@ -311,15 +319,66 @@ fn listing_cell(listing: &Listing) -> Cell {
     }
 }
 
-fn cell(row: &Row, projects: &Projects, now: i64) -> Cell {
-    let (project, full, task) = display_name(row, projects);
-    let label = if task.is_empty() {
-        project.clone()
-    } else if project.is_empty() {
-        task.clone()
-    } else {
-        format!("{project} {task}")
-    };
+const SHORT_ID: usize = 4;
+
+fn id_start(row: &Row) -> String {
+    row.session.chars().take(SHORT_ID).collect()
+}
+
+fn id_end(row: &Row) -> String {
+    let skip = row.session.chars().count().saturating_sub(SHORT_ID);
+    row.session.chars().skip(skip).collect()
+}
+
+fn process_id(row: &Row) -> String {
+    match row.pid {
+        Some(pid) => pid.to_string(),
+        None => row
+            .selector
+            .rsplit(':')
+            .next()
+            .unwrap_or_default()
+            .to_owned(),
+    }
+}
+
+// An id for each row whose label another row has too, and nothing for the rest. Some
+// session ids start with the time, so two can share a start.
+fn short_ids(rows: &[&Row], names: &[Name]) -> Vec<String> {
+    let mut same: HashMap<String, Vec<usize>> = HashMap::new();
+    for (index, (project, _, task)) in names.iter().enumerate() {
+        same.entry(label(project, "", task))
+            .or_default()
+            .push(index);
+    }
+    let mut ids = vec![String::new(); rows.len()];
+    for group in same.into_values().filter(|group| group.len() > 1) {
+        let distinct = |id: &fn(&Row) -> String| {
+            let found: HashSet<String> = group.iter().map(|&index| id(rows[index])).collect();
+            found.len() == group.len() && !found.contains("")
+        };
+        let id = [id_start as fn(&Row) -> String, id_end]
+            .into_iter()
+            .find(distinct)
+            .unwrap_or(process_id);
+        for &index in &group {
+            ids[index] = id(rows[index]);
+        }
+    }
+    ids
+}
+
+// The id follows the project, where a label cut to fit still shows it.
+fn label(project: &str, id: &str, task: &str) -> String {
+    [project, id, task]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn cell(row: &Row, (project, full, task): &Name, id: &str, now: i64) -> Cell {
+    let label = label(project, id, task);
     let suspended = row.suspended || row.status == Status::Suspended;
     let since = row.status_since.or(row.observed_at).unwrap_or(now);
     let status = row.status.name();
@@ -336,9 +395,9 @@ fn cell(row: &Row, projects: &Projects, now: i64) -> Cell {
         shape: if circle { Shape::Circle } else { Shape::Chip },
         clickable: !circle || row.attachable,
         label,
-        project,
-        full,
-        task,
+        project: project.clone(),
+        full: full.clone(),
+        task: task.clone(),
         status: row.status,
         suspended,
         stale: row.stale,
@@ -367,7 +426,10 @@ pub fn fallback_name(project: &str, cwd: &str, remote: bool, home: Option<&Path>
     }
 }
 
-pub fn display_name(row: &Row, projects: &Projects) -> (String, String, String) {
+// The short project name, the full one, and the task.
+pub type Name = (String, String, String);
+
+pub fn display_name(row: &Row, projects: &Projects) -> Name {
     let project = row.project.as_str();
     let cwd = row.cwd.as_str();
     let rule = projects.0["projects"].as_object().and_then(|rules| {

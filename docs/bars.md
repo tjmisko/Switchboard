@@ -18,6 +18,10 @@ A session keeps its chip for two seconds after its window goes, so switching
 sessions in one terminal does not flicker. Circles open in the terminal the
 `terminal` line of the config file names; see [live.md](live.md).
 
+When two sessions would have the same label, each gets a short id after its project:
+the first four characters of its session id, the last four when the first are the
+same, or else its pid.
+
 The built-in bars show up to ten chips and ten more circles. Sessions on another
 host and sessions reported without a terminal stay chips.
 
