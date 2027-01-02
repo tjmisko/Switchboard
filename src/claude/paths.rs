@@ -19,6 +19,10 @@ pub fn sessions() -> PathBuf {
         .unwrap_or_else(|| home(".claude/sessions"))
 }
 
+pub fn attach_journal() -> PathBuf {
+    sessions().with_file_name("daemon").join("attach-journal")
+}
+
 pub fn credentials() -> PathBuf {
     std::env::var_os("SWITCHBOARD_CLAUDE_CREDENTIALS")
         .map(PathBuf::from)

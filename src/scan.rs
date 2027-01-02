@@ -71,6 +71,7 @@ pub async fn run(
                 events.extend(scanner.links(&sessions, &roots, at));
                 events.extend(scanner.scan(&path, &roots, at));
                 events.extend(scanner.names(&sessions, &roots, at));
+                events.extend(scanner.attach_ids(&sessions, &roots, at));
                 events.extend(scanner.rollouts(&codex, &rollouts, &roots, at));
                 events.extend(scanner.pi(&pi, &roots, at));
             }

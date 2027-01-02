@@ -146,7 +146,7 @@ pub fn route_for_command(
     ))
 }
 
-async fn refresh(wm: Option<impl Desktop>) -> io::Result<Map> {
+pub async fn refresh(wm: Option<impl Desktop>) -> io::Result<Map> {
     let sampled = Instant::now();
     let windows = match wm {
         Some(wm) => wm.windows().await?,

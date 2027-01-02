@@ -218,6 +218,23 @@ impl Scanner {
         out
     }
 
+    pub fn attach_ids(&self, dir: &Path, roots: &[Target], at: i64) -> Vec<Event> {
+        roots
+            .iter()
+            .filter(|root| root.harness == Harness::Claude)
+            .filter_map(|root| {
+                let record = sessions::record(dir, root.key.process()?)?;
+                Some(Event {
+                    at,
+                    kind: EventKind::AttachId {
+                        key: root.key,
+                        id: sessions::attach_id(&record),
+                    },
+                })
+            })
+            .collect()
+    }
+
     // A parked terminal only shows sessions; its own has moved to a worker.
     pub fn parked(&self, dir: &Path, shown: &[Target], hidden: &[Target], at: i64) -> Vec<Event> {
         let mut out = Vec::new();
