@@ -573,15 +573,17 @@ extern "C" fn status_clicked(_this: Id, _selector: Id, button: Id) {
                 in_button.x - ITEM_PAD,
             )
         };
-        let target = with_ui(|ui| {
+        let (on_session, action) = with_ui(|ui| {
             let frame = ui.frame.as_ref()?;
-            let index = hit(&frame.segments, x)?;
-            frame.targets.get(index).cloned()
+            Some((hit(&frame.segments, x).is_some(), frame.click(x)))
         })
-        .flatten();
-        match target {
-            Some(selector) if !menu_wanted => act(Action::Focus(selector)),
-            _ => show_menu(),
+        .flatten()
+        .unwrap_or_default();
+        match action {
+            _ if menu_wanted => show_menu(),
+            Some(action) => act(action),
+            None if on_session => {}
+            None => show_menu(),
         }
     });
 }
@@ -856,6 +858,8 @@ mod tests {
                     tooltip: String::new(),
                     card: crate::bar::card::Card::default(),
                     project: 0,
+                    kind: crate::present::Shape::Chip,
+                    clickable: true,
                 }],
             },
             Mode::Bars,

@@ -4,7 +4,7 @@
 use crate::bar::format::waybar::{also_suspended, escape};
 use crate::bar::palette;
 use crate::model::status::Status;
-use crate::present::Cell;
+use crate::present::{Cell, Shape};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ink {
@@ -58,6 +58,14 @@ fn span(text: impl Into<String>, ink: Ink) -> Span {
 
 impl Card {
     pub fn of(cell: &Cell, missing: Missing) -> Card {
+        if cell.shape == Shape::Listing {
+            return Card {
+                lines: vec![Line {
+                    part: Part::Header,
+                    spans: vec![span(cell.full.clone(), Ink::Plain)],
+                }],
+            };
+        }
         let colour = palette::colour(cell.status);
         let muted = Ink::Color(palette::colour(Status::Unknown));
         let status = cell.status.name();
@@ -143,6 +151,8 @@ mod tests {
     fn cell() -> Cell {
         Cell {
             selector: "sel".into(),
+            shape: Shape::Chip,
+            clickable: true,
             label: "switchboard Fix <it>".into(),
             project: "switchboard".into(),
             full: "SwitchBoard".into(),

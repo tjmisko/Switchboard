@@ -15,6 +15,8 @@ Update this file in the same change that adds or renames a type.
 | Part | `Part` | What a harness process does: an agent with its own terminal, a background worker, a terminal that only shows sessions, or neither. | Read from the command line by the harness rules. A worker has no view and no parent. |
 | View | `View` | One terminal, and the agent it shows now. | Has exactly one location. Shows at most one agent, shows nothing, or is unknown. |
 | Link | `Link` | What a view shows: one agent, nothing (a list of sessions), or unknown. | Unknown when the evidence is missing or fits more than one agent. Never binds a session to another agent. Status claims follow it. |
+| Windowless | `Windowless` | Since when no view has shown each background agent, and since when each view has shown nothing. | Holds only live background agents and open views. An agent a view shows is not in it. |
+| Listing | `Listing` | A view whose link is nothing, as the feed and the bars carry it. | Has no agent and no status. |
 | Location | `Location` | Where a view is on screen. | Opaque to the core. Two views never share one. |
 | Pane | `Pane` | The smallest thing a terminal can bring forward by itself: a WezTerm pane, a kitty window, a tmux pane, a Terminal.app tab. | Has exactly one location and one hint for finding its window. |
 | Window | `Window` | A top-level window as the desktop lists it. | Its address is unique within one listing. On macOS one window may stand for a whole app. |
@@ -36,7 +38,8 @@ Update this file in the same change that adds or renames a type.
 | Record | `Record` | What the daemon keeps beyond the live board: nothing, history, or history served as a dashboard. | One value, so a dashboard without history cannot be asked for. A build lacking a feature has no matching value. |
 | History | `History` | The one handle the ingest loop holds for everything kept on disk. Off is a real state. | Off opens, journals and writes nothing and never fails the core; a dead writer turns it off once. |
 | Feed row | `Row` | One session as `live.json` describes it, read once by `present::read`. | Every field has a value; an unknown status number reads as unknown. |
-| Cell | `Cell` | One feed row ready to draw: names resolved, label and tooltip built. | Every bar draws from cells, so they agree on labels and status. |
+| Cell | `Cell` | One feed row or listing ready to draw: names resolved, label and tooltip built. | Every bar draws from cells, so they agree on labels and status. |
+| Shape | `Shape` | How a bar draws a cell: a chip has a window, a circle has none, and a listing is a terminal on a list of sessions. | A session turns into a circle only after two seconds with no view. Only a background agent does. |
 | Selected | nav state | The row that next and prev move from. | Set by commands, and by focus when no command is in flight. |
 | Focused | nav state | The row whose pane has the keyboard, as last observed. | At most one. May differ from selected while a focus is in flight. |
 

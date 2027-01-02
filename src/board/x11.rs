@@ -4,7 +4,7 @@
 use super::{
     Act, Action, Board, Frame, Image, Poll, Strip,
     glyphs::{Font, draw_labels, load_font, load_label_bold_font, text_width},
-    hit, render_strip, strip_hidden, strip_points, wire,
+    render_strip, strip_hidden, strip_points, wire,
 };
 use crate::bar::palette::Palette;
 use crate::{config, keys};
@@ -46,9 +46,7 @@ enum Press {
 // What a button press at `x`, in points from the frame's left edge, does.
 fn press(frame: &Frame, x: f64, button: u8) -> Option<Press> {
     match button {
-        BUTTON_LEFT => Some(Press::Act(Action::Focus(
-            frame.targets.get(hit(&frame.segments, x)?)?.clone(),
-        ))),
+        BUTTON_LEFT => frame.click(x).map(Press::Act),
         BUTTON_RIGHT => Some(Press::Act(Action::ToggleMode)),
         WHEEL_UP => Some(Press::Command("prev")),
         WHEEL_DOWN => Some(Press::Command("next")),
@@ -491,6 +489,8 @@ mod tests {
                 tooltip: String::new(),
                 card: crate::bar::card::Card::default(),
                 project: 0,
+                kind: crate::present::Shape::Chip,
+                clickable: true,
             })
             .collect();
         render(&Model { up: true, sessions }, Mode::Dots, 1., &|_| 0.)
