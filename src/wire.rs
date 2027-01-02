@@ -172,6 +172,10 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
         EventKind::BlockSighting(_) => return Err(invalid()),
         EventKind::Placement(_)
         | EventKind::Named { .. }
+        | EventKind::AgentHidden { .. }
+        | EventKind::AttachId { .. }
+        | EventKind::ViewDetect(_)
+        | EventKind::ViewLinked { .. }
         | EventKind::StatusClaims(_)
         | EventKind::Focus(_)
         | EventKind::SourceTasks { .. }
@@ -270,6 +274,10 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
         EventKind::Tick
         | EventKind::Placement(_)
         | EventKind::Named { .. }
+        | EventKind::AgentHidden { .. }
+        | EventKind::AttachId { .. }
+        | EventKind::ViewDetect(_)
+        | EventKind::ViewLinked { .. }
         | EventKind::StatusClaims(_)
         | EventKind::Focus(_)
         | EventKind::SourceTasks { .. }

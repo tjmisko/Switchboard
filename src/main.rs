@@ -288,6 +288,11 @@ fn spawn_sources(
         .abort_handle(),
         tokio::spawn(clock(events.clone())).abort_handle(),
         tokio::spawn(switchboard::announce::run(live.clone())).abort_handle(),
+        tokio::spawn(switchboard::claude::watch::run(
+            live.clone(),
+            events.clone(),
+        ))
+        .abort_handle(),
     ]
 }
 

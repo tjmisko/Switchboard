@@ -514,6 +514,10 @@ pub fn hostname() -> String {
     std::env::var("COMPUTERNAME").unwrap_or_default()
 }
 
+pub fn stdin_path(_pid: i32) -> Option<PathBuf> {
+    None
+}
+
 /// ConPTY has no tty device.
 pub fn tty_path(_tty: i32) -> Option<PathBuf> {
     None

@@ -552,6 +552,7 @@ fn view_of(targets: Vec<Target>) -> switchboard::model::live::LiveView {
         generated_at: 1,
         targets,
         omitted: 0,
+        ..Default::default()
     }
 }
 

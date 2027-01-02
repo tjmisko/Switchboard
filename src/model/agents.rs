@@ -94,6 +94,8 @@ pub struct Agent {
     pub model: Option<String>,
     pub model_from_usage: bool,
     pub parent: Option<ProcessKey>,
+    pub hidden: bool,
+    pub attach_id: Option<String>,
 }
 
 impl Agent {
@@ -136,6 +138,8 @@ impl Agent {
             model: None,
             model_from_usage: false,
             parent: None,
+            hidden: false,
+            attach_id: None,
         }
     }
 

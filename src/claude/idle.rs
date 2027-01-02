@@ -84,7 +84,8 @@ pub fn hint_events(
         let Some(pane) = sample.titles.get(&location) else {
             continue;
         };
-        if target.harness != Harness::Claude || target.suspended {
+        let own = view.views_itself(target.key);
+        if target.harness != Harness::Claude || target.suspended || !own {
             continue;
         }
         let idle = idle_hint(&pane.title);

@@ -53,6 +53,8 @@ pub struct HarnessRules {
     pub rescans_on_run_end: bool,
     pub wakes: bool,
     pub batch_verbs: &'static [&'static str],
+    pub worker_verbs: &'static [&'static str],
+    pub viewer_verbs: &'static [&'static str],
     pub interactive_flags: &'static [&'static str],
     pub user_input_tools: &'static [&'static str],
     pub tool_runner: Option<ToolRunner>,
@@ -112,6 +114,8 @@ impl Harness {
                     "doctor",
                     "app-server",
                 ],
+                worker_verbs: &[],
+                viewer_verbs: &[],
                 interactive_flags: &[],
                 user_input_tools: &["request_user_input"],
                 tool_runner: None,
@@ -129,7 +133,16 @@ impl Harness {
                 binds_on_closing_hook: true,
                 rescans_on_run_end: true,
                 wakes: true,
-                batch_verbs: &["mcp", "doctor", "update", "install", "daemon"],
+                batch_verbs: &[
+                    "mcp",
+                    "doctor",
+                    "update",
+                    "install",
+                    "daemon",
+                    "bg-pty-host",
+                ],
+                worker_verbs: &["bg-spare"],
+                viewer_verbs: &["agents", "attach"],
                 interactive_flags: &["-p", "--print"],
                 user_input_tools: &["AskUserQuestion", "ExitPlanMode"],
                 tool_runner: Some(ToolRunner::Snapshot),
@@ -148,6 +161,8 @@ impl Harness {
                 rescans_on_run_end: false,
                 wakes: false,
                 batch_verbs: &[],
+                worker_verbs: &[],
+                viewer_verbs: &[],
                 interactive_flags: &[],
                 user_input_tools: &[],
                 tool_runner: Some(ToolRunner::Script),
@@ -185,6 +200,8 @@ impl Harness {
                     "pair",
                     "serve",
                 ],
+                worker_verbs: &[],
+                viewer_verbs: &[],
                 interactive_flags: &[],
                 user_input_tools: &[],
                 // Tools run under the background server, not under the TUI process.
@@ -200,6 +217,8 @@ impl Harness {
                 rescans_on_run_end: false,
                 wakes: false,
                 batch_verbs: &[],
+                worker_verbs: &[],
+                viewer_verbs: &[],
                 interactive_flags: &[],
                 user_input_tools: &[],
                 tool_runner: None,
@@ -249,8 +268,31 @@ impl Harness {
     /// Match the basename of `argv[0]`, for binaries whose comm is not their name
     /// (a native install is named by its version).
     pub fn from_argv0(args: &[String]) -> Option<Self> {
-        let name = crate::sys::program_name(args.first()?);
-        name.parse().ok()
+        let arg0 = args.first()?;
+        if let Ok(harness) = crate::sys::program_name(arg0).parse() {
+            return Some(harness);
+        }
+        let (program, _) = titled(arg0)?;
+        let harness: Self = program.parse().ok()?;
+        harness.argv0_verb(args).map(|_| harness)
+    }
+
+    // A verb the harness wrote into `argv[0]`, as in `claude bg-spare`.
+    pub fn argv0_verb(self, args: &[String]) -> Option<&str> {
+        let (program, verb) = titled(args.first()?)?;
+        let rules = self.rules();
+        let known = [rules.batch_verbs, rules.worker_verbs, rules.viewer_verbs]
+            .iter()
+            .any(|verbs| verbs.contains(&verb));
+        (program == self.process_name() && known).then_some(verb)
+    }
+
+    // A worker's comm can be its version number.
+    pub fn may_be_worker(comm: &str) -> bool {
+        comm.starts_with(|c: char| c.is_ascii_digit())
+            || comm
+                .parse::<Self>()
+                .is_ok_and(|harness| !harness.rules().worker_verbs.is_empty())
     }
 
     pub fn name(&self) -> &str {
@@ -288,6 +330,12 @@ impl Harness {
             .ok()
             .or_else(|| Source::parse(s).map(Harness::External))
     }
+}
+
+fn titled(arg0: &str) -> Option<(&str, &str)> {
+    let name = arg0.rsplit(['/', '\\']).next().unwrap_or(arg0);
+    let mut words = name.split_whitespace();
+    Some((crate::sys::program_name(words.next()?), words.next()?))
 }
 
 #[derive(Debug, PartialEq, Eq)]

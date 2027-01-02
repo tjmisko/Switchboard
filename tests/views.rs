@@ -2,7 +2,7 @@ use switchboard::{
     Harness, Process, Switchboard, journal,
     model::events::{Event, EventKind},
     model::location::Location,
-    model::views::View,
+    model::views::{Link, OWN, View},
     process::ProcessKey,
 };
 
@@ -42,7 +42,8 @@ fn own_view(pid: i32, tty: i32) -> View {
     View {
         terminal: key(pid),
         location: Location::Tty(tty),
-        agent: key(pid).into(),
+        link: Link::Agent(key(pid).into()),
+        evidence: OWN,
     }
 }
 

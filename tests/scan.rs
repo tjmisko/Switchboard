@@ -2,6 +2,7 @@ mod common;
 
 use std::io::Write;
 use switchboard::model::status::Status;
+use switchboard::model::views::Link;
 use switchboard::{
     Harness, Process, Switchboard,
     model::events::{Action, Event, EventKind, Hook},
@@ -1070,17 +1071,79 @@ fn parked_board(tag: &str, own: &str, others: &[(&str, &str)]) -> (Scratch, Swit
     for (name, record) in others {
         std::fs::write(scratch.0.join(name), record).unwrap();
     }
-    let view = LiveView::new(&board, 1, 2);
-    let mut scanner = Scanner::default();
-    let mut events = scanner.links(&scratch.0, &view.targets, 100);
-    for event in events.drain(..) {
-        board.apply(event);
-    }
-    let view = LiveView::new(&board, 1, 2);
-    for event in scanner.names(&scratch.0, &view.targets, 100) {
-        board.apply(event);
-    }
+    board.apply(Event {
+        at: 3,
+        kind: EventKind::ProcessDetect(Process {
+            pid: 99,
+            ppid: 77,
+            tty: 0,
+            harness: Harness::Claude,
+            cwd: Some("/tmp/project".into()),
+            state: switchboard::sys::ProcState::Sleeping,
+            starttime: 9,
+            boot: 1,
+            parent: None,
+        }),
+    });
+    read_sessions(&scratch.0, &mut board, 100);
     (scratch, board)
+}
+
+fn read_sessions(dir: &std::path::Path, board: &mut Switchboard, at: i64) {
+    let mut scanner = Scanner::default();
+    let view = LiveView::new(board, 1, 2);
+    let mut events = scanner.parked(dir, &view.targets, &view.hidden, at);
+    events.extend(scanner.links(dir, &view.targets, at));
+    for event in events {
+        board.apply(event);
+    }
+    let view = LiveView::new(board, 1, 2);
+    for event in scanner.names(dir, &view.targets, at) {
+        board.apply(event);
+    }
+}
+
+fn agent(board: &Switchboard, pid: i32) -> &switchboard::model::agents::Agent {
+    board
+        .agents()
+        .find(|a| a.process().is_some_and(|p| p.pid == pid))
+        .unwrap()
+}
+
+fn rows(board: &Switchboard) -> Vec<i32> {
+    LiveView::new(board, 1, 2)
+        .targets
+        .iter()
+        .filter_map(|t| t.key.process())
+        .map(|key| key.pid)
+        .collect()
+}
+
+fn own_hook(action: Action, at: i64) -> Event {
+    Event {
+        at,
+        kind: EventKind::Hook(Hook {
+            key: Some(
+                switchboard::process::ProcessKey {
+                    pid: 42,
+                    starttime: 7,
+                    boot: 1,
+                }
+                .into(),
+            ),
+            session: "session".into(),
+            writer: "".into(),
+            correlation: None,
+            action,
+            user_input: false,
+            label: None,
+            tool: None,
+            hint: false,
+            model: None,
+            provider: None,
+            agent_type: None,
+        }),
+    }
 }
 
 fn job_hook(action: Action, tool: Option<&str>) -> Event {
@@ -1110,23 +1173,36 @@ fn job_hook(action: Action, tool: Option<&str>) -> Event {
 }
 
 #[test]
-fn should_link_the_job_session_when_the_terminal_process_parked_its_session() {
+fn should_hide_the_terminals_agent_and_keep_its_view_when_its_session_is_parked() {
     let (_dir, board) = parked_board("link", PARKED, &[("99.json", JOB)]);
-    let agent = board.agents().next().unwrap();
-    assert_eq!(agent.session.as_deref(), Some("job-session"));
-    assert_eq!(agent.previous[0].0, "session");
+    assert_eq!(rows(&board), [99]);
+    assert_eq!(agent(&board, 42).session.as_deref(), Some("session"));
+    assert!(agent(&board, 42).previous.is_empty());
+    assert_eq!(agent(&board, 99).session.as_deref(), Some("job-session"));
+    let view = board.views().next().unwrap();
+    assert_eq!((view.terminal.pid, view.link), (42, Link::Unknown));
 }
 
 #[test]
-fn should_show_working_when_a_parked_job_hook_arrives_keyed_to_the_claude_daemon() {
+fn should_close_the_terminals_run_when_its_session_is_parked() {
+    let (dir, mut board) = named_board("parked-run");
+    let _dir = Scratch(dir.clone());
+    board.apply(own_hook(Action::RunStart, 10));
+    assert_eq!(agent(&board, 42).spans.status(), Status::Working);
+    std::fs::write(dir.join("42.json"), PARKED).unwrap();
+    read_sessions(&dir, &mut board, 100);
+    let run = agent(&board, 42).spans.activity.last().unwrap().clone();
+    assert_eq!((run.start, run.end), (10, Some(50)));
+}
+
+#[test]
+fn should_show_a_fork_working_when_its_hook_carries_the_daemons_pid() {
     let (_dir, mut board) = parked_board("working", PARKED, &[("99.json", JOB)]);
     assert!(board.apply(job_hook(Action::ToolStart, Some("Bash"))));
-    assert_eq!(
-        board.agents().next().unwrap().spans.status(),
-        Status::Working
-    );
+    let view = LiveView::new(&board, 1, 200);
+    assert_eq!(view.targets[0].status, Status::Working);
     assert!(board.apply(job_hook(Action::RunEnd, None)));
-    assert_eq!(board.agents().next().unwrap().spans.status(), Status::Idle);
+    assert_eq!(agent(&board, 99).spans.status(), Status::Idle);
 }
 
 #[test]
@@ -1137,23 +1213,13 @@ fn should_stay_idle_when_a_job_hook_arrives_and_the_session_was_never_linked() {
 }
 
 #[test]
-fn should_title_from_the_job_record_when_the_session_is_parked() {
+fn should_title_the_worker_from_its_own_record_when_the_session_is_parked() {
     let (_dir, board) = parked_board("title", PARKED, &[("99.json", JOB)]);
-    assert_eq!(board.agents().next().unwrap().title, "job title");
+    assert_eq!(agent(&board, 99).title, "job title");
 }
 
 #[test]
-fn should_keep_the_own_session_when_no_record_carries_the_parked_job_id() {
-    let other = r#"{"pid":99,"procStart":"9","sessionId":"job-session","jobId":"job2"}"#;
-    let (_dir, board) = parked_board("missing", PARKED, &[("99.json", other)]);
-    assert_eq!(
-        board.agents().next().unwrap().session.as_deref(),
-        Some("session")
-    );
-}
-
-#[test]
-fn should_keep_the_own_session_when_the_parked_job_id_is_empty_or_not_a_string() {
+fn should_keep_the_terminals_row_when_the_parked_job_id_is_empty_or_not_a_string() {
     for (tag, value) in [
         ("empty", r#""""#),
         ("number", "5"),
@@ -1163,10 +1229,10 @@ fn should_keep_the_own_session_when_the_parked_job_id_is_empty_or_not_a_string()
         let own = format!(
             r#"{{"pid":42,"procStart":"7","sessionId":"session","updatedAt":50,"parkedJobId":{value}}}"#
         );
-        let empty = r#"{"pid":99,"procStart":"9","sessionId":"job-session","jobId":""}"#;
-        let (_dir, board) = parked_board(tag, &own, &[("99.json", JOB), ("98.json", empty)]);
+        let (_dir, board) = parked_board(tag, &own, &[("99.json", JOB)]);
+        assert!(rows(&board).contains(&42), "{tag}");
         assert_eq!(
-            board.agents().next().unwrap().session.as_deref(),
+            agent(&board, 42).session.as_deref(),
             Some("session"),
             "{tag}"
         );
@@ -1174,45 +1240,38 @@ fn should_keep_the_own_session_when_the_parked_job_id_is_empty_or_not_a_string()
 }
 
 #[test]
-fn should_skip_unreadable_records_when_searching_for_the_parked_job() {
-    let others = [
-        ("1.json", "{"),
-        ("2.json", "[]"),
-        ("3.json", r#"{"jobId":5}"#),
-        ("99.txt", r#"{"sessionId":"wrong","jobId":"job1"}"#),
-        ("99.json", JOB),
-    ];
-    let (dir, board) = parked_board("junk", PARKED, &others);
-    std::fs::create_dir(dir.0.join("dir.json")).unwrap();
-    assert_eq!(
-        board.agents().next().unwrap().session.as_deref(),
-        Some("job-session")
-    );
+fn should_keep_the_terminals_row_when_its_session_file_is_unreadable_or_not_its_own() {
+    for (tag, own) in [
+        ("cut", r#"{"pid":42,"procStart":"7","parkedJob"#),
+        ("list", "[]"),
+        ("pid", r#"{"pid":41,"procStart":"7","parkedJobId":"job1"}"#),
+        (
+            "start",
+            r#"{"pid":42,"procStart":"8","parkedJobId":"job1"}"#,
+        ),
+    ] {
+        let (_dir, board) = parked_board(tag, own, &[]);
+        assert!(rows(&board).contains(&42), "{tag}");
+    }
 }
 
 #[test]
 fn should_not_link_when_the_job_session_id_is_unsafe() {
     let job = r#"{"pid":99,"procStart":"9","sessionId":"../escape","jobId":"job1"}"#;
     let (_dir, board) = parked_board("unsafe", PARKED, &[("99.json", job)]);
-    assert_eq!(
-        board.agents().next().unwrap().session.as_deref(),
-        Some("session")
-    );
+    assert_eq!(agent(&board, 99).session, None);
 }
 
 #[test]
-fn should_return_to_the_own_session_when_the_job_is_no_longer_parked() {
+fn should_bring_the_terminals_row_back_when_its_session_is_no_longer_parked() {
     let (dir, mut board) = parked_board("unpark", PARKED, &[("99.json", JOB)]);
     let own = r#"{"pid":42,"procStart":"7","sessionId":"session","updatedAt":150}"#;
     std::fs::write(dir.0.join("42.json"), own).unwrap();
-    let view = LiveView::new(&board, 1, 2);
-    for event in Scanner::default().links(&dir.0, &view.targets, 300) {
-        board.apply(event);
-    }
-    assert_eq!(
-        board.agents().next().unwrap().session.as_deref(),
-        Some("session")
-    );
+    read_sessions(&dir.0, &mut board, 300);
+    assert!(rows(&board).contains(&42));
+    assert_eq!(agent(&board, 42).session.as_deref(), Some("session"));
+    let link = board.views().next().unwrap().link;
+    assert_eq!(link, Link::Agent(agent(&board, 42).key()));
 }
 
 #[test]
