@@ -11,6 +11,7 @@ use switchboard::{
     model::live::{LiveView, Target},
     model::location::Location,
     model::status::Status,
+    model::views::{Link, OWN, View},
     nav::{
         Done, Map, Nav,
         commands::{Command, Verb},
@@ -62,8 +63,21 @@ fn target(pid: i32) -> Target {
     }
 }
 
+fn terminal(pid: i32, link: Link) -> View {
+    View {
+        terminal: key(pid).process().unwrap(),
+        location: Location::Tty(pid),
+        link,
+        evidence: OWN,
+    }
+}
+
 fn view() -> LiveView {
     LiveView {
+        views: vec![
+            terminal(5, Link::Agent(key(5))),
+            terminal(6, Link::Agent(key(6))),
+        ],
         version: 1,
         generated_at: 0,
         targets: vec![target(5), target(6)],
@@ -175,4 +189,152 @@ async fn should_cycle_only_to_permission_rows_when_attention_mode_is_on() {
     h.nav
         .on_command(Command::Navigate(Verb::Next), reply, Instant::now(), &view);
     assert_eq!(h.nav.selected(), Some(key(6)));
+}
+
+fn showing(link: Link) -> LiveView {
+    LiveView {
+        targets: vec![target(20), target(30)],
+        views: vec![terminal(5, link)],
+        ..view()
+    }
+}
+
+#[tokio::test]
+async fn should_focus_the_agent_shown_when_the_focused_terminal_is_not_its_own_process() {
+    let mut h = harnessed();
+    h.nav.on_map(map(Some(5)), &showing(Link::Agent(key(20))));
+    assert_eq!(h.nav.selected(), Some(key(20)));
+    assert_eq!(*h.focused.borrow(), Some(key(20)));
+}
+
+#[tokio::test]
+async fn should_move_focus_when_the_focused_terminal_switches_sessions() {
+    let mut h = harnessed();
+    h.nav.on_map(map(Some(5)), &showing(Link::Agent(key(20))));
+    h.nav.on_views(&showing(Link::Nothing));
+    assert_eq!(h.nav.selected(), None);
+    assert_eq!(*h.focused.borrow(), None);
+    h.nav.on_views(&showing(Link::Agent(key(30))));
+    assert_eq!(h.nav.selected(), Some(key(30)));
+    assert_eq!(*h.focused.borrow(), Some(key(30)));
+}
+
+#[tokio::test]
+async fn should_focus_nothing_when_the_link_of_the_focused_terminal_becomes_unknown() {
+    let mut h = harnessed();
+    h.nav.on_map(map(Some(5)), &showing(Link::Agent(key(20))));
+    h.nav.on_views(&showing(Link::Unknown));
+    assert_eq!(*h.focused.borrow(), None);
+}
+
+#[tokio::test]
+async fn should_keep_focus_when_another_terminal_switches_sessions() {
+    let mut h = harnessed();
+    let mut live = showing(Link::Agent(key(20)));
+    live.views.push(terminal(6, Link::Nothing));
+    h.nav.on_map(map(Some(5)), &live);
+    live.views[1].link = Link::Agent(key(30));
+    h.nav.on_views(&live);
+    assert_eq!(*h.focused.borrow(), Some(key(20)));
+}
+
+#[tokio::test]
+async fn should_keep_the_selection_when_the_focused_terminal_switches_during_a_focus() {
+    let mut h = harnessed();
+    let mut live = view();
+    h.nav.on_map(map(Some(6)), &live);
+    let _answer = focus_five(&mut h.nav, &live);
+    live.targets.push(target(20));
+    live.views[1].link = Link::Agent(key(20));
+    h.nav.on_views(&live);
+    assert_eq!(*h.focused.borrow(), Some(key(20)));
+    assert_eq!(h.nav.selected(), Some(key(5)));
+}
+
+#[tokio::test]
+async fn should_name_the_focused_terminal_when_it_shows_no_session() {
+    let mut h = harnessed();
+    let live = showing(Link::Nothing);
+    h.nav.on_map(map(Some(5)), &live);
+    assert_eq!(h.nav.focused_terminal(&live), key(5).process());
+    h.nav.on_map(map(None), &live);
+    assert_eq!(h.nav.focused_terminal(&live), None);
+}
+
+#[cfg(feature = "attention")]
+mod operator {
+    use super::*;
+    use switchboard::{
+        Process, Switchboard,
+        model::events::{Event, EventKind},
+        model::operator::{Ctx, Operator, OperatorInput, OperatorRow, Reason, Who},
+    };
+
+    fn board() -> Switchboard {
+        let mut board = Switchboard::new();
+        for pid in [20, 30] {
+            board.apply(Event {
+                at: 0,
+                kind: EventKind::ProcessDetect(Process {
+                    pid,
+                    ppid: 1,
+                    tty: 0,
+                    harness: Harness::Claude,
+                    cwd: None,
+                    state: switchboard::sys::ProcState::Sleeping,
+                    starttime: 1,
+                    boot: 1,
+                    parent: None,
+                }),
+            });
+        }
+        board.apply(Event {
+            at: 0,
+            kind: EventKind::ViewDetect(terminal(5, Link::Unknown)),
+        });
+        board
+    }
+
+    #[tokio::test]
+    async fn should_record_a_context_switch_when_the_session_changes_inside_the_focused_terminal() {
+        let mut h = harnessed();
+        let mut board = board();
+        let mut operator = Operator::default();
+        let mut rows = Vec::new();
+        h.nav.on_map(map(Some(5)), &LiveView::new(&board, 1, 0));
+        for (at, link) in [
+            (1_000, Link::Agent(key(20))),
+            (9_000, Link::Nothing),
+            (9_200, Link::Agent(key(30))),
+        ] {
+            board.apply(Event {
+                at,
+                kind: EventKind::ViewLinked {
+                    terminal: key(5).process().unwrap(),
+                    link,
+                    evidence: "test",
+                },
+            });
+            h.nav.on_views(&LiveView::new(&board, 1, at));
+            operator.step(
+                at,
+                OperatorInput::AgentFocus(h.nav.focus_target()),
+                &mut rows,
+            );
+        }
+        operator.tick(20_000, &mut rows);
+        let switches: Vec<_> = rows
+            .into_iter()
+            .filter(|row| matches!(row, OperatorRow::Switch { .. }))
+            .collect();
+        assert_eq!(
+            switches,
+            [OperatorRow::Switch {
+                at: 9_200,
+                from: Ctx::Session(Who::Local(key(20))),
+                to: Ctx::Session(Who::Local(key(30))),
+                reason: Reason::Session,
+            }]
+        );
+    }
 }
