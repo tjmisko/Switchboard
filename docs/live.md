@@ -17,7 +17,7 @@ Top level:
 | `omitted` | Sessions left out because the list is capped at 256. |
 | `capabilities` | `{"terminals": [...], "wm": "hyprland", "fallback": "window"}`. `wm` is `hyprland`, `i3`, `x11`, `kwin`, `gnome` or `macos` (the Accessibility backend), or `none` when no window manager is detected. `fallback` is how a terminal with no pane API is brought forward: `window` on Linux, `app` on macOS. |
 | `publisher_pid`, `publisher_started`, `publisher_boot` | Identity of the daemon that wrote the file. |
-| `targets` | Sessions, in navigation order. |
+| `targets` | Sessions, in navigation order. A session that continues another, such as a parked Claude Code session, takes its place in the order. |
 
 Each target:
 

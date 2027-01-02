@@ -174,6 +174,7 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
         | EventKind::Named { .. }
         | EventKind::AgentHidden { .. }
         | EventKind::AttachId { .. }
+        | EventKind::Descends { .. }
         | EventKind::ViewDetect(_)
         | EventKind::ViewLinked { .. }
         | EventKind::ViewFocused(_)
@@ -277,6 +278,7 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
         | EventKind::Named { .. }
         | EventKind::AgentHidden { .. }
         | EventKind::AttachId { .. }
+        | EventKind::Descends { .. }
         | EventKind::ViewDetect(_)
         | EventKind::ViewLinked { .. }
         | EventKind::ViewFocused(_)

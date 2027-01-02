@@ -11,7 +11,7 @@ use crate::{
     claude::workflows::worker_metadata,
     harness::Harness,
     model::agents::AgentKey,
-    model::events::{Action, ChildKind, ChildObservation, Event, EventKind, Hook},
+    model::events::{Action, ChildKind, ChildObservation, Event, EventKind, Hook, ParentKind},
     model::live::Target,
     scan::Scanner,
     transcript::{Segmented, Writer, safe_id},
@@ -131,11 +131,7 @@ fn session_link(dir: &Path, root: &Target) -> Option<(String, Option<i64>)> {
         return None;
     }
     let updated = record["updatedAt"].as_i64();
-    let session = record["sessionId"]
-        .as_str()
-        .filter(|id| safe_id(id))?
-        .to_owned();
-    Some((session, updated))
+    Some((sessions::session(&record)?.to_owned(), updated))
 }
 
 impl Scanner {
@@ -283,6 +279,49 @@ impl Scanner {
             });
         }
         out
+    }
+
+    pub fn lineage(
+        &self,
+        dir: &Path,
+        jobs: &Path,
+        shown: &[Target],
+        hidden: &[Target],
+        at: i64,
+    ) -> Vec<Event> {
+        let records: Vec<_> = shown
+            .iter()
+            .chain(hidden)
+            .filter(|root| root.harness == Harness::Claude)
+            .filter_map(|root| sessions::record(dir, root.key.process()?))
+            .collect();
+        records
+            .iter()
+            .filter_map(|record| {
+                let job = sessions::attach_id(record)?;
+                let session = sessions::session(record)?;
+                let left = records
+                    .iter()
+                    .filter(|other| sessions::parked_job(other) == Some(&job))
+                    .filter_map(sessions::session)
+                    .find(|parent| *parent != session);
+                let (parent, kind) = match left {
+                    Some(parent) => (parent.to_owned(), ParentKind::Continues),
+                    None => (
+                        sessions::forked_from(jobs, &job, session)?,
+                        ParentKind::Forked,
+                    ),
+                };
+                Some(Event {
+                    at,
+                    kind: EventKind::Descends {
+                        session: session.to_owned(),
+                        parent,
+                        kind,
+                    },
+                })
+            })
+            .collect()
     }
 
     pub fn links(&mut self, dir: &Path, roots: &[Target], at: i64) -> Vec<Event> {

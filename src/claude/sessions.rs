@@ -38,10 +38,25 @@ pub(crate) fn record(dir: &Path, key: ProcessKey) -> Option<Value> {
     same.then_some(record)
 }
 
+pub(crate) fn parked_job(record: &Value) -> Option<&str> {
+    record["parkedJobId"].as_str().filter(|job| !job.is_empty())
+}
+
 pub(crate) fn parked(record: &Value) -> bool {
-    record["parkedJobId"]
+    parked_job(record).is_some()
+}
+
+pub(crate) fn session(record: &Value) -> Option<&str> {
+    record["sessionId"].as_str().filter(|id| safe_id(id))
+}
+
+// Claude does not promise this file's layout, so anything unexpected names no parent.
+pub(crate) fn forked_from(jobs: &Path, job: &str, session: &str) -> Option<String> {
+    let state = object(&jobs.join(job).join("state.json"))?;
+    let parent = state["forkParentSessionId"]
         .as_str()
-        .is_some_and(|job| !job.is_empty())
+        .filter(|id| safe_id(id))?;
+    (state["forkSessionId"] == session).then(|| parent.to_owned())
 }
 
 // A worker with no readable file may be a spare that has only just started.

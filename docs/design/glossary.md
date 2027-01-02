@@ -8,6 +8,7 @@ Update this file in the same change that adds or renames a type.
 |---|---|---|---|
 | Harness | `Harness` | The program that runs an agent: Claude Code, Codex, Pi, or one the user configured. | Fixed for an agent's whole life. |
 | Session | `String` id | One conversation, named by the harness's own id. | Held by at most one live agent at a time. An agent holds at most one at a time and may hold several in sequence. |
+| Parent kind | `ParentKind` | How a session came from its parent: run inside it, continued from it, or forked from it. | A fork is only a hint, and a continuation replaces it. Only a continuation changes the order. |
 | Agent | `Agent` | One running instance of a harness. At most one row on the bar. | Its key never changes. Once ended it is never revived. |
 | Agent key | `AgentKey` | What makes an agent this agent and not another: a process lifetime, or a serial for an agent reported over the events socket. | Unique among all agents the daemon has seen. Comparable; nothing else is assumed. |
 | Host | `Host` | What an agent runs as, and so how it is known and how it ends: a process, or a report source. | Fixed for an agent's whole life. The agent's key comes from it. |
@@ -21,6 +22,7 @@ Update this file in the same change that adds or renames a type.
 | Workspace | `i64` in `Window` and `Place` | A numbered group of windows that the desktop shows or hides together: a Hyprland workspace, a macOS Space, a Windows or KDE virtual desktop. | 0 means unknown. Negative means hidden, such as a scratchpad. The number orders sessions and is not an address. |
 | Monitor | none | A physical screen. | Not tracked. Workspaces and window positions do not say which monitor they are on. |
 | Place | `Place` | Where a session sits for ordering: workspace, window position, then tab, column and row. | Absent when the workspace is unknown. Kept in memory only. |
+| Seat | `Seat` | Where a session that continues another stands in the order: its own place, or else that of the terminal it left. | Only for ordering. Never makes a session navigable. |
 | Terminal | `Terminal` | A program that owns panes. | Listed in one table. |
 | Desktop | `Wm` | The program that owns windows and keyboard focus. | Does not change while the daemon runs, except on macOS, where it follows AeroSpace starting and stopping. |
 | Focus strategy | `FocusStrategy` | How a desktop brings a session forward and how the result is known. | Chosen once, from the desktop; never changes while the daemon runs. |

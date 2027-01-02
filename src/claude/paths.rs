@@ -23,6 +23,10 @@ pub fn attach_journal() -> PathBuf {
     sessions().with_file_name("daemon").join("attach-journal")
 }
 
+pub fn jobs() -> PathBuf {
+    sessions().with_file_name("jobs")
+}
+
 pub fn credentials() -> PathBuf {
     std::env::var_os("SWITCHBOARD_CLAUDE_CREDENTIALS")
         .map(PathBuf::from)

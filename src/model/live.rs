@@ -1,6 +1,7 @@
 //! Live view, republished after each change.
 
 use crate::model::agents::AgentKey;
+use crate::model::events::Place;
 use crate::model::location::Location;
 use crate::model::status::Status;
 use crate::model::switchboard::Switchboard;
@@ -22,7 +23,7 @@ pub struct Target {
     pub cwd: Option<std::path::PathBuf>,
     pub children: usize,
     pub children_seen: u64,
-    pub place: Option<crate::model::events::Place>,
+    pub place: Option<Place>,
     pub provider: Option<String>,
     pub model: Option<String>,
     pub subagents: Vec<(String, String, bool)>,
@@ -37,6 +38,14 @@ impl Target {
     }
 }
 
+/// Seat: where a session that continues another stands in the order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Seat {
+    pub place: Option<Place>,
+    pub observed_at: i64,
+    pub pid: i32,
+}
+
 #[derive(Debug, Default)]
 pub struct LiveView {
     pub version: u64,
@@ -46,6 +55,7 @@ pub struct LiveView {
     pub hidden: Vec<Target>,
     pub views: Vec<View>,
     pub attach_ids: HashMap<AgentKey, String>,
+    pub seats: HashMap<AgentKey, Seat>,
 }
 
 impl LiveView {
@@ -84,7 +94,12 @@ impl LiveView {
             .collect();
         let (hidden, mut targets): (Vec<_>, Vec<_>) =
             targets.into_iter().partition(|t| board.hidden(t.key));
-        targets.sort_by_key(order);
+        let seats: HashMap<_, _> = board
+            .agents()
+            .filter(|a| a.ended_at.is_none())
+            .filter_map(|a| Some((a.key(), board.seat(a)?)))
+            .collect();
+        targets.sort_by_key(|target| order(target, &seats));
         let omitted = targets.len().saturating_sub(256);
         targets.truncate(256);
         Self {
@@ -99,6 +114,7 @@ impl LiveView {
                 .filter(|a| a.ended_at.is_none())
                 .filter_map(|a| Some((a.key(), a.attach_id.clone()?)))
                 .collect(),
+            seats,
         }
     }
 
@@ -108,6 +124,7 @@ impl LiveView {
             && self.hidden == other.hidden
             && self.views == other.views
             && self.attach_ids == other.attach_ids
+            && self.seats == other.seats
     }
 
     // Views are ordered by when each was last focused, newest first.
@@ -218,13 +235,18 @@ fn held(held: &crate::model::tasks::Held) -> serde_json::Value {
     row
 }
 
-type Order = (bool, Option<(bool, crate::model::events::Place)>, i64, i32);
+pub type Order = (bool, Option<(bool, Place)>, i64, i32);
 
-pub fn hidden(place: &crate::model::events::Place) -> bool {
+pub fn hidden(place: &Place) -> bool {
     place.workspace < 0
 }
 
-fn order(t: &Target) -> Order {
-    let place = t.place.map(|p| (hidden(&p), p));
-    (place.is_none(), place, t.observed_at, t.key.parts().0)
+pub fn order(target: &Target, seats: &HashMap<AgentKey, Seat>) -> Order {
+    let seat = seats.get(&target.key).copied().unwrap_or(Seat {
+        place: target.place,
+        observed_at: target.observed_at,
+        pid: target.key.parts().0,
+    });
+    let place = seat.place.map(|p| (hidden(&p), p));
+    (place.is_none(), place, seat.observed_at, seat.pid)
 }
