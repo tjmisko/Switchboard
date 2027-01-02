@@ -1,6 +1,12 @@
 //! `switchboard stream`: live view for a hub to read over ssh
 
-use crate::{config, present, present::subscribe::Change};
+use crate::{
+    config,
+    connection::{self, Connection},
+    present,
+    present::subscribe::Change,
+    reattach::{self, TmuxPane},
+};
 use serde_json::{Value, json};
 use std::{collections::HashMap, io, time::Duration};
 use tokio::{
@@ -10,6 +16,7 @@ use tokio::{
 
 pub const MAX_LINE: usize = 1 << 20;
 pub const HEARTBEAT: Duration = Duration::from_secs(10);
+const CLIENTS_EVERY: Duration = Duration::from_secs(2);
 
 pub fn read_live_view() -> Option<(Value, crate::process::ProcessKey)> {
     let bytes = std::fs::read(config::feed_path()).ok()?;
@@ -109,56 +116,90 @@ pub async fn stream<W: AsyncWrite + Unpin>(
     }
 }
 
+/// Adds the connections that show each local row. A hub finds its own among them.
+pub fn mark_clients(view: &mut Value, clients: &HashMap<i32, Vec<Connection>>) {
+    let Some(targets) = view.get_mut("targets").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for target in targets.iter_mut().filter(|t| t["remote"] != true) {
+        let pid = target["pid"].as_i64().and_then(|p| i32::try_from(p).ok());
+        if let Some(clients) = pid.and_then(|pid| clients.get(&pid)) {
+            target["clients"] = clients.iter().map(Connection::json).collect();
+        }
+    }
+}
+
+// The daemon's view with its rows' tmux panes, kept to look for clients again: one can
+// attach, leave or change window without a change to the view.
+struct Held {
+    view: Value,
+    publisher: crate::sys::ExitWatch,
+    agents: Vec<(i32, Option<TmuxPane>)>,
+}
+
+fn hold(change: Change, known: &mut HashMap<(i64, u64), Option<TmuxPane>>) -> Option<Held> {
+    let (mut view, owner) = match change {
+        Change::Line(line) => live_view(line.as_bytes()),
+        Change::File => read_live_view(),
+    }?;
+    let publisher = crate::process::open_watch(owner)?;
+    let mut seen = HashMap::new();
+    mark_reattach(&mut view, &mut |pid, starttime| {
+        let pane = known
+            .remove(&(pid, starttime))
+            .unwrap_or_else(|| tmux_pane(pid, starttime));
+        let answer = pane.is_some();
+        seen.insert((pid, starttime), pane);
+        answer
+    });
+    let agents = seen
+        .iter()
+        .filter_map(|((pid, _), pane)| Some((i32::try_from(*pid).ok()?, pane.clone())))
+        .collect();
+    *known = seen;
+    Some(Held {
+        view,
+        publisher,
+        agents,
+    })
+}
+
 pub async fn run() -> io::Result<()> {
     let mut feed = present::subscribe::Subscription::new(&config::feed_path());
-    let mut change = feed.next().await?;
+    let first = feed.next().await?;
     if read_live_view().is_none() {
         return Err(io::Error::other("Switchboard daemon is not running"));
     }
-    let mut known: HashMap<(i64, u64), bool> = HashMap::new();
-    let mut source = move |change: Change| {
-        let (mut view, owner) = match change {
-            Change::Line(line) => live_view(line.as_bytes()),
-            Change::File => read_live_view(),
-        }?;
-        let publisher = crate::process::open_watch(owner)?;
-        let mut seen = HashMap::new();
-        mark_reattach(&mut view, &mut |pid, starttime| {
-            let answer = *known
-                .entry((pid, starttime))
-                .or_insert_with(|| reattachable(pid, starttime));
-            seen.insert((pid, starttime), answer);
-            answer
-        });
-        known = seen;
-        Some((view, publisher))
-    };
-    let mut publisher = None;
-    let mut started = false;
+    let mut known = HashMap::new();
+    let mut held = hold(first, &mut known);
+    // `stream` drops this future to write a heartbeat, so a view not yet sent stays due.
+    let mut due = true;
     let next = async move || -> io::Result<Option<Value>> {
-        if std::mem::replace(&mut started, true) {
-            change = tokio::select! {
-                change = feed.next() => change?,
-                _ = present::watch::exited(publisher.as_ref()) => {
-                    publisher = None;
-                    return Ok(None);
-                }
-            };
+        if !due {
+            tokio::select! {
+                change = feed.next() => held = hold(change?, &mut known),
+                _ = present::watch::exited(held.as_ref().map(|h| &h.publisher)) => held = None,
+                _ = tokio::time::sleep(CLIENTS_EVERY), if held.is_some() => {}
+            }
+            due = true;
         }
-        let (view, watch) = source(std::mem::replace(&mut change, Change::File)).unzip();
-        publisher = watch;
-        Ok(view)
+        let Some(held) = &held else {
+            due = false;
+            return Ok(None);
+        };
+        let clients = connection::showing(&held.agents).await;
+        let mut view = held.view.clone();
+        mark_clients(&mut view, &clients);
+        due = false;
+        Ok(Some(view))
     };
     let forced = std::env::var_os("SSH_ORIGINAL_COMMAND").is_some();
     stream(next, &hostname(), forced, tokio::io::stdout(), HEARTBEAT).await
 }
 
-fn reattachable(pid: i64, starttime: u64) -> bool {
-    let Ok(pid) = i32::try_from(pid) else {
-        return false;
-    };
-    crate::reattach::reattachable(crate::process::ProcessKey {
-        pid,
+fn tmux_pane(pid: i64, starttime: u64) -> Option<TmuxPane> {
+    reattach::pane_of(crate::process::ProcessKey {
+        pid: i32::try_from(pid).ok()?,
         starttime,
         boot: crate::process::boot_id(),
     })

@@ -173,18 +173,18 @@ fn should_cap_the_row_count_when_a_snapshot_is_huge() {
 }
 
 #[test]
-fn should_ignore_a_duplicate_version_when_the_same_snapshot_arrives_twice() {
-    let mut hosts = hosts_with(vec![row(1, 1, 1)]);
-    assert!(!hosts.apply("alpha", line(1, vec![row(2, 1, 1)]), 1001));
-    assert_eq!(hosts.rows().next().unwrap().0.pid, 1);
-}
-
-#[test]
 fn should_ignore_an_older_version_when_snapshots_arrive_reordered() {
     let mut hosts = hosts_with(vec![]);
     assert!(hosts.apply("alpha", line(5, vec![row(5, 1, 1)]), 1001));
     assert!(!hosts.apply("alpha", line(4, vec![row(4, 1, 1)]), 1002));
     assert_eq!(hosts.rows().next().unwrap().0.pid, 5);
+}
+
+#[test]
+fn should_take_the_later_snapshot_when_two_have_the_same_version() {
+    let mut hosts = hosts_with(vec![row(1, 1, 1)]);
+    assert!(hosts.apply("alpha", line(1, vec![row(2, 1, 1)]), 1001));
+    assert_eq!(hosts.rows().next().unwrap().0.pid, 2);
 }
 
 #[test]

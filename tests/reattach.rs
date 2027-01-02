@@ -36,6 +36,7 @@ fn row(stale: bool, reattach: Option<bool>) -> RemoteRow {
         suspended: false,
         stale,
         spot: None,
+        clients: Vec::new(),
         place: None,
         observed_at: 0,
         json,

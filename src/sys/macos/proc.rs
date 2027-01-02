@@ -1,8 +1,9 @@
 //! Processes through sysctl and libproc, exits through kqueue, and the per-user
 //! paths the daemon needs.
 
-use crate::sys::{ProcState, Stat};
+use crate::sys::{ProcState, Socket, Stat};
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::ffi::{CStr, OsStr, c_char, c_int, c_void};
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
@@ -431,6 +432,11 @@ fn holds_listener(pid: i32) -> bool {
             };
             read as usize == SOCKET_FDINFO_SIZE && socket_listens(&info)
         })
+}
+
+/// Not read on this OS.
+pub fn sockets(_pids: &[i32]) -> HashMap<i32, Vec<Socket>> {
+    HashMap::new()
 }
 
 pub fn listening(pids: &[i32]) -> std::collections::HashSet<i32> {

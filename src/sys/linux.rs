@@ -4,7 +4,8 @@
 //! - Exits are watched through a pidfd.
 //! - Directory changes are watched through inotify.
 
-use super::{ProcState, Stat};
+use super::{ProcState, Socket, Stat, Transport};
+use procfs::net::TcpState;
 use procfs::process::FDTarget;
 use rustix::fs::inotify;
 use rustix::process::{Pid, PidfdFlags};
@@ -190,6 +191,42 @@ pub fn socket_inodes(pid: i32) -> HashSet<u64> {
             _ => None,
         })
         .collect()
+}
+
+/// The TCP and UDP sockets of each process, without its listeners.
+pub fn sockets(pids: &[i32]) -> HashMap<i32, Vec<Socket>> {
+    let mut out = HashMap::new();
+    for pid in pids {
+        let inodes = socket_inodes(*pid);
+        let Ok(process) = procfs::process::Process::new(*pid) else {
+            continue;
+        };
+        if inodes.is_empty() {
+            continue;
+        }
+        let tcp = [process.tcp(), process.tcp6()]
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|s| s.state != TcpState::Listen)
+            .map(|s| (s.inode, Transport::Tcp, s.local_address, s.remote_address));
+        let udp = [process.udp(), process.udp6()]
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|s| (s.inode, Transport::Udp, s.local_address, s.remote_address));
+        let held = tcp
+            .chain(udp)
+            .filter(|(inode, ..)| inodes.contains(inode))
+            .map(|(_, transport, local, peer)| Socket {
+                transport,
+                local,
+                peer,
+            })
+            .collect();
+        out.insert(*pid, held);
+    }
+    out
 }
 
 pub fn listening(pids: &[i32]) -> HashSet<i32> {

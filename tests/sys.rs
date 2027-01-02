@@ -2,6 +2,8 @@ mod common;
 use std::io::Write;
 #[cfg(unix)]
 use std::io::{BufRead, BufReader};
+#[cfg(target_os = "linux")]
+use std::net::{TcpListener, TcpStream, UdpSocket};
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 #[cfg(unix)]
@@ -11,6 +13,8 @@ use std::time::Duration;
 #[cfg(unix)]
 use switchboard::process;
 use switchboard::sys;
+#[cfg(target_os = "linux")]
+use switchboard::sys::{Socket, Transport};
 
 fn me() -> i32 {
     std::process::id() as i32
@@ -773,4 +777,29 @@ mod windows {
         child.wait().unwrap();
         assert!(early.is_err());
     }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn should_list_only_connected_and_udp_sockets_when_reading_a_process() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let udp = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let me = std::process::id() as i32;
+    let held = sys::sockets(&[me]).remove(&me).unwrap();
+    let has = |transport, local, peer| {
+        held.contains(&Socket {
+            transport,
+            local,
+            peer,
+        })
+    };
+    assert!(has(
+        Transport::Tcp,
+        client.local_addr().unwrap(),
+        client.peer_addr().unwrap()
+    ));
+    let none = "0.0.0.0:0".parse().unwrap();
+    assert!(has(Transport::Udp, udp.local_addr().unwrap(), none));
+    assert!(!has(Transport::Tcp, listener.local_addr().unwrap(), none));
 }

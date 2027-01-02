@@ -32,6 +32,7 @@ pub mod cli;
 pub mod codex;
 pub mod collector;
 pub mod config;
+pub mod connection;
 pub mod counters;
 pub mod explain;
 pub mod federation;

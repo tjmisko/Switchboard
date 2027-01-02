@@ -34,8 +34,8 @@ use windows as os;
 
 use os::read_boot_id;
 pub use os::{
-    cmdline, cwd, environ, hostname, listening, lower_thread_priority, runtime_base, started_ms,
-    stat, stdin_path, tty_path, uid,
+    cmdline, cwd, environ, hostname, listening, lower_thread_priority, runtime_base, sockets,
+    started_ms, stat, stdin_path, tty_path, uid,
 };
 pub use shared::{
     ProcessGroup, exec, file_identity, home_dir, is_executable, is_socket, open_nonblocking,
@@ -83,6 +83,20 @@ pub fn file_stamp(path: &std::path::Path) -> Option<FileStamp> {
         modified: meta.modified().ok()?,
         len: meta.len(),
     })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Transport {
+    Tcp,
+    Udp,
+}
+
+/// An internet socket that a process holds open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Socket {
+    pub transport: Transport,
+    pub local: std::net::SocketAddr,
+    pub peer: std::net::SocketAddr,
 }
 
 static LAST: std::sync::Mutex<Option<(std::time::Instant, std::sync::Arc<[Stat]>)>> =

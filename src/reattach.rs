@@ -15,14 +15,14 @@ const FIRST_REPORT: Duration = Duration::from_millis(500);
 const REPORT_AGAIN: Duration = Duration::from_secs(30);
 const REPORT_RETRY: Duration = Duration::from_secs(5);
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TmuxPane {
     pub socket: String,
     pub server: i32,
     pub pane: String,
 }
 
-fn var<'a>(environ: &'a [u8], name: &str) -> Option<&'a str> {
+pub(crate) fn var<'a>(environ: &'a [u8], name: &str) -> Option<&'a str> {
     environ.split(|b| *b == 0).find_map(|entry| {
         let value = entry.strip_prefix(name.as_bytes())?.strip_prefix(b"=")?;
         std::str::from_utf8(value).ok()
@@ -79,12 +79,16 @@ pub fn parse_tail(tail: &str) -> Option<ProcessKey> {
     })
 }
 
+/// The tmux pane a live process runs in.
+pub fn pane_of(key: ProcessKey) -> Option<TmuxPane> {
+    if crate::process::key_for_pid(key.pid) != Some(key) {
+        return None;
+    }
+    tmux_pane(&crate::sys::environ(key.pid)?)
+}
+
 pub fn reattachable(key: ProcessKey) -> bool {
-    crate::process::key_for_pid(key.pid) == Some(key)
-        && crate::sys::environ(key.pid)
-            .as_deref()
-            .and_then(tmux_pane)
-            .is_some()
+    pane_of(key).is_some()
 }
 
 pub fn ssh_args(key: &RemoteKey) -> Vec<String> {
@@ -139,7 +143,7 @@ pub fn spawn_args(
     Some((program.clone(), args))
 }
 
-fn find_tmux(server: i32) -> PathBuf {
+pub(crate) fn find_tmux(server: i32) -> PathBuf {
     let from_server = crate::sys::cmdline(server)
         .and_then(|argv| argv.into_iter().next())
         .map(PathBuf::from)
