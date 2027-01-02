@@ -32,6 +32,7 @@ report column is the `event` field on `events.sock` (see `docs/reports.md`).
 - A Claude Code `ToolEnd` that starts a background task declares it.
 - `ToolStart` for a question tool (`AskUserQuestion`, `ExitPlanMode`, `request_user_input`) raises attention.
 - A Claude Code `ToolFailed` with `is_interrupt` also ends the run.
+- Claude Code fires no hook for most interrupts. The transcript scan reads its interrupt mark and ends the run.
 - `ChildSpawn` and `ChildStop` rescan transcripts. `ChildActivity` counts as `RunStart`.
 
 Hooks installed by older releases pass native names such as `PreToolUse` or

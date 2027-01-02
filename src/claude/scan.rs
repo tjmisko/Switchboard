@@ -5,8 +5,8 @@ use crate::{
     claude::paths::project_dir,
     claude::sessions,
     claude::transcript::{
-        agent_label, agent_transcripts, call_details, entries, lines, task_events, tool_results,
-        usage,
+        agent_label, agent_transcripts, call_details, entries, interrupt, lines, task_events,
+        tool_results, usage,
     },
     claude::workflows::worker_metadata,
     harness::Harness,
@@ -485,6 +485,7 @@ impl Scanner {
                     out.push(event);
                 }
                 out.extend(tool_results(&value, root.key, session, "", at));
+                out.extend(interrupt(&value, root.key, session, at));
                 tasks.extend(task_events(
                     &value,
                     root.key,
