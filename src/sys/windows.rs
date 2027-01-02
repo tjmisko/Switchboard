@@ -10,7 +10,7 @@
 
 use super::{ProcState, Socket, Stat, winlogic};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     ffi::{OsStr, c_void},
     fs::File,
     io,
