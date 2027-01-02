@@ -72,12 +72,30 @@ A remote row has the same fields as a local one, plus:
 | `host` | The alias from the hosts file. |
 | `selector` | `host:HOST:boot:BOOT:pid:PID:start:STARTTIME`. Use it with `switchboard focus`. |
 | `stale` | True when the host's stream dropped or went quiet. |
-| `navigable` | True when the row is bound to a local WezTerm pane that is still listed. |
+| `navigable` | True when a local window that Switchboard can raise shows the session. See [Which window shows a remote session](#which-window-shows-a-remote-session). |
 | `reattach` | True when the agent runs inside tmux on the host, so `focus` can reattach it. |
 
-`tty` is `0` and `workspace` is the bound pane's workspace, or null. Rows from a
+`tty` is `0` and `workspace` is the workspace of the window that shows the session, or null. Rows from a
 host that stays stale for 5 minutes are dropped. `switchboard stream` never forwards
 remote rows.
+
+### Which window shows a remote session
+
+`switchboard attach SELECTOR` tells the daemon which row it shows. The daemon reads the tty
+of that process and finds its window as it does for a local session, so this works in every
+terminal in [focus.md](focus.md#terminals). The row is bound until the process ends or
+leaves its tty. A tty number that another terminal uses later does not keep the binding.
+`attach` repeats the report, so the row is bound again within 30 seconds of a daemon restart.
+The remote host needs no update for this.
+
+Another program can report the same with `switchboard tty-bind SELECTOR PID`, where PID is a
+local process that shows the session on its own tty. It reports one row for each process.
+
+A session you start with plain `ssh` has no `attach`. Only WezTerm can bind it: the remote
+daemon sets the user variable `SWITCHBOARD_SESSION`, and `switchboard.lua` passes it on with
+`pane-bind`. In other terminals the row stays unbound.
+
+When several windows show one session, `focus` raises the one bound last.
 
 A remote session inside tmux is announced through tmux passthrough. The remote
 tmux needs `set -g allow-passthrough all` (tmux 3.3 or later; `on` only passes
@@ -87,8 +105,8 @@ session was created or last attached over ssh. Nested tmux is not supported.
 
 ### Reattaching
 
-`focus` on a remote row that has no local pane but has `reattach` opens a terminal and
-runs `switchboard attach SELECTOR` in it. That binds the new pane to the row, then runs
+`focus` on a remote row that no local window shows but that has `reattach` opens a terminal and
+runs `switchboard attach SELECTOR` in it. That binds the new window to the row, then runs
 `ssh -t HOST ~/.local/bin/switchboard attach TAIL`, which attaches tmux to the agent's
 pane on the host. A client already attached stays attached. If the session has ended,
 the window says so and waits for Enter. A stale host is refused without a window.

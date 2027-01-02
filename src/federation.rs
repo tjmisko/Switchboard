@@ -4,6 +4,8 @@ use crate::{
     model::agents::AgentKey,
     model::events::Place,
     model::live::{self, LiveView, Seat, Target, hidden},
+    model::location::Location,
+    process::{self, ProcessKey},
 };
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
@@ -17,7 +19,65 @@ const MAX_ROWS: usize = 256;
 const MAX_TEXT: usize = 256;
 const MAX_SUBAGENTS: usize = 128;
 
+/// A WezTerm pane: GUI pid, mux window and pane.
 pub type PaneId = (i64, u64, u64);
+
+/// A local process that shows a remote row, and where. A tty number is used again once its
+/// terminal closes, so the process says which use of the tty is meant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Viewer {
+    pub process: ProcessKey,
+    pub location: Location,
+}
+
+impl Viewer {
+    /// The process `pid` on its controlling tty. None when it is gone or has no tty.
+    pub fn of(pid: i32) -> Option<Self> {
+        let stat = crate::sys::stat(pid).ok()??;
+        (stat.tty != 0).then_some(Self {
+            process: ProcessKey {
+                pid,
+                starttime: stat.starttime,
+                boot: process::boot_id(),
+            },
+            location: Location::Tty(stat.tty),
+        })
+    }
+
+    /// Whether the process still runs on that tty.
+    pub fn holds(&self) -> bool {
+        !process::definitely_dead(self.process) && Self::of(self.process.pid) == Some(*self)
+    }
+}
+
+/// Where a remote row is shown on this machine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Spot {
+    /// Named by the WezTerm integration.
+    Pane(PaneId),
+    Viewer(Viewer),
+}
+
+/// A location that has a route to a window.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Seen {
+    pub pane: Option<PaneId>,
+    pub place: Option<Place>,
+}
+
+pub type Screen = HashMap<Location, Seen>;
+
+impl Spot {
+    fn seen(&self, screen: &Screen) -> Option<Seen> {
+        match self {
+            Spot::Viewer(viewer) => screen.get(&viewer.location).copied(),
+            Spot::Pane(pane) => screen
+                .values()
+                .find(|seen| seen.pane == Some(*pane))
+                .copied(),
+        }
+    }
+}
 
 pub fn valid_host(name: &str) -> bool {
     let mut chars = name.chars();
@@ -448,13 +508,20 @@ impl std::fmt::Display for BindError {
     }
 }
 
+/// Which row is shown where, oldest first. A row can be shown in several places; the newest
+/// one on screen is the one to raise.
 #[derive(Default)]
 pub struct Bindings {
-    pub bound: HashMap<RemoteKey, PaneId>,
+    shown: Vec<(Spot, RemoteKey)>,
     pending: Vec<(String, PaneId, i64)>,
 }
 
 impl Bindings {
+    pub fn spots(&self, row: &RemoteKey) -> Vec<Spot> {
+        let here = self.shown.iter().filter(|(_, shown)| shown == row);
+        here.map(|(spot, _)| *spot).collect()
+    }
+
     pub fn bind(
         &mut self,
         hosts: &Hosts,
@@ -481,14 +548,83 @@ impl Bindings {
             .or_else(|| hosts.alias(hostname))
             .ok_or(BindError::UnknownHost)?;
         let key = RemoteKey::from_tail(host, tail).ok_or(BindError::Malformed)?;
-        match hosts.lifetime(host, &key.boot, key.pid) {
-            None => return Err(BindError::UnknownSession),
-            Some(start) if start != key.starttime => return Err(BindError::StaleStart),
-            Some(_) => {}
-        }
-        self.bound.retain(|_, bound| *bound != pane);
-        self.bound.insert(key.clone(), pane);
+        Self::check(hosts, &key)?;
+        // WezTerm does not say when a row leaves a pane, so a row keeps only its newest one.
+        self.shown.retain(|(spot, row)| match spot {
+            Spot::Pane(old) => *old != pane && *row != key,
+            Spot::Viewer(_) => true,
+        });
+        self.shown.push((Spot::Pane(pane), key.clone()));
         Ok(key)
+    }
+
+    fn check(hosts: &Hosts, key: &RemoteKey) -> Result<(), BindError> {
+        match hosts.lifetime(&key.host, &key.boot, key.pid) {
+            None => Err(BindError::UnknownSession),
+            Some(start) if start != key.starttime => Err(BindError::StaleStart),
+            Some(_) => Ok(()),
+        }
+    }
+
+    /// Binds `row` to `viewer`, in place of what that process showed before. Nothing changes
+    /// when it is repeated.
+    pub fn show(&mut self, hosts: &Hosts, row: RemoteKey, viewer: Viewer) -> Result<(), BindError> {
+        hosts.alias(&row.host).ok_or(BindError::UnknownHost)?;
+        Self::check(hosts, &row)?;
+        let entry = (Spot::Viewer(viewer), row);
+        if self.shown.contains(&entry) {
+            return Ok(());
+        }
+        self.shown.retain(|(spot, _)| match spot {
+            Spot::Pane(_) => true,
+            Spot::Viewer(old) => old.process != viewer.process,
+        });
+        self.shown.push(entry);
+        Ok(())
+    }
+
+    /// Unbinds every viewer that `holds` refuses.
+    pub fn sweep(&mut self, screen: &Screen, holds: impl Fn(&Viewer) -> bool) {
+        let (ended, mut kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.shown)
+            .into_iter()
+            .partition(|(spot, _)| matches!(spot, Spot::Viewer(viewer) if !holds(viewer)));
+        // WezTerm may have named the viewer's pane too, and the row has left that pane with it.
+        for (spot, row) in ended {
+            let own = spot.seen(screen).and_then(|seen| seen.pane);
+            kept.retain(|(other, shown)| match other {
+                Spot::Pane(pane) if *shown == row => {
+                    own != Some(*pane) && other.seen(screen).is_some()
+                }
+                _ => true,
+            });
+        }
+        self.shown = kept;
+    }
+
+    fn spot(&self, row: &RemoteKey, screen: &Screen) -> Option<(Spot, Option<Seen>)> {
+        let spots = self.spots(row);
+        let on_screen = spots
+            .iter()
+            .rev()
+            .filter(|spot| self.newest_there(spot))
+            .find_map(|spot| Some((*spot, Some(spot.seen(screen)?))));
+        // A named pane that is not on screen keeps its row from being opened a second time.
+        on_screen.or_else(|| {
+            let pane = spots.iter().find(|spot| matches!(spot, Spot::Pane(_)))?;
+            Some((*pane, None))
+        })
+    }
+
+    // One tty shows one row: the one of the process that came last.
+    fn newest_there(&self, spot: &Spot) -> bool {
+        let Spot::Viewer(viewer) = spot else {
+            return true;
+        };
+        let last = self.shown.iter().rev().find_map(|(other, _)| match other {
+            Spot::Viewer(other) if other.location == viewer.location => Some(other),
+            _ => None,
+        });
+        last == Some(viewer)
     }
 
     pub fn retry(&mut self, hosts: &Hosts, now: i64) {
@@ -505,8 +641,14 @@ impl Bindings {
 
     pub fn prune(&mut self, hosts: &Hosts) {
         let live: std::collections::HashSet<RemoteKey> = hosts.rows().map(|(k, _)| k).collect();
-        self.bound.retain(|key, _| live.contains(key));
+        self.shown.retain(|(_, key)| live.contains(key));
     }
+}
+
+pub fn parse_tty_bind(command: &str) -> Option<(RemoteKey, i32)> {
+    let (row, pid) = command.strip_prefix("tty-bind ")?.split_once(' ')?;
+    let pid = pid.parse().ok().filter(|pid| *pid > 0)?;
+    Some((RemoteKey::from_selector(row)?, pid))
 }
 
 pub fn parse_pane_bind(command: &str) -> Option<(String, PaneId)> {
@@ -526,7 +668,7 @@ pub struct RemoteRow {
     pub status: u8,
     pub suspended: bool,
     pub stale: bool,
-    pub pane: Option<PaneId>,
+    pub spot: Option<Spot>,
     pub place: Option<Place>,
     pub observed_at: i64,
     pub json: Value,
@@ -539,18 +681,14 @@ pub struct RemoteView {
     pub hosts: Vec<HostStatus>,
 }
 
-pub fn render(
-    hosts: &Hosts,
-    bindings: &Bindings,
-    panes: &HashMap<PaneId, Option<Place>>,
-    now: i64,
-) -> Vec<RemoteRow> {
+pub fn render(hosts: &Hosts, bindings: &Bindings, screen: &Screen, now: i64) -> Vec<RemoteRow> {
     hosts
         .rows()
         .map(|(key, row)| {
-            let pane = bindings.bound.get(&key).copied();
-            let place = pane.and_then(|p| panes.get(&p).copied().flatten());
-            let navigable = pane.is_some_and(|p| panes.contains_key(&p));
+            let (spot, seen) = bindings.spot(&key, screen).unzip();
+            let seen = seen.flatten();
+            let place = seen.and_then(|seen| seen.place);
+            let navigable = seen.is_some();
             let stale = hosts.stale(&key.host, now);
             let mut json = row.fields.clone();
             json["host"] = key.host.clone().into();
@@ -574,7 +712,7 @@ pub fn render(
                 status: row.status,
                 suspended: row.fields["suspended"] == true,
                 stale,
-                pane,
+                spot,
                 place,
                 json,
             }

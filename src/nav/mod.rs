@@ -1,7 +1,7 @@
 //! Navigation: joins sessions to routes, handles current focus state, and serves the navigation command socket.
 
 use crate::{
-    federation::{self, RemoteKey, RemoteRow, RowId},
+    federation::{self, PaneId, RemoteKey, RemoteRow, RowId, Screen, Seen, Spot},
     model::agents::AgentKey,
     model::live::{LiveView, Target},
     model::location::Location,
@@ -774,7 +774,7 @@ async fn watch_routes(
     hub: mpsc::Sender<Msg>,
 ) {
     let mut last = None;
-    let mut last_panes = None;
+    let mut last_screen = None;
     let mut last_herdr = None;
     let mut failure = None;
     loop {
@@ -809,18 +809,21 @@ async fn watch_routes(
                 .iter()
                 .filter_map(|(tty, route)| Some((*tty, route.place()?)))
                 .collect();
-            let panes: HashMap<federation::PaneId, Option<crate::model::events::Place>> = map
+            let screen: Screen = map
                 .routes
-                .values()
-                .filter_map(|route| {
-                    let (gui, window, pane) = route.wezterm_ids()?;
-                    Some(((gui?, window, pane), route.place()))
+                .iter()
+                .map(|(location, route)| {
+                    let seen = Seen {
+                        pane: pane_id(route),
+                        place: route.place(),
+                    };
+                    (*location, seen)
                 })
                 .collect();
-            if last_panes.as_ref() != Some(&panes) {
-                last_panes = Some(panes.clone());
-                if hub.try_send(Msg::Panes(panes)).is_err() {
-                    last_panes = None;
+            if last_screen.as_ref() != Some(&screen) {
+                last_screen = Some(screen.clone());
+                if hub.try_send(Msg::Screen(screen)).is_err() {
+                    last_screen = None;
                 }
             }
             if last.as_ref() != Some(&places) {
@@ -843,12 +846,23 @@ async fn watch_routes(
     }
 }
 
-fn remote_bound(link: &Link, pane: federation::PaneId) -> Option<RemoteKey> {
+fn pane_id(route: &Route) -> Option<PaneId> {
+    let (gui, window, pane) = route.wezterm_ids()?;
+    Some((gui?, window, pane))
+}
+
+fn remote_bound(
+    link: &Link,
+    location: Option<Location>,
+    pane: Option<PaneId>,
+) -> Option<RemoteKey> {
+    let here = |row: &&RemoteRow| match row.spot {
+        Some(Spot::Viewer(viewer)) => Some(viewer.location) == location,
+        Some(Spot::Pane(bound)) => Some(bound) == pane,
+        None => false,
+    };
     let view = link.view.borrow();
-    view.rows
-        .iter()
-        .find(|r| r.pane == Some(pane))
-        .map(|r| r.key.clone())
+    view.rows.iter().find(here).map(|r| r.key.clone())
 }
 
 pub async fn client(path: &Path, command: &str) -> io::Result<String> {

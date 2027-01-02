@@ -1,12 +1,18 @@
 //! SSH stream per federated host; implements reconnect and backoff.
 
-use crate::federation::{self, Bindings, Hosts, Line, PaneId, Read, RemoteView, render};
-use crate::{model::events::Place, stream::MAX_LINE};
-use std::{collections::HashMap, io, path::Path, sync::Arc, time::Duration};
+use crate::federation::{
+    self, Bindings, Hosts, Line, PaneId, Read, RemoteKey, RemoteView, Screen, Viewer, render,
+};
+use crate::{
+    process::{self, ProcessKey},
+    stream::MAX_LINE,
+};
+use std::{collections::HashSet, io, path::Path, sync::Arc, time::Duration};
 use tokio::{
     io::{AsyncReadExt, BufReader},
     process::Command,
     sync::{mpsc, oneshot, watch},
+    task::JoinSet,
 };
 
 const MAX_STDERR: usize = 4096;
@@ -16,6 +22,10 @@ const HUB_TICK: Duration = Duration::from_secs(5);
 const READ_TIMEOUT: Duration = Duration::from_millis(federation::SILENT_MS as u64);
 const BACKOFF_FIRST: Duration = Duration::from_secs(1);
 const BACKOFF_MAX: Duration = Duration::from_secs(30);
+const BIND_TIMEOUT: Duration = Duration::from_secs(2);
+const WATCH_RETRY: Duration = Duration::from_secs(1);
+
+type Reply = oneshot::Sender<Result<(), String>>;
 
 pub enum Msg {
     Line {
@@ -29,15 +39,67 @@ pub enum Msg {
     Bind {
         value: String,
         pane: PaneId,
-        reply: oneshot::Sender<Result<(), String>>,
+        reply: Reply,
     },
-    Panes(HashMap<PaneId, Option<Place>>),
+    Show {
+        row: RemoteKey,
+        viewer: Viewer,
+        reply: Reply,
+    },
+    Hide {
+        process: ProcessKey,
+    },
+    Screen(Screen),
 }
 
 #[derive(Clone)]
 pub struct Link {
     pub hub: mpsc::Sender<Msg>,
     pub view: watch::Receiver<Arc<RemoteView>>,
+}
+
+impl Link {
+    /// Says that `viewer` shows `row`. It replaces what that process showed before, may be
+    /// repeated, and ends by itself when the process ends or leaves its tty.
+    /// A row the hub does not know is refused, not kept for later.
+    pub async fn show(&self, row: RemoteKey, viewer: Viewer) -> Result<(), String> {
+        self.ask(|reply| Msg::Show { row, viewer, reply }).await
+    }
+
+    /// Says that `process` runs on but no longer shows a remote row.
+    pub async fn hide(&self, process: ProcessKey) {
+        let _ = self.hub.send(Msg::Hide { process }).await;
+    }
+
+    /// Binds the session that a WezTerm pane announced.
+    pub async fn bind(&self, value: String, pane: PaneId) -> Result<(), String> {
+        self.ask(|reply| Msg::Bind { value, pane, reply }).await
+    }
+
+    async fn ask(&self, message: impl FnOnce(Reply) -> Msg) -> Result<(), String> {
+        let unavailable = || Err("federation unavailable".to_owned());
+        let (reply, answer) = oneshot::channel();
+        if self.hub.try_send(message(reply)).is_err() {
+            return unavailable();
+        }
+        match tokio::time::timeout(BIND_TIMEOUT, answer).await {
+            Ok(Ok(result)) => result,
+            _ => unavailable(),
+        }
+    }
+}
+
+// Returns once the process has ended. Polls where the OS cannot watch it.
+async fn ended(process: ProcessKey) -> ProcessKey {
+    while !process::definitely_dead(process) {
+        if let Some(watch) = process::open_watch(process)
+            && watch.exited().await.is_ok()
+        {
+            break;
+        }
+        tokio::time::sleep(WATCH_RETRY).await;
+    }
+    process
 }
 
 pub fn start(hosts: Vec<String>) -> (Link, Vec<tokio::task::AbortHandle>) {
@@ -71,7 +133,9 @@ pub async fn run(
     out: watch::Sender<Arc<RemoteView>>,
 ) {
     let mut bindings = Bindings::default();
-    let mut panes = HashMap::new();
+    let mut screen = Screen::new();
+    let mut watched = HashSet::new();
+    let mut endings = JoinSet::new();
     let mut revision = 0;
     let mut tick = tokio::time::interval(HUB_TICK);
     loop {
@@ -90,7 +154,15 @@ pub async fn run(
                         let result = bindings.bind(&hosts, &value, pane, at);
                         let _ = reply.send(result.map(|_| ()).map_err(|e| e.to_string()));
                     }
-                    Msg::Panes(map) => panes = map,
+                    Msg::Show { row, viewer, reply } => {
+                        let result = bindings.show(&hosts, row, viewer);
+                        if result.is_ok() && watched.insert(viewer.process) {
+                            endings.spawn(ended(viewer.process));
+                        }
+                        let _ = reply.send(result.map_err(|e| e.to_string()));
+                    }
+                    Msg::Hide { process } => bindings.sweep(&screen, |v| v.process != process),
+                    Msg::Screen(seen) => screen = seen,
                 }
                 for (was, is) in before.iter().zip(hosts.statuses().iter()) {
                     if let Some(line) = federation::transition_log(was, is) {
@@ -98,13 +170,17 @@ pub async fn run(
                     }
                 }
             }
+            Some(Ok(process)) = endings.join_next() => {
+                watched.remove(&process);
+            }
             _ = tick.tick(), if ticking => {
                 hosts.expire(now());
                 bindings.retry(&hosts, now());
             }
         }
         bindings.prune(&hosts);
-        let rows = render(&hosts, &bindings, &panes, now());
+        bindings.sweep(&screen, Viewer::holds);
+        let rows = render(&hosts, &bindings, &screen, now());
         let statuses = hosts.statuses();
         out.send_if_modified(|view| {
             if view.rows == rows && view.hosts == statuses {

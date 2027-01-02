@@ -1,3 +1,4 @@
+use switchboard::federation::RemoteKey;
 use switchboard::nav::{
     PaneState,
     commands::{Command, UNKNOWN, Verb, parse},
@@ -107,5 +108,32 @@ fn should_round_trip_a_verb_to_its_wire_text_when_choosing_a_target() {
             panic!("{text:?}");
         };
         assert_eq!(verb.text(), text);
+    }
+}
+
+#[test]
+fn should_parse_tty_bind_only_when_it_names_a_remote_row_and_a_process() {
+    let selector = format!("host:alpha:boot:{}:pid:42:start:7", "0".repeat(32));
+    assert_eq!(
+        parse(&format!("tty-bind {selector} 9")),
+        Ok(Command::TtyBind {
+            row: RemoteKey::from_selector(&selector).unwrap(),
+            pid: 9
+        })
+    );
+    for rest in [
+        "",
+        "9",
+        &selector,
+        &format!("{selector} 0"),
+        &format!("{selector} -1"),
+        &format!("{selector} 9 9"),
+        "42:7 9",
+    ] {
+        assert_eq!(
+            parse(&format!("tty-bind {rest}")),
+            Err("usage: tty-bind SELECTOR PID"),
+            "{rest:?}"
+        );
     }
 }

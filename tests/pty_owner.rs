@@ -129,6 +129,14 @@ fn should_read_no_tag_when_it_is_missing_or_empty() {
 }
 
 #[test]
+fn should_scan_the_master_when_ptmx_is_a_symlink_into_devpts() {
+    let proc = FakeProc::new();
+    proc.fd(13, "3", "/dev/pts/ptmx", "tty-index:\t4\n");
+    proc.fd(13, "4", "/dev/pts/4", "tty-index:\t5\n");
+    assert_eq!(scan_pty_owner(&proc.0, 13).ptys, [4]);
+}
+
+#[test]
 fn should_scan_the_master_when_the_process_has_one_ptmx() {
     let proc = FakeProc::new();
     proc.fd(10, "3", "/dev/ptmx", &fixture("fdinfo-ptmx.txt"));

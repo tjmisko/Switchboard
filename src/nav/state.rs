@@ -6,19 +6,19 @@ use super::{
     commands::{Command, Verb},
     dispatch,
     focus::{Confirm, FocusStrategy, NO_DESKTOP},
-    multi_window, pane_tty, remote_bound, ring_status, route_for_address, route_for_command,
-    verify, windowless,
+    multi_window, pane_id, pane_tty, remote_bound, ring_status, route_for_address,
+    route_for_command, verify, windowless,
     windowless::Open,
 };
 use crate::{
-    federation::{self, RemoteKey, RowId},
+    federation::{RemoteKey, RowId, Spot, Viewer},
     model::agents::AgentKey,
     model::live::{LiveView, Target},
     model::location::Location,
     model::status::Status,
     process::ProcessKey,
     reattach::Unbound,
-    remote::{Link, Msg},
+    remote::Link,
     route::Route,
     wm::Wm,
 };
@@ -59,6 +59,19 @@ struct Planned {
     opened: bool,
 }
 
+// Answers the client when `result` is ready, without holding up other commands.
+fn answer(
+    client: oneshot::Sender<String>,
+    result: impl Future<Output = Result<(), String>> + Send + 'static,
+) {
+    tokio::spawn(async move {
+        let _ = client.send(match result.await {
+            Ok(()) => "ok\n".into(),
+            Err(e) => format!("error: {e}\n"),
+        });
+    });
+}
+
 pub struct Nav {
     map: Arc<Map>,
     selected: Option<AgentKey>,
@@ -82,7 +95,7 @@ pub struct Nav {
     done: mpsc::UnboundedSender<Done>,
     verified: mpsc::UnboundedSender<(Instant, bool)>,
     pane_focus: PaneFocus,
-    opening: Option<(ProcessKey, Instant)>,
+    opening: Option<(RowId, Instant)>,
 }
 
 impl Nav {
@@ -174,8 +187,8 @@ impl Nav {
     }
 
     fn remote_at(&self, tty: Option<Location>) -> Option<RemoteKey> {
-        let (gui, window, pane) = self.map.routes.get(&tty?)?.wezterm_ids()?;
-        remote_bound(&self.link, (gui?, window, pane))
+        let pane = self.map.routes.get(&tty?).and_then(pane_id);
+        remote_bound(&self.link, tty, pane)
     }
 
     pub fn on_map(&mut self, map: Arc<Map>, view: &LiveView) {
@@ -276,7 +289,17 @@ impl Nav {
                 self.on_pane_state(&state, view);
                 let _ = reply.send("ok\n".into());
             }
-            Command::PaneBind { value, pane } => self.bind(value, pane, reply),
+            Command::PaneBind { value, pane } => {
+                let link = self.link.clone();
+                answer(reply, async move { link.bind(value, pane).await });
+            }
+            Command::TtyBind { row, pid } => {
+                let link = self.link.clone();
+                answer(reply, async move {
+                    let viewer = Viewer::of(pid).ok_or("process has no terminal")?;
+                    link.show(row, viewer).await
+                });
+            }
             Command::Mode { attention_only } => {
                 self.attention_only = attention_only;
                 let _ = reply.send("ok\n".into());
@@ -313,7 +336,8 @@ impl Nav {
                 .and_then(|ms| crate::counters::us_since_unix_ms(ms, SystemTime::now()));
             crate::counters::FOCUS_PANE.arrived(delay_us);
         }
-        if let Some(tty) = pane_tty(&self.map.routes, state) {
+        let tty = pane_tty(&self.map.routes, state);
+        if let Some(tty) = tty {
             let next = match state.focused {
                 true => Some(Some(tty)),
                 false if self.selected_at == Some(tty) => Some(None),
@@ -330,7 +354,8 @@ impl Nav {
                 }
             }
         }
-        let bound = remote_bound(&self.link, (state.gui, state.window, state.pane));
+        let pane = (state.gui, state.window, state.pane);
+        let bound = remote_bound(&self.link, tty, Some(pane));
         if state.focused {
             self.observed_remote = match *self.focused.borrow() {
                 Some(_) => None,
@@ -347,26 +372,6 @@ impl Nav {
         } else if bound.is_some() && self.selected_remote == bound {
             self.selected_remote = None;
         }
-    }
-
-    fn bind(&self, value: String, pane: federation::PaneId, client: oneshot::Sender<String>) {
-        let hub = self.link.hub.clone();
-        tokio::spawn(async move {
-            let (reply, answer) = oneshot::channel();
-            let sent = hub.try_send(Msg::Bind { value, pane, reply }).is_ok();
-            let result = match sent {
-                true => tokio::time::timeout(Duration::from_secs(2), answer)
-                    .await
-                    .ok()
-                    .and_then(Result::ok),
-                false => None,
-            };
-            let _ = client.send(match result {
-                Some(Ok(())) => "ok\n".into(),
-                Some(Err(e)) => format!("error: {e}\n"),
-                None => "error: federation unavailable\n".into(),
-            });
-        });
     }
 
     // Only macOS can bring forward a terminal whose window is not known.
@@ -539,17 +544,9 @@ impl Nav {
                 }
             }
             Open::Session { key, harness, id } => {
-                let again = self
-                    .opening
-                    .is_some_and(|(last, at)| last == key && received - at < REOPEN_AFTER);
-                if !again {
-                    self.opening = Some((key, received));
-                }
+                let work = windowless::attach(key, harness, id);
                 Planned {
-                    work: match again {
-                        true => Box::pin(async { Ok(0) }),
-                        false => Box::pin(windowless::attach(key, harness, id)),
-                    },
+                    work: self.open_once(RowId::Local(key.into()), received, Box::pin(work)),
                     address: None,
                     route: None,
                     pid: i64::from(key.pid),
@@ -560,6 +557,18 @@ impl Nav {
                 }
             }
         }
+    }
+
+    fn open_once(&mut self, row: RowId, received: Instant, work: Work) -> Work {
+        let again = self
+            .opening
+            .as_ref()
+            .is_some_and(|(last, at)| *last == row && received - *at < REOPEN_AFTER);
+        if again {
+            return Box::pin(async { Ok(0) });
+        }
+        self.opening = Some((row, received));
+        work
     }
 
     fn plan_at(
@@ -622,17 +631,25 @@ impl Nav {
         self.selected_remote = Some(key.clone());
         let remote = self.link.view.borrow().clone();
         let row = remote.rows.iter().find(|r| r.key == *key);
-        let pane = row.and_then(|r| r.pane);
-        let location = pane.and_then(|(gui, window, pane)| {
-            let state = PaneState {
-                gui,
-                window,
-                pane,
-                focused: false,
-                seen_ms: None,
-            };
-            pane_tty(&self.map.routes, &state)
+        // The hub may not have seen yet that a viewer ended and its tty went to another terminal.
+        let spot = row.and_then(|r| r.spot).filter(|spot| match spot {
+            Spot::Pane(_) => true,
+            Spot::Viewer(viewer) => viewer.holds(),
         });
+        let location = match spot {
+            Some(Spot::Viewer(viewer)) => Some(viewer.location),
+            Some(Spot::Pane((gui, window, pane))) => {
+                let state = PaneState {
+                    gui,
+                    window,
+                    pane,
+                    focused: false,
+                    seen_ms: None,
+                };
+                pane_tty(&self.map.routes, &state)
+            }
+            None => None,
+        };
         self.selected_at = location;
         let route = location
             .and_then(|location| {
@@ -652,20 +669,21 @@ impl Nav {
             remote: Some(key.clone()),
             opened: false,
         };
-        match (pane, route) {
-            (None, _) => {
-                planned.work = match crate::reattach::unbound(row) {
-                    Unbound::Reattach => {
-                        let key = key.clone();
-                        Box::pin(async move {
-                            crate::reattach::spawn(crate::config::terminal()?, key).await
-                        })
-                    }
-                    Unbound::Refuse(reason) => {
-                        Box::pin(async move { Err(io::Error::other(reason)) })
-                    }
+        match (spot, route) {
+            (None, _) => match crate::reattach::unbound(row) {
+                Unbound::Reattach => {
+                    let row = RowId::Remote(key.clone());
+                    let key = key.clone();
+                    let work = async move {
+                        crate::reattach::spawn(crate::config::terminal()?, key).await
+                    };
+                    planned.work = self.open_once(row, received, Box::pin(work));
+                    planned.opened = true;
                 }
-            }
+                Unbound::Refuse(reason) => {
+                    planned.work = Box::pin(async move { Err(io::Error::other(reason)) });
+                }
+            },
             (_, None) => {}
             (_, Some(route)) => {
                 planned.address = Some(route.window.address.clone());

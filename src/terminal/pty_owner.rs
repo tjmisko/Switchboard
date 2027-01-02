@@ -22,7 +22,8 @@ pub(crate) const ALACRITTY: Spec = Spec {
     raises_own_window: false,
 };
 
-const PTMX: &str = "/dev/ptmx";
+// The second is where `/dev/ptmx` points in most containers.
+const PTMX: [&str; 2] = ["/dev/ptmx", "/dev/pts/ptmx"];
 const SCAN_TTL: Duration = Duration::from_millis(250);
 const MAX_FDS: usize = 4096;
 
@@ -66,7 +67,7 @@ pub fn scan_pty_owner(proc_root: &std::path::Path, pid: i32) -> PtyScan {
     if let Ok(entries) = std::fs::read_dir(base.join("fd")) {
         for entry in entries.flatten().take(MAX_FDS) {
             let is_master = std::fs::read_link(entry.path())
-                .is_ok_and(|target| target == std::path::Path::new(PTMX));
+                .is_ok_and(|target| PTMX.iter().any(|ptmx| target == std::path::Path::new(ptmx)));
             if !is_master {
                 continue;
             }
