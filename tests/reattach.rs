@@ -530,7 +530,9 @@ fn should_let_a_second_client_join_when_one_is_already_attached() {
 fn should_find_the_program_on_the_path_of_the_session_when_attaching() {
     let dir = common::temp("session-command");
     std::fs::write(dir.join("claude"), "").unwrap();
-    let environ = format!("A=1\0PATH=relative:/nonexistent:{}\0", dir.display());
+    let dirs = [Path::new("relative"), Path::new("/nonexistent"), &dir];
+    let path = std::env::join_paths(dirs).unwrap();
+    let environ = format!("A=1\0PATH={}\0", path.display());
     let found = reattach::session_command(Harness::Claude, "ab-12_x", Some(environ.into_bytes()));
     let program = dir.join("claude").display().to_string();
     assert_eq!(found.unwrap(), [program.as_str(), "attach", "ab-12_x"]);
