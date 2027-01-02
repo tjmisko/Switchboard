@@ -23,7 +23,6 @@
 #custom-switchboard.focused.permission { border-color: #ec8080; }
 #custom-switchboard.focused.unknown { border-color: #8b8ba8; }
 #custom-switchboard.remote { min-width: 12px; min-height: 12px; border-width: 6px; border-style: double; }
-#custom-switchboard.circle { min-width: 10px; min-height: 10px; margin: 7px 2px; border-width: 3px; }
 #custom-switchboard.listing { opacity: 0.3; }
 #custom-switchboard.suspended { opacity: 0.4; }
 #custom-switchboard.stale { opacity: 0.4; }

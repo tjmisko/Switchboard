@@ -2915,7 +2915,7 @@ mod tests {
     }
 
     #[test]
-    fn should_redraw_as_a_circle_when_the_delay_passes_with_no_new_feed() {
+    fn should_drop_the_session_when_the_delay_passes_with_no_new_feed() {
         let dir =
             scratch_helper::scratch(format!("switchboard-board-settles-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -2938,7 +2938,7 @@ mod tests {
         let wait = present::WINDOWLESS_DELAY_MS as u64 + 50;
         std::thread::sleep(std::time::Duration::from_millis(wait));
         let settled = board.poll(Mode::Dots).expect("a settled frame");
-        assert_eq!(settled.model.sessions[0].kind, Kind::Circle);
+        assert!(settled.model.sessions.is_empty());
         assert!(board.poll(Mode::Dots).is_none());
     }
 
