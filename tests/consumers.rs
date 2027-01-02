@@ -232,6 +232,7 @@ fn should_publish_a_boolean_suspended_flag_on_every_target_when_the_view_is_seri
         subagents: Vec::new(),
         waiting_on: Vec::new(),
         services: Vec::new(),
+        worktrees: Vec::new(),
         parent: None,
     };
     let view = LiveView {

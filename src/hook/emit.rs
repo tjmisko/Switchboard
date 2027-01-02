@@ -3,11 +3,12 @@
 use crate::{
     adapter,
     harness::{Custom, Harness},
+    hook::payload,
     process::{self, ProcessKey},
     wire,
 };
 use serde_json::Value;
-use std::io::{self, Read};
+use std::io;
 
 pub struct Ancestor {
     pub key: ProcessKey,
@@ -78,15 +79,9 @@ fn root_by_cwd(harness: Harness, cwd: &std::path::Path, customs: &[Custom]) -> O
 }
 
 pub fn main() {
-    let mut stdin = io::stdin().lock();
-    let mut bytes = Vec::new();
-    let _ = stdin.by_ref().take(65537).read_to_end(&mut bytes);
-    let _ = io::copy(&mut stdin, &mut io::sink());
+    let payload = payload::read(io::stdin().lock());
     // An agent started by the summarize command is not a session to track.
     if std::env::var_os(crate::summary::GUARD).is_some() {
-        return;
-    }
-    if bytes.len() > 65536 {
         return;
     }
     let args: Vec<_> = std::env::args().skip(1).collect();
@@ -99,7 +94,7 @@ pub fn main() {
     let Some(harness) = Harness::configured(&args[0], &customs) else {
         return;
     };
-    let Ok(mut payload) = serde_json::from_slice::<Value>(&bytes) else {
+    let Some(mut payload) = payload else {
         return;
     };
     if let Harness::External(source) = harness

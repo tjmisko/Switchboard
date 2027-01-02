@@ -475,6 +475,7 @@ async fn websocket_transport_resolves_real_socket_owners_and_handles_switches_an
             subagents: Vec::new(),
             waiting_on: Vec::new(),
             services: Vec::new(),
+            worktrees: Vec::new(),
             parent: None,
         };
         assert_eq!(

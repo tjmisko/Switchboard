@@ -541,6 +541,7 @@ fn target(pid: i32, status: u8) -> switchboard::model::live::Target {
         subagents: Vec::new(),
         waiting_on: Vec::new(),
         services: Vec::new(),
+        worktrees: Vec::new(),
         parent: None,
     }
 }

@@ -65,6 +65,7 @@ pub mod route;
 pub mod scan;
 pub mod settled;
 pub mod setup;
+pub mod shell_dirs;
 pub mod stored;
 pub mod stream;
 pub mod summary;
@@ -82,6 +83,7 @@ pub mod web;
 pub mod window_context;
 pub mod wire;
 pub mod wm;
+pub mod worktrees;
 
 pub use harness::Harness;
 pub use model::events::Event;

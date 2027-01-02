@@ -37,6 +37,21 @@ Each target:
 | `navigable` | True when the row has a terminal location, so `next`, `prev`, `attention` and `focus` can reach it. On a remote row, see below. |
 | `workspace` | Workspace number. Null when unknown, negative for special workspaces. |
 | `focused` | True for the session whose pane is focused. |
+| `worktrees` | Git worktrees used by the session and its subagents, at most 64: written ones first, then read, then mentioned, and the newest first in each. See below. |
+
+Each worktree:
+
+| Field | Meaning |
+|---|---|
+| `root` | The worktree's directory. It may have been removed since, so check that it exists. |
+| `repo` | The repo's common git directory. Worktrees of one repo share it. |
+| `subagent` | Id of the subagent that used it. Null for the main agent. |
+| `last_written`, `last_read`, `last_mentioned` | Milliseconds since the epoch, or null. Repeats within 10 seconds may not be recorded. |
+
+`cwd` stays the directory the agent was started in. `worktrees` is empty for harnesses
+that do not report it; [hooks.md](hooks.md#worktrees) lists what each one gives.
+Worktrees survive a daemon restart while the agent runs. They are not in the history
+database, and remote rows do not have them.
 
 ## Remote rows
 

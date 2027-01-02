@@ -58,6 +58,7 @@ fn target(pid: i32) -> Target {
         subagents: Vec::new(),
         waiting_on: Vec::new(),
         services: Vec::new(),
+        worktrees: Vec::new(),
         parent: None,
     }
 }

@@ -31,6 +31,7 @@ pub fn kept(kind: &EventKind) -> bool {
             | EventKind::Tick
             | EventKind::ChildObserved(_)
             | EventKind::ToolWaitObserved(_)
+            | EventKind::WorktreesUsed(_)
             | EventKind::WorkflowObserved { .. }
             | EventKind::WorkerObserved { .. }
             | EventKind::SessionSnapshot(_)
@@ -52,6 +53,15 @@ pub fn apply(board: &mut Switchboard, event: Event, entries: &mut Vec<Entry>) ->
     }
     if !kept(&event.kind) {
         return board.apply(event);
+    }
+    // Most calls repeat a worktree, so only the ones that change something are kept.
+    if matches!(event.kind, EventKind::WorktreesUsed(_)) {
+        let entry = (board.owner(&event), event.clone());
+        let changed = board.apply(event);
+        if changed && entry.0.is_some() {
+            entries.push(entry);
+        }
+        return changed;
     }
     let held = match &event.kind {
         EventKind::SessionStart { session, .. } => Some(session),

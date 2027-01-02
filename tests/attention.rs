@@ -40,6 +40,7 @@ fn rows(statuses: &[u8]) -> Vec<Target> {
             subagents: Vec::new(),
             waiting_on: Vec::new(),
             services: Vec::new(),
+            worktrees: Vec::new(),
             parent: None,
         })
         .collect()

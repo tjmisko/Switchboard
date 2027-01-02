@@ -7,6 +7,7 @@ pub mod paths;
 pub mod rebuild;
 pub mod scan;
 pub mod tasks;
+pub mod tool_paths;
 pub mod transcript;
 pub mod workflows;
 

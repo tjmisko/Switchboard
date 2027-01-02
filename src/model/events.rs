@@ -2,6 +2,7 @@
 
 use crate::model::agents::AgentKey;
 use crate::model::tasks::{EndReason, ProcessOrigin, Role, ServiceState, TaskId, TaskKind};
+use crate::model::worktrees::Used;
 use crate::process::{Process, ProcessKey};
 
 #[derive(Debug, Clone)]
@@ -67,6 +68,7 @@ pub enum EventKind {
     },
     Focus(Focus),
     Provided(Provided),
+    WorktreesUsed(WorktreesUsed),
     TaskStarted(TaskDeclared),
     TaskEnded {
         key: Option<AgentKey>,
@@ -246,6 +248,13 @@ pub struct ToolCall {
     pub command: String,
     pub description: String,
     pub category: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorktreesUsed {
+    pub session: String,
+    pub writer: String,
+    pub used: Vec<Used>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
