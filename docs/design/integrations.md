@@ -39,11 +39,14 @@ both cases.
 | foot | yes |
 | Alacritty | yes |
 | kitty | yes |
-| Ghostty | no |
+| zellij | yes |
+| herdr desktop app | yes |
+| Ghostty (macOS, over AppleScript) | yes |
+| iTerm2 (macOS, over AppleScript) | yes |
 | Terminal.app (macOS, over AppleScript) | yes |
+| Windows Terminal | yes, raises the window without choosing the tab |
 
-On macOS WezTerm, Terminal.app, kitty and tmux are built. foot, Alacritty and
-herdr are Linux only.
+[focus.md](../focus.md) lists which OS each one is built for.
 
 ### Window managers (windows, focus, events)
 
@@ -54,7 +57,10 @@ herdr are Linux only.
 | niri (niri IPC) | yes |
 | X11 / EWMH | yes |
 | KWin on Plasma Wayland (scripts over D-Bus via `busctl`) | yes |
+| GNOME on Wayland (Window Calls extension) | yes |
 | Accessibility on macOS (with app activation) | yes |
+| AeroSpace on macOS | yes, falls back to Accessibility |
+| Win32 on Windows | yes |
 | none detected | sessions and status only; focus commands answer `no desktop session yet` |
 
 ### Consumers and services
@@ -103,7 +109,10 @@ pub enum PaneHandle {
     Tmux { socket: PathBuf, pane: String, client: String },  // pane is "%3"
     Herdr { socket: PathBuf, pane: String },                 // Linux
     HerdrApp { socket: PathBuf, terminal: String, pane: String },  // herdr desktop app
+    Zellij { session: String, pane: u32 },                   // Linux
     AppleTerminal { window: u64, tty: String },              // macOS
+    Ghostty { tty: String },                                 // macOS
+    ITerm2 { tty: String },                                  // macOS
 }
 
 pub enum WindowHint {
@@ -129,12 +138,16 @@ pub struct Window {
 
 ```rust
 // Linux
-pub enum Terminal { WezTerm, Kitty, Foot, Alacritty, Tmux, Herdr, HerdrApp }
-pub enum Wm { Hyprland, X11, I3 }          // sway speaks the i3 protocol
+pub enum Terminal { WezTerm, Kitty, Foot, Alacritty, Tmux, Herdr, Zellij, HerdrApp }
+pub enum Wm { Hyprland, X11, I3, Niri, Kwin, Gnome }  // sway speaks the i3 protocol
 
 // macOS
-pub enum Terminal { WezTerm, Kitty, Tmux, HerdrApp, AppleTerminal }
-pub enum Wm { Accessibility }              // published as "macos"
+pub enum Terminal { WezTerm, Kitty, Tmux, HerdrApp, AppleTerminal, Ghostty, ITerm2 }
+pub enum Wm { Accessibility, AeroSpace }   // both published as "macos"
+
+// Windows
+pub enum Terminal { WezTerm, Kitty, Tmux, HerdrApp, WindowsTerminal }
+pub enum Wm { Win32 }                      // published as "windows"
 ```
 
 `Wm::detect()` returns `Option<Wm>`. `None` means no desktop was found; there
@@ -180,12 +193,14 @@ not from per-tab `is_active`, so focus does not flash.
 
 `FocusStrategy` is chosen once from the desktop.
 
-- Hyprland, i3/sway and X11: activate each pane in the chain, outermost first,
-  and focus the window, concurrently. Hyprland confirms from its active-window
-  event. i3/sway and X11 report nothing, so the focus is assumed.
+- Linux and Windows: activate each pane in the chain, outermost first, and focus
+  the window, concurrently. Hyprland, niri and Windows confirm from the
+  active-window event. On i3/sway, X11, KWin and GNOME the focus is assumed.
 - macOS: activate the panes first, then the app, so the app comes up showing
   the pane. A terminal that raises its own window (Terminal.app) is not
   activated again. The result is confirmed by polling the route.
+
+[focus.md](../focus.md) has the full table for each desktop and terminal.
 
 A backend with `PaneHandle::Window` has no pane step.
 
@@ -194,10 +209,12 @@ A backend with `PaneHandle::Window` has no pane step.
 Terminals compose: tmux inside WezTerm, herdr inside foot. A refresh asks
 every terminal that owns a listed window, and tmux and herdr when installed.
 Only one WM is active. On Linux the order is `HYPRLAND_INSTANCE_SIGNATURE`,
-then `SWAYSOCK`/`I3SOCK`, then a Hyprland instance found on disk, then
-`DISPLAY`, then none. On macOS it is always `Accessibility`. The desktop does not
-change while the daemon runs. If another one appears, the daemon logs it and
-exits so that the service manager restarts it. The stack is published in
+then `SWAYSOCK`/`I3SOCK`, then the niri socket, then a Hyprland instance found on
+disk, then KWin or GNOME on Wayland, then `DISPLAY`, then none. There the desktop
+does not change while the daemon runs. If another one appears, the daemon logs it
+and exits so that the service manager restarts it. On macOS it is `AeroSpace`
+while that is running, else `Accessibility`, and the daemon switches between them
+without a restart. On Windows it is always `Win32`. The stack is published in
 `live.json` as `capabilities`.
 
 ### Latency rules

@@ -16,8 +16,11 @@ Update this file in the same change that adds or renames a type.
 | Location | `Location` | Where a view is on screen. | Opaque to the core. Two views never share one. |
 | Pane | `Pane` | The smallest thing a terminal can bring forward by itself: a WezTerm pane, a kitty window, a tmux pane, a Terminal.app tab. | Has exactly one location and one hint for finding its window. |
 | Window | `Window` | A top-level window as the desktop lists it. | Its address is unique within one listing. On macOS one window may stand for a whole app. |
+| Workspace | `i64` in `Window` and `Place` | A numbered group of windows that the desktop shows or hides together: a Hyprland workspace, a macOS Space, a Windows or KDE virtual desktop. | 0 means unknown. Negative means hidden, such as a scratchpad. The number orders sessions and is not an address. |
+| Monitor | none | A physical screen. | Not tracked. Workspaces and window positions do not say which monitor they are on. |
+| Place | `Place` | Where a session sits for ordering: workspace, window position, then tab, column and row. | Absent when the workspace is unknown. Kept in memory only. |
 | Terminal | `Terminal` | A program that owns panes. | Listed in one table. |
-| Desktop | `Wm` | The program that owns windows and keyboard focus. | Does not change while the daemon runs. |
+| Desktop | `Wm` | The program that owns windows and keyboard focus. | Does not change while the daemon runs, except on macOS, where it follows AeroSpace starting and stopping. |
 | Focus strategy | `FocusStrategy` | How a desktop brings a session forward and how the result is known. | Chosen once, from the desktop; never changes while the daemon runs. |
 | Route | `Route` | How to reach one location: a chain of panes, outermost first, and the window showing the first. | The chain is never empty. The last pane is at the route's location. |
 | Harness rules | `HarnessRules` | The per-harness differences the core reads, written once in `harness.rs`. | One value per harness kind; the core never names a harness. |
@@ -35,6 +38,10 @@ Update this file in the same change that adds or renames a type.
 | Selected | nav state | The row that next and prev move from. | Set by commands, and by focus when no command is in flight. |
 | Focused | nav state | The row whose pane has the keyboard, as last observed. | At most one. May differ from selected while a focus is in flight. |
 
-Two pairs are easy to blur and should not be. A pane is not a window: one
+Three pairs are easy to blur and should not be. A pane is not a window: one
 window can show many panes, and a tmux pane sits inside another pane. Selected
-is not focused: one is the navigation cursor, the other is an observation.
+is not focused: one is the navigation cursor, the other is an observation. A
+desktop is not a workspace: here a desktop is the program that owns the windows,
+and what macOS, Windows and KDE call a desktop is a workspace.
+
+[focus.md](../focus.md) says what each platform calls these and what it supports.
