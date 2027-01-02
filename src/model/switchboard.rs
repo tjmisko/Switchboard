@@ -2,7 +2,7 @@
 
 use crate::model::agents::Agent;
 use crate::model::agents::AgentKey;
-use crate::model::events::{Action, Event, EventKind};
+use crate::model::events::{Action, Event, EventKind, Hook};
 use crate::model::location::Location;
 use crate::model::status::Status;
 use crate::model::views::{View, location_of};
@@ -14,7 +14,7 @@ const MAX_UNBOUND: usize = 4096;
 /// Evidence: where a session binding came from, with what that source must satisfy.
 pub(crate) enum Evidence<'a> {
     Link,
-    Hook(&'a crate::model::events::Hook),
+    Hook(&'a Hook),
     Snapshot {
         state: &'a crate::model::events::Snapshot,
         now: i64,
@@ -109,12 +109,10 @@ impl Switchboard {
                 Some(AgentKey::Process(*k))
             }
             EventKind::SessionStart { key: k, .. } => Some(*k),
-            EventKind::Hook(h) => h.key.or_else(|| self.sessions.get(&h.session).copied()),
+            EventKind::Hook(h) => self.route(h).or(h.key),
             EventKind::TaskStarted(crate::model::events::TaskDeclared { key, session, .. })
             | EventKind::TaskEnded { key, session, .. }
-            | EventKind::TaskSnapshot { key, session, .. } => {
-                key.or_else(|| self.sessions.get(session).copied())
-            }
+            | EventKind::TaskSnapshot { key, session, .. } => self.route_session(*key, session),
             EventKind::ProcessTreeObserved(diff) => Some(AgentKey::Process(diff.harness)),
             EventKind::AttentionAnswered(a) => Some(a.key),
             EventKind::BlockSighting(t) => Some(t.key),
@@ -243,15 +241,7 @@ impl Switchboard {
                 )
             }
             EventKind::Hook(hook) => {
-                let key = hook
-                    .key
-                    .filter(|key| {
-                        self.agents
-                            .iter()
-                            .any(|a| a.key() == *key && a.ended_at.is_none())
-                    })
-                    .or_else(|| self.sessions.get(&hook.session).copied());
-                let Some(key) = key else {
+                let Some(key) = self.route(&hook) else {
                     self.unbound.push(Event {
                         at: event.at,
                         kind: EventKind::Hook(hook),
@@ -535,13 +525,7 @@ impl Switchboard {
     }
 
     fn task_agent(&mut self, key: Option<AgentKey>, session: &str) -> Option<&mut Agent> {
-        let key = key
-            .filter(|key| {
-                self.agents
-                    .iter()
-                    .any(|a| a.key() == *key && a.ended_at.is_none())
-            })
-            .or_else(|| self.sessions.get(session).copied())?;
+        let key = self.route_session(key, session)?;
         self.agents.iter_mut().find(|a| {
             a.key() == key && a.ended_at.is_none() && a.session.as_deref() == Some(session)
         })
@@ -681,11 +665,31 @@ impl Switchboard {
     }
 
     pub fn holder(&self, session: &str) -> Option<AgentKey> {
-        self.sessions.get(session).copied().filter(|key| {
-            self.index
-                .get(key)
-                .is_some_and(|i| self.agents[*i].ended_at.is_none())
-        })
+        let key = self.sessions.get(session).copied()?;
+        self.live(key).map(Agent::key)
+    }
+
+    fn live(&self, key: AgentKey) -> Option<&Agent> {
+        let agent = &self.agents[*self.index.get(&key)?];
+        agent.ended_at.is_none().then_some(agent)
+    }
+
+    pub fn route(&self, hook: &Hook) -> Option<AgentKey> {
+        // A session start says which process runs the session now, so it can take it over.
+        if hook.action == Action::SessionStart
+            && let Some(agent) = hook.key.and_then(|key| self.live(key))
+        {
+            return Some(agent.key());
+        }
+        self.route_session(hook.key, &hook.session)
+    }
+
+    fn route_session(&self, key: Option<AgentKey>, session: &str) -> Option<AgentKey> {
+        let held = self.sessions.get(session).copied();
+        held.and_then(|key| self.live(key))
+            .or_else(|| self.live(key?))
+            .map(Agent::key)
+            .or(held)
     }
 
     fn bind(&mut self, key: AgentKey, session: &str, at: i64, evidence: Evidence) -> Bound {
@@ -747,12 +751,7 @@ impl Switchboard {
         true
     }
 
-    fn hook_binds(
-        &self,
-        key: AgentKey,
-        hook: &crate::model::events::Hook,
-        at: i64,
-    ) -> Option<bool> {
+    fn hook_binds(&self, key: AgentKey, hook: &Hook, at: i64) -> Option<bool> {
         let agent = self
             .agents
             .iter()
@@ -983,7 +982,7 @@ impl Switchboard {
         changed
             | self.apply(Event {
                 at,
-                kind: EventKind::Hook(crate::model::events::Hook {
+                kind: EventKind::Hook(Hook {
                     key: Some(state.key),
                     session: state.session,
                     writer: String::new(),
@@ -1098,25 +1097,12 @@ impl Switchboard {
             EventKind::WorkflowObserved { key, .. } => Some(*key),
             EventKind::WorkerObserved { child, .. } => Some(child.key),
             EventKind::Named { key, .. } => Some(*key),
-            EventKind::Hook(h) => h
-                .key
-                .filter(|key| {
-                    self.index
-                        .get(key)
-                        .is_some_and(|i| self.agents[*i].ended_at.is_none())
-                })
-                .or_else(|| self.sessions.get(&h.session).copied())
-                .or(h.key),
+            EventKind::Hook(h) => self.route(h).or(h.key),
             EventKind::TaskStarted(crate::model::events::TaskDeclared { key, session, .. })
             | EventKind::TaskEnded { key, session, .. }
-            | EventKind::TaskSnapshot { key, session, .. } => key
-                .filter(|key| {
-                    self.index
-                        .get(key)
-                        .is_some_and(|i| self.agents[*i].ended_at.is_none())
-                })
-                .or_else(|| self.sessions.get(session).copied())
-                .or(*key),
+            | EventKind::TaskSnapshot { key, session, .. } => {
+                self.route_session(*key, session).or(*key)
+            }
             EventKind::ProcessTreeObserved(diff) => Some(AgentKey::Process(diff.harness)),
             _ => None,
         }

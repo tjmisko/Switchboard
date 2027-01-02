@@ -307,7 +307,7 @@ fn apply(
         if matches!(&event.kind, EventKind::Hook(h) if h.action == Action::Rescan)
             || matches!(&event.kind, EventKind::Hook(h) if h.action == Action::RunEnd
             && h.writer.is_empty()
-            && h.key.is_some_and(|key| board.agents().any(|a| {
+            && board.route(h).is_some_and(|key| board.agents().any(|a| {
                 a.key() == key && a.harness.rules().rescans_on_run_end
             })))
         {
@@ -410,7 +410,7 @@ fn submit_of(board: &Switchboard, kind: &EventKind) -> Option<Who> {
     if hook.action != Action::RunStart || !hook.writer.is_empty() {
         return None;
     }
-    let key = hook.key.or_else(|| board.holder(&hook.session))?;
+    let key = board.route(hook)?;
     let agent = board.agents().find(|agent| agent.key() == key)?;
     let running = agent.spans.status().is_working();
     (!running).then_some(Who::Local(key))
