@@ -13,7 +13,7 @@ use super::{
 use crate::{
     federation::{self, RemoteKey, RowId},
     model::agents::AgentKey,
-    model::live::LiveView,
+    model::live::{LiveView, Target},
     model::location::Location,
     model::status::Status,
     process::ProcessKey,
@@ -369,8 +369,34 @@ impl Nav {
         });
     }
 
+    // Only macOS can bring forward a terminal whose window is not known.
+    fn reachable(&self, view: &LiveView) -> LiveView {
+        let routed = |t: &&Target| {
+            cfg!(target_os = "macos")
+                || t.location
+                    .is_some_and(|at| self.map.routes.contains_key(&at))
+        };
+        LiveView {
+            targets: view.targets.iter().filter(routed).cloned().collect(),
+            seats: view.seats.clone(),
+            ..LiveView::default()
+        }
+    }
+
     fn choose(&self, verb: &Verb, view: &LiveView) -> Option<RowId> {
         let text = verb.text();
+        let reachable;
+        let view = match verb {
+            Verb::Focus(_) => view,
+            _ => {
+                reachable = self.reachable(view);
+                if reachable.targets.is_empty() {
+                    view
+                } else {
+                    &reachable
+                }
+            }
+        };
         let filtered;
         let candidates =
             if self.attention_only && matches!(verb, Verb::Next | Verb::Prev | Verb::Cycle) {

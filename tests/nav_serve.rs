@@ -939,3 +939,27 @@ fn should_reach_every_session_with_next_when_two_share_a_terminal() {
     assert_eq!(session.log("focus.log"), ["0x1", "0x1", "0x2"]);
     rt.shutdown_background();
 }
+
+#[test]
+fn should_pass_over_a_session_with_no_window_when_asking_for_attention_or_next() {
+    let mut session = Session::new("unrouted");
+    let first = session.agent();
+    let hidden = session.agent();
+    let last = session.agent();
+    desktop(&session, &[&first, &last], "0");
+    let rt = runtime();
+    let _compositor = compositor(&rt, &session, clients(&[&first, &last]));
+    let daemon = daemon(&rt, &session, &[&first, &hidden, &last]);
+    rt.block_on(async {
+        wait_for_routes(&daemon.socket, 2).await;
+        for command in [&focus_command(&first), "attention", "next", "next", "prev"] {
+            let reply = nav::client(&daemon.socket, command).await.unwrap();
+            assert_eq!(reply, "ok\n", "{command}");
+        }
+    });
+    assert_eq!(
+        session.log("focus.log"),
+        ["0x1", "0x2", "0x1", "0x2", "0x1"]
+    );
+    rt.shutdown_background();
+}
