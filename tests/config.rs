@@ -37,25 +37,53 @@ fn should_not_ask_the_system_when_xdg_is_set() {
 
 #[test]
 fn should_default_to_a_new_wezterm_window_when_no_terminal_is_configured() {
-    let terminal = switchboard::config::resolve_terminal(None).unwrap();
-    assert_eq!(terminal, ["wezterm", "cli", "spawn", "--new-window", "--"]);
+    let terminal = switchboard::config::resolve_terminal(None, &[]).unwrap();
     assert_eq!(
-        switchboard::config::resolve_terminal(Some("terminal\n")).unwrap(),
+        terminal,
+        [
+            "wezterm",
+            "cli",
+            "--no-auto-start",
+            "spawn",
+            "--new-window",
+            "--"
+        ]
+    );
+    assert_eq!(
+        switchboard::config::resolve_terminal(Some("terminal\n"), &[]).unwrap(),
         terminal
     );
 }
 
 #[test]
+fn should_open_the_terminal_in_use_when_none_is_configured() {
+    let default = |running: &[&str]| {
+        switchboard::config::resolve_terminal(None, running)
+            .unwrap()
+            .join(" ")
+    };
+    assert_eq!(default(&["bash", "foot"]), "foot");
+    assert_eq!(default(&["alacritty"]), "alacritty -e");
+    // A server with no window is not a terminal in use.
+    assert_eq!(default(&["wezterm-mux-ser", "foot"]), "foot");
+    let wezterm = switchboard::config::DEFAULT_TERMINAL;
+    assert_eq!(default(&["foot", "wezterm-gui"]), wezterm);
+    let configured = switchboard::config::resolve_terminal(Some("terminal kitty\n"), &["foot"]);
+    assert_eq!(configured.unwrap(), ["kitty"]);
+}
+
+#[test]
 fn should_split_the_configured_terminal_when_the_config_names_one() {
     let terminal =
-        switchboard::config::resolve_terminal(Some("terminal  foot  -e   # comment\n")).unwrap();
+        switchboard::config::resolve_terminal(Some("terminal  foot  -e   # comment\n"), &[])
+            .unwrap();
     assert_eq!(terminal, ["foot", "-e"]);
 }
 
 #[test]
 fn should_refuse_the_config_when_the_terminal_is_set_twice() {
-    let error =
-        switchboard::config::resolve_terminal(Some("terminal foot\nterminal kitty\n")).unwrap_err();
+    let error = switchboard::config::resolve_terminal(Some("terminal foot\nterminal kitty\n"), &[])
+        .unwrap_err();
     assert!(
         error.to_string().contains("terminal is set twice"),
         "{error}"
@@ -154,8 +182,11 @@ fn should_keep_each_board_color_role_when_the_config_sets_colors() {
     assert!(board(Some("board-color\n")).is_err());
     // the daemon reads the same file and must accept the lines
     assert!(
-        switchboard::config::resolve_terminal(Some("board-output all\nboard-color text 000000\n"))
-            .is_ok()
+        switchboard::config::resolve_terminal(
+            Some("board-output all\nboard-color text 000000\n"),
+            &[]
+        )
+        .is_ok()
     );
 }
 
@@ -175,7 +206,7 @@ fn should_read_the_board_scale_when_the_config_sets_a_positive_number() {
         assert_eq!(board(Some(line)).unwrap().scale, scale, "{line}");
     }
     // the daemon reads the same file and must accept the line
-    assert!(switchboard::config::resolve_terminal(Some("board-scale 1.5\n")).is_ok());
+    assert!(switchboard::config::resolve_terminal(Some("board-scale 1.5\n"), &[]).is_ok());
 }
 
 #[test]
@@ -224,7 +255,7 @@ fn should_read_the_board_font_when_the_config_names_one() {
         assert_eq!(board(Some(line)).unwrap().font, font, "{line}");
     }
     // the daemon reads the same file and must accept the line
-    assert!(switchboard::config::resolve_terminal(Some("board-font Inter\n")).is_ok());
+    assert!(switchboard::config::resolve_terminal(Some("board-font Inter\n"), &[]).is_ok());
 }
 
 #[test]
@@ -260,7 +291,7 @@ fn should_read_the_board_font_size_when_the_config_sets_one_from_8_to_32() {
     let both = board(Some("board-scale 1.25\nboard-font-size 15\n")).unwrap();
     assert_eq!((both.scale, both.font_size), (1.25, 15.));
     // the daemon reads the same file and must accept the line
-    assert!(switchboard::config::resolve_terminal(Some("board-font-size 15\n")).is_ok());
+    assert!(switchboard::config::resolve_terminal(Some("board-font-size 15\n"), &[]).is_ok());
 }
 
 #[test]

@@ -94,8 +94,8 @@ pane on the host. A client already attached stays attached. If the session has e
 the window says so and waits for Enter. A stale host is refused without a window.
 
 The terminal is the `terminal` line in the config file, a command prefix that the
-program and its arguments are appended to. The default is
-`wezterm cli spawn --new-window --`, which needs a running WezTerm.
+program and its arguments are appended to. Without that line, Switchboard opens the
+terminal that is running: WezTerm first, then foot, kitty or Alacritty.
 
 ```
 terminal wezterm start --
