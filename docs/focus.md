@@ -62,3 +62,6 @@ One row for each `Terminal` value.
   several, the pane gets no route. On macOS the whole app stands in for its windows.
 - A pane that is "the whole window" has no pane step. Tabs inside it cannot be told
   apart, so Windows Terminal is raised without choosing the tab.
+- A remote session is reached through the tty of the local `switchboard attach` that shows
+  it, so the same table applies. With several windows in one `foot --server` process the
+  row has no route, and `focus` opens another window.

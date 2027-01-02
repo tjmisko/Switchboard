@@ -29,6 +29,7 @@ Update this file in the same change that adds or renames a type.
 | Desktop | `Wm` | The program that owns windows and keyboard focus. | Does not change while the daemon runs, except on macOS, where it follows AeroSpace starting and stopping. |
 | Focus strategy | `FocusStrategy` | How a desktop brings a session forward and how the result is known. | Chosen once, from the desktop; never changes while the daemon runs. |
 | Route | `Route` | How to reach one location: a chain of panes, outermost first, and the window showing the first. | The chain is never empty. The last pane is at the route's location. |
+| Viewer | `Viewer` | A local process that shows a remote row, and its location. | Shows at most one row. Ends when the process ends or leaves its tty. |
 | Harness rules | `HarnessRules` | The per-harness differences the core reads, written once in `harness.rs`. | One value per harness kind; the core never names a harness. |
 | Block sighting | `BlockSighting` | An outside observer saw a session blocked or not blocked. | Not journaled; only the answers it produces are. |
 | Sighting | `Sighting` | What the store remembers of the last blocked sighting for one agent. | Forgotten when the process dies or suspends and when the session starts or ends. |
