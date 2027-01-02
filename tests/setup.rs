@@ -398,7 +398,7 @@ fn should_name_the_desktop_and_warn_when_focus_is_not_supported_there() {
     assert_eq!(level_of(&facts, "desktop"), [Level::Warn]);
     assert!(!failed(&findings));
     assert!(
-        switchboard::setup::report(&findings)
+        report(&findings)
             .contains("warn desktop   GNOME on Wayland: focus is not supported there yet\n")
     );
     assert!(level_of(&healthy(), "desktop").is_empty());
@@ -413,10 +413,7 @@ fn should_name_the_missing_desktop_extension_and_warn_when_focus_needs_it() {
     let findings = evaluate(&facts);
     assert_eq!(level_of(&facts, "desktop"), [Level::Warn]);
     assert!(!failed(&findings));
-    assert!(
-        switchboard::setup::report(&findings)
-            .contains("warn desktop   focus needs gdbus, from GLib\n")
-    );
+    assert!(report(&findings).contains("warn desktop   focus needs gdbus, from GLib\n"));
 }
 
 #[test]
@@ -457,7 +454,7 @@ fn should_read_the_label_and_program_of_a_plist_that_starts_switchboard() {
 
 #[test]
 fn should_read_the_installers_own_plist_as_starting_switchboard() {
-    let text = std::fs::read_to_string(
+    let text = fs::read_to_string(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/switchboard.plist"),
     )
     .unwrap();

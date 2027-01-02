@@ -332,7 +332,7 @@ struct Reading {
 
 // A pid holds one attachment; its next edge ends it.
 #[cfg(feature = "attention")]
-pub fn readers_json(edges: &[(i64, crate::history::Edge)], window: &Window, now: i64) -> Value {
+pub fn readers_json(edges: &[(i64, Edge)], window: &Window, now: i64) -> Value {
     let mut held: std::collections::BTreeMap<i32, Reading> = std::collections::BTreeMap::new();
     let mut spans: Vec<(i32, Reading, Option<i64>)> = Vec::new();
     let mut ordered: Vec<&(i64, Edge)> = edges.iter().collect();
@@ -426,11 +426,11 @@ fn merge_runs(spans: &mut Spans, runs: &[&RunRow]) {
     spans.settled = all;
 }
 
-fn lane_identity(field: &serde_json::Value) -> Option<(i64, i64)> {
+fn lane_identity(field: &Value) -> Option<(i64, i64)> {
     Some((field["pid"].as_i64()?, field["starttime"].as_i64()?))
 }
 
-pub fn nest_lanes(lanes: Vec<serde_json::Value>) -> Vec<serde_json::Value> {
+pub fn nest_lanes(lanes: Vec<Value>) -> Vec<Value> {
     let own: Vec<Option<(i64, i64)>> = lanes.iter().map(lane_identity).collect();
     let parent: Vec<Option<(i64, i64)>> =
         lanes.iter().map(|l| lane_identity(&l["parent"])).collect();
@@ -469,7 +469,7 @@ pub fn nest_lanes(lanes: Vec<serde_json::Value>) -> Vec<serde_json::Value> {
         );
     }
     order.extend((0..lanes.len()).filter(|i| !placed[*i]));
-    let mut lanes: Vec<Option<serde_json::Value>> = lanes.into_iter().map(Some).collect();
+    let mut lanes: Vec<Option<Value>> = lanes.into_iter().map(Some).collect();
     order.into_iter().filter_map(|i| lanes[i].take()).collect()
 }
 
@@ -478,7 +478,7 @@ type Episodes<'a> = Vec<(String, Vec<&'a RunRow>)>;
 fn ghost(row: &crate::settled::AgentRow, episodes: &Episodes) -> Option<Agent> {
     let harness = crate::Harness::from_name(&row.harness).unwrap_or(crate::Harness::Claude);
     let mut agent = match (row.key, harness) {
-        (crate::model::agents::AgentKey::Process(key), harness) => {
+        (AgentKey::Process(key), harness) => {
             let process = crate::Process {
                 pid: key.pid,
                 ppid: 0,
@@ -492,11 +492,11 @@ fn ghost(row: &crate::settled::AgentRow, episodes: &Episodes) -> Option<Agent> {
             };
             Agent::new(process, row.observed_at)
         }
-        (crate::model::agents::AgentKey::Reported { serial }, crate::Harness::External(source)) => {
+        (AgentKey::Reported { serial }, crate::Harness::External(source)) => {
             let cwd = row.cwd.as_deref().map(std::path::PathBuf::from);
             Agent::reported(source, serial, cwd, row.observed_at)
         }
-        (crate::model::agents::AgentKey::Reported { .. }, _) => return None,
+        (AgentKey::Reported { .. }, _) => return None,
     };
     agent.title = row.title.clone();
     agent.project = row.project.clone();
@@ -819,7 +819,10 @@ fn without_cost(mut value: Value) -> Value {
     value
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "one argument for each kind of history row"
+)]
 fn build(
     history: History,
     window: &Window,
@@ -1273,7 +1276,7 @@ fn who_json(who: &crate::model::operator::Who) -> String {
 }
 
 #[cfg(feature = "attention")]
-fn ctx_json(ctx: &crate::model::operator::Ctx) -> Value {
+fn ctx_json(ctx: &Ctx) -> Value {
     match ctx {
         Ctx::Session(who) => json!(["session", who_json(who)]),
         Ctx::Project(path) => json!(["project", path.to_string_lossy()]),
@@ -1282,7 +1285,7 @@ fn ctx_json(ctx: &crate::model::operator::Ctx) -> Value {
 }
 
 #[cfg(feature = "attention")]
-pub fn operator_json(rows: &[crate::model::operator::OperatorRow], window: &Window) -> Value {
+pub fn operator_json(rows: &[OperatorRow], window: &Window) -> Value {
     let mut contexts = Vec::new();
     let mut switches = Vec::new();
     let mut recovery = Vec::new();

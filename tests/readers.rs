@@ -1,6 +1,13 @@
 #![cfg(feature = "attention")]
 // The daemon tests need Linux-only helpers.
-#![cfg_attr(not(target_os = "linux"), allow(unused_imports, dead_code))]
+#![cfg_attr(
+    not(target_os = "linux"),
+    allow(
+        unused_imports,
+        dead_code,
+        reason = "only the Linux tests use some of these"
+    )
+)]
 mod common;
 
 use serde_json::{Value, json};

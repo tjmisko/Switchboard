@@ -47,7 +47,10 @@ impl FocusStrategy {
         }
     }
 
-    #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
+    #[cfg_attr(
+        not(target_os = "macos"),
+        allow(unused_variables, reason = "only macOS uses every argument")
+    )]
     pub async fn dispatch(self, wm: impl Desktop, route: &Route, raise: bool) -> io::Result<()> {
         match self {
             #[cfg(target_os = "linux")]

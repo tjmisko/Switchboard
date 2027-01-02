@@ -196,7 +196,7 @@ async fn should_write_no_children_again_when_the_journal_is_replayed_at_startup(
         views,
         query_inbox,
         Default::default(),
-        switchboard::history::History::detached(history),
+        history::History::detached(history),
         Default::default(),
     )
     .await

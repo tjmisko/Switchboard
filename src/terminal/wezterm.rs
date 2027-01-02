@@ -97,7 +97,7 @@ pub async fn panes() -> io::Result<Value> {
     panes_for(None).await
 }
 
-pub async fn wezterm(socket: Option<&std::path::Path>, args: &[&str]) -> io::Result<Vec<u8>> {
+pub async fn wezterm(socket: Option<&Path>, args: &[&str]) -> io::Result<Vec<u8>> {
     let mut cmd = tokio::process::Command::new("wezterm");
     cmd.args(["cli", "--no-auto-start"]).args(args);
     if let Some(socket) = socket {
@@ -107,7 +107,7 @@ pub async fn wezterm(socket: Option<&std::path::Path>, args: &[&str]) -> io::Res
     spawn(cmd, &crate::counters::SPAWNS_WEZTERM).await
 }
 
-pub async fn panes_for(socket: Option<&std::path::Path>) -> io::Result<Value> {
+pub async fn panes_for(socket: Option<&Path>) -> io::Result<Value> {
     serde_json::from_slice(&wezterm(socket, &["list", "--format", "json"]).await?)
         .map_err(io::Error::other)
 }
@@ -115,7 +115,7 @@ pub async fn panes_for(socket: Option<&std::path::Path>) -> io::Result<Value> {
 pub fn parse_wezterm_panes(
     list: &Value,
     gui: Option<i64>,
-    socket: Option<&std::path::Path>,
+    socket: Option<&Path>,
     focused_pane: Option<u64>,
 ) -> Vec<Pane> {
     parse_wezterm_panes_with(list, gui, socket, focused_pane, &HashMap::new())
@@ -172,7 +172,7 @@ fn roots_for(list: &Value, gui: i64) -> HashMap<u64, i32> {
 pub fn parse_wezterm_panes_with(
     list: &Value,
     gui: Option<i64>,
-    socket: Option<&std::path::Path>,
+    socket: Option<&Path>,
     focused_pane: Option<u64>,
     roots: &HashMap<u64, i32>,
 ) -> Vec<Pane> {
@@ -207,7 +207,7 @@ pub fn parse_wezterm_panes_with(
             tty,
             terminal: Terminal::WezTerm,
             handle: PaneHandle::WezTerm {
-                socket: socket.map(std::path::Path::to_path_buf),
+                socket: socket.map(Path::to_path_buf),
                 gui,
                 window,
                 pane: id,
@@ -228,10 +228,7 @@ pub fn parse_wezterm_panes_with(
 
 /// The pane that has the keyboard in GUI `gui`, as its client reports it. Unlike a
 /// pane's `is_active`, which each mux window has one of, this names one pane per GUI.
-pub async fn gui_focused_pane(
-    socket: Option<&std::path::Path>,
-    gui: i64,
-) -> io::Result<Option<u64>> {
+pub async fn gui_focused_pane(socket: Option<&Path>, gui: i64) -> io::Result<Option<u64>> {
     let clients = wezterm(socket, &["list-clients", "--format", "json"]).await?;
     let clients: Value = serde_json::from_slice(&clients).map_err(io::Error::other)?;
     Ok(clients.as_array().and_then(|cs| {
@@ -239,7 +236,7 @@ pub async fn gui_focused_pane(
     }))
 }
 
-pub fn wezterm_socket_dir() -> Option<std::path::PathBuf> {
+pub fn wezterm_socket_dir() -> Option<PathBuf> {
     std::env::var_os("WEZTERM_UNIX_SOCKET")
         .map(PathBuf::from)
         .and_then(|p| p.parent().map(Path::to_path_buf))
@@ -247,16 +244,16 @@ pub fn wezterm_socket_dir() -> Option<std::path::PathBuf> {
 }
 
 /// Where WezTerm keeps its `gui-sock-PID` sockets when `WEZTERM_UNIX_SOCKET` is unset.
-fn default_socket_dir() -> Option<std::path::PathBuf> {
+fn default_socket_dir() -> Option<PathBuf> {
     #[cfg(target_os = "linux")]
-    return Some(std::path::PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?).join("wezterm"));
+    return Some(PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?).join("wezterm"));
     // macOS and Windows keep them under the home directory.
     #[cfg(not(target_os = "linux"))]
     return Some(crate::sys::home_dir()?.join(".local/share/wezterm"));
 }
 
 #[cfg(target_os = "macos")]
-pub fn marked_apps(dir: &std::path::Path, alive: impl Fn(i32) -> bool) -> Vec<super::TerminalApp> {
+pub fn marked_apps(dir: &Path, alive: impl Fn(i32) -> bool) -> Vec<super::TerminalApp> {
     let mut pids: Vec<i32> = std::fs::read_dir(dir)
         .into_iter()
         .flatten()

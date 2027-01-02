@@ -124,7 +124,7 @@ fn should_return_no_pane_when_the_tty_name_does_not_resolve() {
 }
 
 /// (pane id, tab position) of each parsed pane.
-fn tab_positions(list: serde_json::Value) -> Vec<(u64, u64)> {
+fn tab_positions(list: Value) -> Vec<(u64, u64)> {
     parse_wezterm_panes(&list, Some(1), None, None)
         .iter()
         .map(|p| match p.handle {

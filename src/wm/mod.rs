@@ -10,19 +10,49 @@ mod aerospace;
 mod ax;
 #[cfg(target_os = "linux")]
 pub mod gnome;
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(
+        dead_code,
+        reason = "built everywhere to test it, but used only on Linux"
+    )
+)]
 mod hyprland;
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(
+        dead_code,
+        reason = "built everywhere to test it, but used only on Linux"
+    )
+)]
 mod i3;
 #[cfg(target_os = "linux")]
 mod kwin;
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(
+        dead_code,
+        reason = "built everywhere to test it, but used only on Linux"
+    )
+)]
 mod niri;
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(
+        dead_code,
+        reason = "built everywhere to test it, but used only on Linux"
+    )
+)]
 mod session;
 #[cfg(windows)]
 mod win32;
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(
+    not(windows),
+    allow(
+        dead_code,
+        reason = "built everywhere to test it, but used only on Windows"
+    )
+)]
 mod winlogic;
 #[cfg(target_os = "linux")]
 pub mod x11;
@@ -58,7 +88,7 @@ pub async fn desktop_changed<F>(
     every: std::time::Duration,
 ) -> String
 where
-    F: std::future::Future<Output = Option<Wm>>,
+    F: Future<Output = Option<Wm>>,
 {
     let mut seen = None;
     let mut times = 0;

@@ -269,7 +269,7 @@ impl DirWatch {
 
     fn drain(&self) -> io::Result<bool> {
         let mut buf = [MaybeUninit::uninit(); 8192];
-        let mut events = rustix::fs::inotify::Reader::new(self.fd.get_ref(), &mut buf);
+        let mut events = inotify::Reader::new(self.fd.get_ref(), &mut buf);
         let mut changed = false;
         loop {
             match events.next() {

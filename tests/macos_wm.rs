@@ -184,7 +184,7 @@ fn should_fail_to_activate_when_the_pid_is_not_an_application() {
 
 fn two_window_routes(
     name: &str,
-) -> std::collections::HashMap<switchboard::model::location::Location, switchboard::route::Route> {
+) -> HashMap<switchboard::model::location::Location, switchboard::route::Route> {
     let dir = socket_dir(name, &["gui-sock-100"]);
     let windows = app_windows(&dir, None, |_| true);
     std::fs::remove_dir_all(dir).unwrap();
@@ -261,7 +261,7 @@ fn ax(title: &str, focused: bool, main: bool) -> AxWindow {
 }
 
 /// GUI 100 with two marked windows (0 and 1) and one unmarked, front-most unless said otherwise.
-fn ax_windows(frontmost: Option<i32>, listed: Vec<AxWindow>) -> Vec<switchboard::wm::Window> {
+fn ax_windows(frontmost: Option<i32>, listed: Vec<AxWindow>) -> Vec<Window> {
     static COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let dir = socket_dir(
         &format!(

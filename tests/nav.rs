@@ -528,10 +528,10 @@ fn target(pid: i32, status: u8) -> switchboard::model::live::Target {
         project: String::new(),
         session: None,
         observed_at: 0,
-        status: switchboard::model::status::Status::from_u8(status),
+        status: Status::from_u8(status),
         suspended: false,
         status_since: 0,
-        harness: switchboard::Harness::Claude,
+        harness: Harness::Claude,
         cwd: None,
         children: 0,
         children_seen: 0,
@@ -554,7 +554,7 @@ fn suspended_target(pid: i32, status: u8) -> switchboard::model::live::Target {
 
 #[test]
 fn should_leave_a_suspended_session_out_of_the_attention_ring_when_other_sessions_need_attention() {
-    let view = switchboard::model::live::LiveView {
+    let view = LiveView {
         targets: vec![suspended_target(1, 3), target(2, 3), target(3, 2)],
         ..Default::default()
     };
@@ -568,29 +568,23 @@ fn should_leave_a_suspended_session_out_of_the_attention_ring_when_other_session
     let mut seen = Vec::new();
     let mut at = Some(key(2));
     for from in [None, Some(key(1)), Some(key(2)), Some(key(3))] {
-        if let Some(next) = switchboard::nav::choose(&view, from, "attention") {
+        if let Some(next) = choose(&view, from, "attention") {
             seen.push(next.process().unwrap().pid);
         }
     }
     assert_eq!(seen, vec![2, 2, 2]);
     for _ in 0..4 {
-        at = switchboard::nav::choose(&view, at, "attention").or(at);
+        at = choose(&view, at, "attention").or(at);
         seen.push(at.unwrap().process().unwrap().pid);
     }
     assert!(!seen.contains(&1), "{seen:?}");
-    assert_eq!(
-        switchboard::nav::choose(&view, Some(key(3)), "next"),
-        Some(key(1))
-    );
-    assert_eq!(
-        switchboard::nav::choose(&view, Some(key(2)), "prev"),
-        Some(key(1))
-    );
+    assert_eq!(choose(&view, Some(key(3)), "next"), Some(key(1)));
+    assert_eq!(choose(&view, Some(key(2)), "prev"), Some(key(1)));
 }
 
 #[test]
 fn should_never_pick_a_suspended_permission_row_when_cycling_in_attention_mode() {
-    let view = switchboard::model::live::LiveView {
+    let view = LiveView {
         targets: vec![suspended_target(1, 3), target(2, 3), target(3, 2)],
         ..Default::default()
     };
@@ -622,7 +616,7 @@ fn should_never_pick_a_suspended_permission_row_when_cycling_in_attention_mode()
 
 fn reported_target(pid: i32, status: u8) -> switchboard::model::live::Target {
     switchboard::model::live::Target {
-        harness: switchboard::Harness::from_name("aider").unwrap(),
+        harness: Harness::from_name("aider").unwrap(),
         session: Some(format!("aider:{pid}")),
         title: "aider".into(),
         location: None,
@@ -632,7 +626,7 @@ fn reported_target(pid: i32, status: u8) -> switchboard::model::live::Target {
 
 #[test]
 fn should_skip_reported_rows_when_cycling_next_prev_cycle_and_attention() {
-    let view = switchboard::model::live::LiveView {
+    let view = LiveView {
         targets: vec![
             target(1, 2),
             reported_target(2, 3),
@@ -651,8 +645,7 @@ fn should_skip_reported_rows_when_cycling_next_prev_cycle_and_attention() {
     let id = |pid| switchboard::federation::RowId::Local(key(pid));
     for command in ["next", "prev", "cycle", "attention"] {
         for from in [None, Some(1), Some(2), Some(3), Some(4)] {
-            let got = switchboard::nav::choose(&view, from.map(key), command)
-                .map(|k| k.process().unwrap().pid);
+            let got = choose(&view, from.map(key), command).map(|k| k.process().unwrap().pid);
             assert!(
                 matches!(got, Some(1 | 3) | None),
                 "{command} {from:?} {got:?}"
@@ -663,19 +656,13 @@ fn should_skip_reported_rows_when_cycling_next_prev_cycle_and_attention() {
             assert_ne!(got, Some(id(4)), "{command} {from:?}");
         }
     }
-    assert_eq!(
-        switchboard::nav::choose(&view, Some(key(1)), "next"),
-        Some(key(3))
-    );
-    assert_eq!(
-        switchboard::nav::choose(&view, Some(key(1)), "attention"),
-        Some(key(3))
-    );
+    assert_eq!(choose(&view, Some(key(1)), "next"), Some(key(3)));
+    assert_eq!(choose(&view, Some(key(1)), "attention"), Some(key(3)));
 }
 
 #[test]
 fn should_return_none_when_focusing_a_reported_row_by_selector_or_session() {
-    let view = switchboard::model::live::LiveView {
+    let view = LiveView {
         targets: vec![target(1, 2), reported_target(2, 3)],
         ..Default::default()
     };
@@ -685,33 +672,25 @@ fn should_return_none_when_focusing_a_reported_row_by_selector_or_session() {
         format!("focus boot:{boot:032x}:pid:2:start:1"),
         "focus aider:2".to_string(),
     ] {
-        assert_eq!(
-            switchboard::nav::choose(&view, None, &command),
-            None,
-            "{command}"
-        );
+        assert_eq!(choose(&view, None, &command), None, "{command}");
     }
-    assert!(switchboard::nav::choose(&view, None, "focus 1:1").is_some());
+    assert!(choose(&view, None, "focus 1:1").is_some());
 }
 
 #[test]
 fn should_return_none_when_only_reported_rows_are_live() {
-    let view = switchboard::model::live::LiveView {
+    let view = LiveView {
         targets: vec![reported_target(2, 3)],
         ..Default::default()
     };
     for command in ["next", "prev", "cycle", "attention"] {
-        assert_eq!(
-            switchboard::nav::choose(&view, None, command),
-            None,
-            "{command}"
-        );
+        assert_eq!(choose(&view, None, command), None, "{command}");
     }
 }
 
 #[test]
 fn should_mark_reported_rows_not_navigable_when_listing_live_json() {
-    let view = switchboard::model::live::LiveView {
+    let view = LiveView {
         targets: vec![target(1, 2), reported_target(2, 3)],
         ..Default::default()
     };
@@ -729,7 +708,7 @@ fn should_mark_reported_rows_not_navigable_when_listing_live_json() {
 
 fn custom_target(pid: i32, status: u8) -> switchboard::model::live::Target {
     switchboard::model::live::Target {
-        harness: switchboard::Harness::from_name("aider").unwrap(),
+        harness: Harness::from_name("aider").unwrap(),
         title: "aider".into(),
         ..target(pid, status)
     }
@@ -737,7 +716,7 @@ fn custom_target(pid: i32, status: u8) -> switchboard::model::live::Target {
 
 #[test]
 fn should_visit_custom_rows_with_a_tty_and_skip_those_without_when_cycling() {
-    let view = switchboard::model::live::LiveView {
+    let view = LiveView {
         targets: vec![
             target(1, 2),
             custom_target(2, 3),
@@ -753,29 +732,14 @@ fn should_visit_custom_rows_with_a_tty_and_skip_those_without_when_cycling() {
             boot: 1,
         })
     };
-    assert_eq!(
-        switchboard::nav::choose(&view, Some(key(1)), "next"),
-        Some(key(2))
-    );
-    assert_eq!(
-        switchboard::nav::choose(&view, Some(key(2)), "next"),
-        Some(key(3))
-    );
-    assert_eq!(
-        switchboard::nav::choose(&view, Some(key(3)), "next"),
-        Some(key(1))
-    );
-    assert_eq!(
-        switchboard::nav::choose(&view, Some(key(1)), "prev"),
-        Some(key(3))
-    );
-    assert_eq!(
-        switchboard::nav::choose(&view, Some(key(1)), "attention"),
-        Some(key(2))
-    );
+    assert_eq!(choose(&view, Some(key(1)), "next"), Some(key(2)));
+    assert_eq!(choose(&view, Some(key(2)), "next"), Some(key(3)));
+    assert_eq!(choose(&view, Some(key(3)), "next"), Some(key(1)));
+    assert_eq!(choose(&view, Some(key(1)), "prev"), Some(key(3)));
+    assert_eq!(choose(&view, Some(key(1)), "attention"), Some(key(2)));
     for command in ["next", "prev", "cycle", "attention"] {
         for from in [None, Some(1), Some(2), Some(3), Some(4)] {
-            let got = switchboard::nav::choose(&view, from.map(key), command);
+            let got = choose(&view, from.map(key), command);
             assert_ne!(got, Some(key(4)), "{command} {from:?}");
         }
     }
@@ -783,7 +747,7 @@ fn should_visit_custom_rows_with_a_tty_and_skip_those_without_when_cycling() {
 
 #[test]
 fn should_list_a_custom_row_with_a_tty_as_navigable_when_listing_live_json() {
-    let view = switchboard::model::live::LiveView {
+    let view = LiveView {
         targets: vec![custom_target(2, 3)],
         ..Default::default()
     };

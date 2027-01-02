@@ -102,12 +102,12 @@ pub(super) static TILED: std::sync::LazyLock<std::sync::Mutex<Tiled>> =
     std::sync::LazyLock::new(Default::default);
 
 #[cfg(unix)]
-pub(super) async fn focus_hyprland(address: &str) -> std::io::Result<()> {
+pub(super) async fn focus_hyprland(address: &str) -> io::Result<()> {
     let valid = address.strip_prefix("0x").is_some_and(|s| {
         !s.is_empty() && s.len() <= 32 && s.bytes().all(|c| c.is_ascii_hexdigit())
     });
     if !valid {
-        return Err(std::io::Error::other("invalid window address"));
+        return Err(io::Error::other("invalid window address"));
     }
     let lua = format!("eval hl.dispatch(hl.dsp.focus({{ window = \"address:{address}\" }}))");
     if hyprland_request(&lua).await?.trim_ascii() == b"ok" {

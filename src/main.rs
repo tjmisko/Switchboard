@@ -93,7 +93,7 @@ async fn daemon() -> io::Result<()> {
     let rescan = Arc::new(Notify::new());
 
     let (link, remotes) = switchboard::remote::start(federation::load_hosts()?);
-    let (samples_tx, samples) = watch::channel(Arc::new(switchboard::nav::PaneSample::empty()));
+    let (samples_tx, samples) = watch::channel(Arc::new(nav::PaneSample::empty()));
     #[cfg(feature = "attention")]
     let (reader_reports, reader_inbox) = mpsc::channel(READER_QUEUE);
     #[cfg(feature = "attention")]
@@ -133,7 +133,7 @@ async fn daemon() -> io::Result<()> {
         );
     }
     #[cfg(all(target_os = "linux", feature = "attention"))]
-    switchboard::sys::idle::spawn(events.clone());
+    sys::idle::spawn(events.clone());
     sources.extend(remotes);
     if let Some(command) = config::summarize()? {
         sources.push(tokio::spawn(switchboard::summary::run(live.clone(), command)).abort_handle());
@@ -176,7 +176,7 @@ async fn daemon() -> io::Result<()> {
     Ok(())
 }
 
-fn still_live(harness: switchboard::Harness, key: process::ProcessKey) -> bool {
+fn still_live(harness: Harness, key: process::ProcessKey) -> bool {
     match harness {
         Harness::Codex => switchboard::codex::recovery::live(key),
         Harness::Claude | Harness::Pi | Harness::Opencode | Harness::External(_) => {
@@ -211,7 +211,7 @@ fn rebuild_operator(started: i64) {
     let spawned = std::thread::Builder::new()
         .name("operator-rebuild".into())
         .spawn(move || {
-            switchboard::sys::lower_thread_priority();
+            sys::lower_thread_priority();
             let clock = std::time::Instant::now();
             let path = config::history_path();
             match switchboard::history::operator::rebuild_before_start(
@@ -293,7 +293,7 @@ fn spawn_sources(
 
 fn spawn_observers(
     live: &watch::Receiver<Arc<LiveView>>,
-    samples: &watch::Receiver<Arc<switchboard::nav::PaneSample>>,
+    samples: &watch::Receiver<Arc<nav::PaneSample>>,
     events: &mpsc::Sender<Event>,
 ) -> Vec<AbortHandle> {
     vec![
@@ -321,14 +321,17 @@ async fn clock(events: mpsc::Sender<Event>) {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "called once, at startup, with every channel the readers need"
+)]
 async fn spawn_readers(
     commands: CommandListener,
     live: &watch::Receiver<Arc<LiveView>>,
     queries: mpsc::Sender<ingest::Query>,
     events: &mpsc::Sender<Event>,
     link: switchboard::remote::Link,
-    samples: watch::Sender<Arc<switchboard::nav::PaneSample>>,
+    samples: watch::Sender<Arc<nav::PaneSample>>,
     record: config::Record,
     reader_feed: feed::ReadersRx,
 ) -> io::Result<()> {

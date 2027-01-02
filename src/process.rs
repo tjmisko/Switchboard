@@ -438,7 +438,10 @@ struct Walked {
 }
 
 impl Trees {
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "each process lookup is a closure, so tests can fake it"
+    )]
     pub fn observe(
         &mut self,
         harnesses: &[Process],
@@ -529,7 +532,10 @@ impl Trees {
 }
 
 impl Tree {
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "passes on what `observe` already worked out"
+    )]
     fn walk(
         &mut self,
         harness: &Process,

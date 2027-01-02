@@ -1,6 +1,8 @@
 //! Terminals and terminal panes. One `match` arm per backend.
 
-use crate::{model::location::Location, model::status::Status, route::WindowHint};
+use crate::{
+    model::location::Location, model::status::Status, mux::tmux::SPEC as TMUX, route::WindowHint,
+};
 use std::{io, time::Duration};
 
 #[cfg(target_os = "macos")]
@@ -188,8 +190,8 @@ pub struct Pane {
 }
 
 impl Pane {
-    pub fn location(&self) -> crate::model::location::Location {
-        crate::model::location::Location::Tty(self.tty)
+    pub fn location(&self) -> Location {
+        Location::Tty(self.tty)
     }
 }
 
@@ -240,7 +242,7 @@ pub async fn gather<Fut>(
     mut hold: impl FnMut(&str, io::Result<Found>) -> Option<Found>,
 ) -> io::Result<Found>
 where
-    Fut: std::future::Future<Output = io::Result<Found>>,
+    Fut: Future<Output = io::Result<Found>>,
 {
     let mut all = Found::default();
     for terminal in terminals.iter().copied() {
@@ -291,10 +293,10 @@ impl Terminal {
             Terminal::WezTerm => &wezterm::SPEC,
             Terminal::Kitty => &kitty::SPEC,
             #[cfg(target_os = "linux")]
-            Terminal::Foot => &pty_owner::FOOT,
+            Terminal::Foot => &FOOT,
             #[cfg(target_os = "linux")]
-            Terminal::Alacritty => &pty_owner::ALACRITTY,
-            Terminal::Tmux => &crate::mux::tmux::SPEC,
+            Terminal::Alacritty => &ALACRITTY,
+            Terminal::Tmux => &TMUX,
             #[cfg(target_os = "linux")]
             Terminal::Herdr => &crate::mux::herdr::SPEC,
             #[cfg(target_os = "linux")]

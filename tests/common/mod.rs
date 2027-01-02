@@ -1,4 +1,8 @@
-#![allow(dead_code, unused_imports)]
+#![allow(
+    dead_code,
+    unused_imports,
+    reason = "each test binary uses only some of these"
+)]
 
 use std::{
     path::{Path, PathBuf},

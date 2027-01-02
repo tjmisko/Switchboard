@@ -577,7 +577,7 @@ fn ingest(board: Switchboard) -> Ingest {
         views,
         query_inbox,
         Default::default(),
-        switchboard::history::History::detached(history),
+        history::History::detached(history),
         Default::default(),
     ));
     Ingest {
