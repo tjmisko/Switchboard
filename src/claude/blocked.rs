@@ -4,8 +4,6 @@ use crate::transcript::{raw_lines, safe_id};
 use serde_json::Value;
 use std::path::Path;
 
-// Claude Code puts this in a refusal only when it will ask the user about the call.
-const WILL_ASK: &str = "when your turn ends, Claude Code shows them the last call you made, if it was blocked, and asks them about it";
 const TAIL: u64 = 1024 * 1024;
 
 pub fn pending_call(transcript: &Path) -> Option<String> {
@@ -30,10 +28,13 @@ pub fn pending_call(transcript: &Path) -> Option<String> {
                 if content.is_string() || blocks.iter().any(|block| block["type"] == "text") {
                     blocked = None;
                 }
-                for block in blocks.iter().filter(|block| will_ask(block)) {
-                    blocked = block["tool_use_id"]
-                        .as_str()
-                        .filter(|id| safe_id(id))
+                // Claude Code sets this on a refusal it will ask the user about.
+                if value["toolDenialAskedLater"] == true {
+                    blocked = blocks
+                        .iter()
+                        .filter(|block| block["type"] == "tool_result")
+                        .filter_map(|block| block["tool_use_id"].as_str())
+                        .find(|id| safe_id(id))
                         .map(str::to_owned);
                 }
             }
@@ -41,14 +42,4 @@ pub fn pending_call(transcript: &Path) -> Option<String> {
         }
     });
     blocked
-}
-
-fn will_ask(block: &Value) -> bool {
-    if block["type"] != "tool_result" || block["is_error"] != true {
-        return false;
-    }
-    block["content"]
-        .as_str()
-        .or_else(|| block["content"][0]["text"].as_str())
-        .is_some_and(|text| text.contains(WILL_ASK))
 }

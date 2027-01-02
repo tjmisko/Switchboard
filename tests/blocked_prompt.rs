@@ -13,17 +13,25 @@ use switchboard::{
 mod common;
 use common::temp;
 
-const ASKS: &str = "Permission for this action was denied by the Claude Code auto mode classifier. Reason: [Undermining Oversight]. If you still need it then, they can allow it: when your turn ends, Claude Code shows them the last call you made, if it was blocked, and asks them about it.";
-const DOES_NOT_ASK: &str = "Permission for this action was denied by the Claude Code auto mode classifier. Reason: [No rule named]. You can still ask the user to approve it.";
-
 fn call(message: &str, id: &str) -> Value {
     json!({"type":"assistant", "message":{"id":message, "content":[
         {"type":"tool_use", "id":id, "name":"Bash", "input":{"command":"true"}}]}})
 }
 
-fn result(id: &str, error: bool, text: &str) -> Value {
+fn result(id: &str) -> Value {
     json!({"type":"user", "message":{"content":[
-        {"type":"tool_result", "tool_use_id":id, "is_error":error, "content":text}]}})
+        {"type":"tool_result", "tool_use_id":id, "is_error":false, "content":"ok"}]}})
+}
+
+fn refusal(id: &str) -> Value {
+    json!({"type":"user", "toolDenialKind":"automode-blocked", "message":{"content":[
+        {"type":"tool_result", "tool_use_id":id, "is_error":true, "content":"denied"}]}})
+}
+
+fn asked_later(id: &str) -> Value {
+    let mut refusal = refusal(id);
+    refusal["toolDenialAskedLater"] = true.into();
+    refusal
 }
 
 fn reply() -> Value {
@@ -69,7 +77,7 @@ fn stopped(name: &str, lines: &[Value]) -> Spans {
 }
 
 fn prompted(name: &str) -> Spans {
-    let spans = stopped(name, &[call("m1", "a"), result("a", true, ASKS), reply()]);
+    let spans = stopped(name, &[call("m1", "a"), asked_later("a"), reply()]);
     assert_eq!(spans.status(), Status::Permission);
     spans
 }
@@ -84,8 +92,8 @@ fn should_need_permission_when_the_blocked_call_is_not_the_last_of_its_batch() {
     let lines = [
         call("m1", "a"),
         call("m1", "b"),
-        result("a", true, ASKS),
-        result("b", false, "ok"),
+        asked_later("a"),
+        result("b"),
         reply(),
     ];
     assert_eq!(
@@ -98,9 +106,9 @@ fn should_need_permission_when_the_blocked_call_is_not_the_last_of_its_batch() {
 fn should_need_permission_when_a_later_call_of_the_batch_is_written_after_the_refusal() {
     let lines = [
         call("m1", "a"),
-        result("a", true, ASKS),
+        asked_later("a"),
         call("m1", "b"),
-        result("b", false, "ok"),
+        result("b"),
         reply(),
     ];
     assert_eq!(
@@ -111,7 +119,7 @@ fn should_need_permission_when_a_later_call_of_the_batch_is_written_after_the_re
 
 #[test]
 fn should_be_idle_when_claude_code_will_not_ask_about_the_blocked_call() {
-    let lines = [call("m1", "a"), result("a", true, DOES_NOT_ASK), reply()];
+    let lines = [call("m1", "a"), refusal("a"), reply()];
     assert_eq!(stopped("blocked-silent", &lines).status(), Status::Idle);
 }
 
@@ -119,9 +127,9 @@ fn should_be_idle_when_claude_code_will_not_ask_about_the_blocked_call() {
 fn should_be_idle_when_another_call_ran_after_the_blocked_one() {
     let lines = [
         call("m1", "a"),
-        result("a", true, ASKS),
+        asked_later("a"),
         call("m2", "b"),
-        result("b", false, "ok"),
+        result("b"),
         reply(),
     ];
     assert_eq!(stopped("blocked-then-ran", &lines).status(), Status::Idle);
@@ -130,25 +138,13 @@ fn should_be_idle_when_another_call_ran_after_the_blocked_one() {
 #[test]
 fn should_be_idle_when_the_block_belongs_to_an_earlier_turn() {
     let prompt = json!({"type":"user", "message":{"content":"never mind"}});
-    let lines = [
-        call("m1", "a"),
-        result("a", true, ASKS),
-        reply(),
-        prompt,
-        reply(),
-    ];
+    let lines = [call("m1", "a"), asked_later("a"), reply(), prompt, reply()];
     assert_eq!(stopped("blocked-earlier", &lines).status(), Status::Idle);
 }
 
 #[test]
-fn should_be_idle_when_a_successful_result_only_quotes_the_refusal() {
-    let lines = [call("m1", "a"), result("a", false, ASKS), reply()];
-    assert_eq!(stopped("blocked-quoted", &lines).status(), Status::Idle);
-}
-
-#[test]
 fn should_be_idle_when_the_block_is_in_a_sidechain() {
-    let mut refusal = result("a", true, ASKS);
+    let mut refusal = asked_later("a");
     refusal["isSidechain"] = true.into();
     assert_eq!(
         stopped("blocked-sidechain", &[refusal, reply()]).status(),
@@ -163,7 +159,7 @@ fn should_find_the_block_when_the_transcript_is_longer_than_the_part_read() {
         filler.clone(),
         filler,
         call("m1", "a"),
-        result("a", true, ASKS),
+        asked_later("a"),
         reply(),
     ];
     assert_eq!(stopped("blocked-long", &lines).status(), Status::Permission);
