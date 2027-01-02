@@ -22,6 +22,7 @@ pub fn pick_root(
     harness: Harness,
     customs: &[Custom],
 ) -> Option<ProcessKey> {
+    let mut child = None;
     for ancestor in ancestors {
         if ancestor.app_server {
             return None;
@@ -29,9 +30,12 @@ pub fn pick_root(
         let Some((found, _)) = Harness::from_comm(&ancestor.comm, customs)
             .or_else(|| Some((Harness::from_argv0(&ancestor.args)?, None)))
         else {
+            child = Some(ancestor.key);
             continue;
         };
-        return (found == harness).then_some(ancestor.key);
+        let hosts = found.hosts_workers(&ancestor.args);
+        let root = child.filter(|_| hosts).unwrap_or(ancestor.key);
+        return (found == harness).then_some(root);
     }
     None
 }

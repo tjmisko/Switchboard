@@ -55,6 +55,8 @@ pub struct HarnessRules {
     pub wakes: bool,
     pub batch_verbs: &'static [&'static str],
     pub worker_verbs: &'static [&'static str],
+    // The verb of a process whose child is a worker, whatever name the child has.
+    pub worker_host: Option<&'static str>,
     pub viewer_verbs: &'static [&'static str],
     // The verb that opens a background session, given its id, in the terminal it runs in.
     pub attach_verb: Option<&'static str>,
@@ -118,6 +120,7 @@ impl Harness {
                     "app-server",
                 ],
                 worker_verbs: &[],
+                worker_host: None,
                 viewer_verbs: &[],
                 attach_verb: None,
                 interactive_flags: &[],
@@ -146,6 +149,7 @@ impl Harness {
                     "bg-pty-host",
                 ],
                 worker_verbs: &["bg-spare"],
+                worker_host: Some("bg-pty-host"),
                 viewer_verbs: &["agents", "attach"],
                 attach_verb: Some("attach"),
                 interactive_flags: &["-p", "--print"],
@@ -167,6 +171,7 @@ impl Harness {
                 wakes: false,
                 batch_verbs: &[],
                 worker_verbs: &[],
+                worker_host: None,
                 viewer_verbs: &[],
                 attach_verb: None,
                 interactive_flags: &[],
@@ -207,6 +212,7 @@ impl Harness {
                     "serve",
                 ],
                 worker_verbs: &[],
+                worker_host: None,
                 viewer_verbs: &[],
                 attach_verb: None,
                 interactive_flags: &[],
@@ -225,6 +231,7 @@ impl Harness {
                 wakes: false,
                 batch_verbs: &[],
                 worker_verbs: &[],
+                worker_host: None,
                 viewer_verbs: &[],
                 attach_verb: None,
                 interactive_flags: &[],
@@ -299,6 +306,11 @@ impl Harness {
             .iter()
             .any(|verbs| verbs.contains(&verb));
         (program == self.process_name() && known).then_some(verb)
+    }
+
+    pub fn hosts_workers(self, args: &[String]) -> bool {
+        let verb = self.argv0_verb(args);
+        verb.is_some() && verb == self.rules().worker_host
     }
 
     // A worker's comm can be its version number.

@@ -84,9 +84,7 @@ pub fn snapshot_using(
     if matches!(stat.state, ProcState::Dead | ProcState::Zombie) {
         return None;
     }
-    let found = identify_using(key.pid, &stat.comm, customs, &cmdline)?;
-    let harness = found.harness;
-    let part = found.part(|| cmdline(key.pid));
+    let (harness, part) = judge_using(&stat, customs, &cmdline)?;
     let (tty, parent) = match part {
         Part::Worker => (0, None),
         Part::Viewer => return None,
@@ -116,8 +114,8 @@ pub fn snapshot_hooked(key: ProcessKey, customs: &[Custom], working: bool) -> Op
     if working {
         return Some(process);
     }
-    let worker =
-        sys::cmdline(key.pid).is_some_and(|args| part(process.harness, &args) == Part::Worker);
+    let stat = sys::stat(key.pid).ok().flatten()?;
+    let worker = judge_using(&stat, customs, sys::cmdline).is_some_and(|(_, p)| p == Part::Worker);
     (!worker || !adapter::idle_worker(process.harness, key)).then_some(process)
 }
 
@@ -133,7 +131,7 @@ fn outer_harness(
         }
         let ancestor = stat_of(pid)?;
         if !matches!(ancestor.state, ProcState::Dead | ProcState::Zombie)
-            && identify(pid, &ancestor.comm, customs).is_some()
+            && judge_using(&ancestor, customs, sys::cmdline).is_some()
         {
             return Some(ProcessKey {
                 pid,
@@ -245,6 +243,30 @@ fn identify_using<'a>(
         custom: None,
         args: Some(args),
     })
+}
+
+fn judge_using(
+    stat: &sys::Stat,
+    customs: &[Custom],
+    cmdline: impl Fn(i32) -> Option<Vec<String>>,
+) -> Option<(Harness, Part)> {
+    if let Some(harness) = hosted_worker(stat, &cmdline) {
+        return Some((harness, Part::Worker));
+    }
+    let found = identify_using(stat.pid, &stat.comm, customs, &cmdline)?;
+    Some((found.harness, found.part(|| cmdline(stat.pid))))
+}
+
+// Claude starts a fork as its versioned binary, so only its parent says it is a worker.
+fn hosted_worker(
+    stat: &sys::Stat,
+    cmdline: impl Fn(i32) -> Option<Vec<String>>,
+) -> Option<Harness> {
+    if !Harness::may_be_worker(&stat.comm) {
+        return None;
+    }
+    let host = cmdline(stat.ppid)?;
+    Harness::from_argv0(&host).filter(|harness| harness.hosts_workers(&host))
 }
 
 pub const DAEMON: [&str; 3] = ["app-server", "--daemon", "--daemonize"];
@@ -388,9 +410,7 @@ pub fn scan_harnesses_in(
         let key = (pid, stat.starttime, stat.comm.clone());
         let verdict = match verdicts.remove(&key) {
             Some(verdict) => verdict,
-            None => identify_using(pid, &stat.comm, customs, &cmdline)
-                .map(|found| (found.harness, found.part(|| cmdline(pid))))
-                .filter(|(_, part)| *part != Part::Ignored),
+            None => judge_using(stat, customs, &cmdline).filter(|(_, part)| *part != Part::Ignored),
         };
         kept.insert(key, verdict);
         let (harness, part) = verdict?;

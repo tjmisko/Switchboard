@@ -218,6 +218,54 @@ fn should_find_the_worker_before_the_daemon_when_a_hook_walks_up() {
     assert_eq!(found, Some(key(WORKER)));
 }
 
+// A fork starts as the versioned binary and not as a spare.
+fn fork_args(pid: i32) -> Option<Vec<String>> {
+    match pid {
+        WORKER => Some(argv(&[
+            "/home/user/.local/share/claude/versions/2.1.358",
+            "--session-id",
+            "b",
+            "--fork-session",
+            "--resume",
+            "a.jsonl",
+        ])),
+        _ => family_args(pid),
+    }
+}
+
+#[test]
+fn should_find_a_fork_when_only_its_host_says_it_is_a_worker() {
+    for comm in [VERSION, "claude"] {
+        let mut stats = family(TTY + 1);
+        stats[3].comm = comm.to_owned();
+        let found = scan(&stats, fork_args, false);
+        assert_eq!(pids(&found), [TERMINAL, WORKER, NESTED], "{comm}");
+        assert_eq!((found.agents[1].tty, found.agents[1].parent), (0, None));
+        assert_eq!(pids(&scan(&stats, fork_args, true)), [TERMINAL, NESTED]);
+    }
+}
+
+#[test]
+fn should_ignore_a_versioned_binary_when_no_host_started_it() {
+    let mut stats = family(TTY + 1);
+    stats[3].ppid = 1;
+    // The nested run goes too: it has no terminal and no agent above it.
+    assert_eq!(pids(&scan(&stats, fork_args, false)), [TERMINAL]);
+}
+
+#[test]
+fn should_find_the_fork_before_its_host_when_a_hook_walks_up() {
+    let chain = [SHELL, WORKER, HOST, DAEMON].map(|pid| Ancestor {
+        key: key(pid),
+        comm: family(TTY).into_iter().find(|s| s.pid == pid).unwrap().comm,
+        args: fork_args(pid).unwrap(),
+        tty_nr: 0,
+        app_server: false,
+    });
+    let found = pick_root(chain.into_iter(), Harness::Claude, &[]);
+    assert_eq!(found, Some(key(WORKER)));
+}
+
 #[test]
 fn should_give_a_worker_no_location_and_no_parent_when_it_descends_from_a_terminal() {
     for tty in [TTY + 1, 0] {
