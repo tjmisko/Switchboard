@@ -8,6 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 use switchboard::{
+    Harness,
     federation::{RemoteKey, RemoteRow},
     process::ProcessKey,
     reattach::{self, TmuxPane, Unbound},
@@ -522,5 +523,36 @@ fn should_let_a_second_client_join_when_one_is_already_attached() {
     for child in [&mut first, &mut second] {
         let _ = child.kill();
         let _ = child.wait();
+    }
+}
+
+#[test]
+fn should_find_the_program_on_the_path_of_the_session_when_attaching() {
+    let dir = common::temp("session-command");
+    std::fs::write(dir.join("claude"), "").unwrap();
+    let environ = format!("A=1\0PATH=relative:/nonexistent:{}\0", dir.display());
+    let found = reattach::session_command(Harness::Claude, "ab-12_x", Some(environ.into_bytes()));
+    let program = dir.join("claude").display().to_string();
+    assert_eq!(found.unwrap(), [program.as_str(), "attach", "ab-12_x"]);
+    for environ in [None, Some(b"PATH=/nonexistent\0".to_vec())] {
+        let found = reattach::session_command(Harness::Claude, "ab12", environ);
+        assert_eq!(found.unwrap(), ["claude", "attach", "ab12"]);
+    }
+}
+
+#[test]
+fn should_give_no_command_when_the_id_is_unsafe_or_the_harness_cannot_attach() {
+    let long = "a".repeat(257);
+    for id in [
+        "", "-x", "--help", "a b", "a;b", "../a", "a\nb", "$(id)", "\u{e9}", &long,
+    ] {
+        assert_eq!(
+            reattach::session_command(Harness::Claude, id, None),
+            None,
+            "{id:?}"
+        );
+    }
+    for harness in [Harness::Codex, Harness::Pi, Harness::Opencode] {
+        assert_eq!(reattach::session_command(harness, "ab12", None), None);
     }
 }

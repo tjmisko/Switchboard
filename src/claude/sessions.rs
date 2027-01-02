@@ -1,7 +1,7 @@
 //! Reads the file Claude Code keeps for each running process.
 
+use crate::harness::attachable_id;
 use crate::process::ProcessKey;
-use crate::transcript::safe_id;
 use serde_json::Value;
 use std::path::Path;
 
@@ -27,7 +27,7 @@ pub(crate) fn background(record: &Value) -> bool {
 }
 
 pub(crate) fn attach_id(record: &Value) -> Option<String> {
-    let id = record["jobId"].as_str().filter(|id| safe_id(id))?;
+    let id = record["jobId"].as_str().filter(|id| attachable_id(id))?;
     background(record).then(|| id.to_owned())
 }
 

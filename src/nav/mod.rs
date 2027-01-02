@@ -22,6 +22,7 @@ pub mod commands;
 pub mod focus;
 mod sample;
 mod state;
+pub mod windowless;
 
 pub use sample::{PaneSample, PaneTitle};
 pub use state::{Done, Nav};
@@ -353,14 +354,7 @@ pub fn choose(view: &LiveView, selected: Option<AgentKey>, command: &str) -> Opt
                 .and_then(|id| {
                     rows.iter().find(|t| {
                         let named = match t.key {
-                            AgentKey::Process(key) => {
-                                id == format!("{}:{}", key.pid, key.starttime)
-                                    || id
-                                        == format!(
-                                            "boot:{:032x}:pid:{}:start:{}",
-                                            key.boot, key.pid, key.starttime
-                                        )
-                            }
+                            AgentKey::Process(key) => windowless::named(key, id),
                             AgentKey::Reported { serial } => {
                                 id == format!("{}:{serial}", t.harness.name())
                             }

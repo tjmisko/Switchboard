@@ -150,6 +150,14 @@ impl Agent {
         }
     }
 
+    // Runs with no terminal of its own, so only another process's view can show it.
+    pub fn background(&self) -> bool {
+        !self.harness.rules().worker_verbs.is_empty()
+            && self
+                .process()
+                .is_some_and(|process| process.tty == 0 && process.parent.is_none())
+    }
+
     pub fn process(&self) -> Option<&Process> {
         match &self.host {
             Host::Process(process) => Some(process),

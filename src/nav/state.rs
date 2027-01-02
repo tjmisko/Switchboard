@@ -7,7 +7,8 @@ use super::{
     dispatch,
     focus::{Confirm, FocusStrategy, NO_DESKTOP},
     multi_window, pane_tty, remote_bound, ring_status, route_for_address, route_for_command,
-    verify,
+    verify, windowless,
+    windowless::Open,
 };
 use crate::{
     federation::{self, RemoteKey, RowId},
@@ -15,6 +16,7 @@ use crate::{
     model::live::LiveView,
     model::location::Location,
     model::status::Status,
+    process::ProcessKey,
     reattach::Unbound,
     remote::{Link, Msg},
     route::Route,
@@ -28,6 +30,9 @@ use std::{
 };
 use tokio::sync::{mpsc, oneshot, watch};
 
+// A second click this soon after the first does not open a second terminal.
+const REOPEN_AFTER: Duration = Duration::from_secs(3);
+
 pub struct Done {
     reply: oneshot::Sender<String>,
     result: io::Result<u128>,
@@ -36,6 +41,7 @@ pub struct Done {
     pid: i64,
     local: Option<AgentKey>,
     remote: Option<RemoteKey>,
+    opened: bool,
     received: Instant,
     desktop: (Wm, FocusStrategy),
 }
@@ -47,6 +53,8 @@ struct Planned {
     pid: i64,
     local: Option<AgentKey>,
     remote: Option<RemoteKey>,
+    // A new terminal takes the focus by itself, so only the desktop says where it is.
+    opened: bool,
 }
 
 pub struct Nav {
@@ -69,6 +77,7 @@ pub struct Nav {
     done: mpsc::UnboundedSender<Done>,
     verified: mpsc::UnboundedSender<(Instant, bool)>,
     pane_focus: PaneFocus,
+    opening: Option<(ProcessKey, Instant)>,
 }
 
 impl Nav {
@@ -103,6 +112,7 @@ impl Nav {
             done: channels.0,
             verified: channels.1,
             pane_focus: PaneFocus::default(),
+            opening: None,
         }
     }
 
@@ -376,18 +386,26 @@ impl Nav {
         received: Instant,
         view: &LiveView,
     ) {
-        let Some(chosen) = self.choose(verb, view) else {
+        let chosen = self.choose(verb, view);
+        let open = match verb {
+            Verb::Focus(selector) if chosen.is_none() => windowless::find(view, selector),
+            _ => None,
+        };
+        if chosen.is_none() && open.is_none() {
             let _ = reply.send("error: target unavailable or unknown command\n".into());
             return;
-        };
+        }
         let Some(wm) = *self.desktop.borrow() else {
             let _ = reply.send(NO_DESKTOP.into());
             return;
         };
         let strategy = wm.focus_strategy();
-        let planned = match &chosen {
-            RowId::Local(key) => self.plan_local(*key, view, (wm, strategy), received),
-            RowId::Remote(key) => self.plan_remote(key, (wm, strategy), received),
+        let desktop = (wm, strategy);
+        let planned = match (&chosen, open) {
+            (Some(RowId::Local(key)), _) => self.plan_local(*key, view, desktop, received),
+            (Some(RowId::Remote(key)), _) => self.plan_remote(key, desktop, received),
+            (None, Some(open)) => self.plan_open(open, desktop, received),
+            (None, None) => return,
         };
         let (release, queued) = oneshot::channel::<()>();
         let wait = self.last_gate.replace(queued);
@@ -405,6 +423,7 @@ impl Nav {
                 pid,
                 local,
                 remote,
+                opened,
             } = planned;
             let result = work.await;
             let _ = done.send(Done {
@@ -416,6 +435,7 @@ impl Nav {
                 pid,
                 local,
                 remote,
+                opened,
                 received,
             });
             let _ = release.send(());
@@ -436,6 +456,56 @@ impl Nav {
             .iter()
             .find(|t| t.key == key)
             .and_then(|t| t.location);
+        self.plan_at(key, location, desktop, received)
+    }
+
+    fn plan_open(
+        &mut self,
+        open: Open,
+        desktop: (Wm, FocusStrategy),
+        received: Instant,
+    ) -> Planned {
+        match open {
+            Open::Listing(listing) => {
+                self.selected = None;
+                self.selected_remote = None;
+                let key = listing.terminal.into();
+                let planned = self.plan_at(key, Some(listing.location), desktop, received);
+                Planned {
+                    local: None,
+                    ..planned
+                }
+            }
+            Open::Session { key, harness, id } => {
+                let again = self
+                    .opening
+                    .is_some_and(|(last, at)| last == key && received - at < REOPEN_AFTER);
+                if !again {
+                    self.opening = Some((key, received));
+                }
+                Planned {
+                    work: match again {
+                        true => Box::pin(async { Ok(0) }),
+                        false => Box::pin(windowless::attach(key, harness, id)),
+                    },
+                    address: None,
+                    route: None,
+                    pid: i64::from(key.pid),
+                    local: None,
+                    remote: None,
+                    opened: true,
+                }
+            }
+        }
+    }
+
+    fn plan_at(
+        &mut self,
+        key: AgentKey,
+        location: Option<Location>,
+        desktop: (Wm, FocusStrategy),
+        received: Instant,
+    ) -> Planned {
         let routed = location.and_then(|location| {
             route_for_command(&self.map.routes, location, self.map.sampled, Instant::now())
                 .map(|found| (location, found))
@@ -447,6 +517,7 @@ impl Nav {
             pid: i64::from(key.parts().0),
             local: Some(key),
             remote: None,
+            opened: false,
         };
         #[cfg(target_os = "macos")]
         if routed.is_none() {
@@ -512,6 +583,7 @@ impl Nav {
             pid: key.pid,
             local: None,
             remote: Some(key.clone()),
+            opened: false,
         };
         match (pane, route) {
             (None, _) => {
@@ -550,17 +622,25 @@ impl Nav {
             pid,
             local,
             remote,
+            opened,
             received,
             desktop: (wm, strategy),
         } = done;
         let dispatch_us = match result {
             Ok(dispatch_us) => dispatch_us,
             Err(e) => {
+                if opened {
+                    self.opening = None;
+                }
                 self.confirmations.failures += 1;
                 let _ = reply.send(format!("error: {e}\n"));
                 return;
             }
         };
+        if opened {
+            let _ = reply.send("ok\n".into());
+            return;
+        }
         self.set_focused(local);
         self.observed_remote = remote;
         match (strategy.confirm(), address, route) {

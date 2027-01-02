@@ -18,6 +18,7 @@ Top level:
 | `capabilities` | `{"terminals": [...], "wm": "hyprland", "fallback": "window"}`. `wm` is `hyprland`, `i3`, `x11`, `kwin`, `gnome` or `macos` (the Accessibility backend), or `none` when no window manager is detected. `fallback` is how a terminal with no pane API is brought forward: `window` on Linux, `app` on macOS. |
 | `publisher_pid`, `publisher_started`, `publisher_boot` | Identity of the daemon that wrote the file. |
 | `targets` | Sessions, in navigation order. |
+| `listings` | Terminals that show a list of sessions and none of them, such as Claude Code's agent list. Each is `{pid, starttime, boot, selector, tty, workspace, since}`. Pass `selector` to `switchboard focus` to raise the terminal. |
 
 Each target:
 
@@ -37,6 +38,7 @@ Each target:
 | `navigable` | True when the row has a terminal location, so `next`, `prev`, `attention` and `focus` can reach it. False for a Claude Code background session that no terminal shows. On a remote row, see below. |
 | `views` | The terminals showing this session, each `{pid, starttime, boot, tty}` of the process that owns the terminal. Empty when no terminal shows it, or when Switchboard cannot tell which does. |
 | `attachable` | The id to pass to `claude attach`, or null when the session cannot be attached. |
+| `windowless_since` | Milliseconds since the epoch: when the last terminal stopped showing this background session. Null while one shows it, and for every session that is not a background session. |
 | `workspace` | Workspace number. Null when unknown, negative for special workspaces. |
 | `focused` | True for the session whose pane is focused. |
 
@@ -44,6 +46,11 @@ An ordinary session is its own view: `views` holds its own process. A Claude Cod
 background session runs in a process of its own, and a terminal only shows it, so the
 two differ and there can be several. `tty`, `workspace` and `navigable` describe one of
 the views. `switchboard explain PID` prints each view, what it shows and the evidence.
+
+`focus` on a background session that no terminal shows opens a new terminal, the
+`terminal` line of the config file, on the harness's own attach command, such as
+`claude attach ID`. It fails when `attachable` is null. `next`, `prev` and
+`attention` skip these sessions.
 
 To find which terminal shows a background session, Switchboard may write a title
 starting with `sb-tag-` to the session and then put the old title back. It does this
