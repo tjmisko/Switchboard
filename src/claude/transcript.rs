@@ -1,4 +1,5 @@
 use crate::{
+    model::agents::AgentKey,
     model::bursts::{Entry, Mark},
     model::events::{Action, Event, EventKind, Hook, TaskDeclared, Usage},
     model::tasks::{EndReason, TaskId, TaskKind},
@@ -24,10 +25,28 @@ pub(crate) fn slim(value: Value) -> Value {
         .filter(|block| value["type"] == "user" && block["type"] == "tool_result")
         .filter_map(|block| block["tool_use_id"].as_str().filter(|id| safe_id(id)))
         .collect();
-    serde_json::json!({"timestamp": value["timestamp"], "tool_results": results, "marks": marks(&value), "task_marks": task_marks(&value), "message": {
+    serde_json::json!({"timestamp": value["timestamp"], "tool_results": results, "interrupted": is_interrupt(&value), "marks": marks(&value), "task_marks": task_marks(&value), "message": {
         "id": value["message"]["id"], "model": value["message"]["model"],
         "usage": value["message"]["usage"], "stop_reason": value["message"]["stop_reason"]
     }})
+}
+
+const INTERRUPTS: [&str; 2] = [
+    "[Request interrupted by user]",
+    "[Request interrupted by user for tool use]",
+];
+
+fn is_interrupt(value: &Value) -> bool {
+    if value["type"] != "user" || value["isSidechain"] == true {
+        return false;
+    }
+    let Some([block]) = value["message"]["content"].as_array().map(Vec::as_slice) else {
+        return false;
+    };
+    block["type"] == "text"
+        && block["text"]
+            .as_str()
+            .is_some_and(|text| INTERRUPTS.contains(&text))
 }
 
 fn inherited(value: &Value) -> bool {
@@ -256,7 +275,7 @@ const TASK_CALLS_KEPT: usize = 256;
 
 pub fn task_events(
     value: &Value,
-    key: impl Into<crate::model::agents::AgentKey>,
+    key: impl Into<AgentKey>,
     session: &str,
     at: i64,
     calls: &mut std::collections::HashMap<String, String>,
@@ -353,7 +372,7 @@ pub fn entries(value: &Value) -> Vec<Entry> {
 
 pub fn tool_results(
     value: &Value,
-    key: impl Into<crate::model::agents::AgentKey>,
+    key: impl Into<AgentKey>,
     session: &str,
     writer: &str,
     at: i64,
@@ -370,26 +389,48 @@ pub fn tool_results(
         .map(|id| Event {
             at,
             kind: EventKind::Hook(Hook {
-                key: Some(key),
-                session: session.into(),
-                writer: writer.into(),
                 correlation: Some(id.into()),
-                action: Action::AttentionClear,
-                user_input: false,
-                label: None,
-                tool: None,
-                hint: false,
-                model: None,
-                provider: None,
-                agent_type: None,
+                ..hook(key, session, writer, Action::AttentionClear)
             }),
         })
         .collect()
 }
 
+// Claude fires no hook when the user interrupts a turn; its transcript marks it.
+pub fn interrupt(value: &Value, key: AgentKey, session: &str, at: i64) -> Option<Event> {
+    if value["interrupted"] != true {
+        return None;
+    }
+    // A line written while the scan runs is newer than `at`, and it is read only once.
+    let at = epoch(&value["timestamp"])
+        .filter(|time| *time >= 0)?
+        .min(at);
+    Some(Event {
+        at,
+        kind: EventKind::Hook(hook(key, session, "", Action::RunEnd)),
+    })
+}
+
+fn hook(key: AgentKey, session: &str, writer: &str, action: Action) -> Hook {
+    Hook {
+        key: Some(key),
+        session: session.into(),
+        writer: writer.into(),
+        correlation: None,
+        action,
+        user_input: false,
+        label: None,
+        tool: None,
+        hint: false,
+        model: None,
+        provider: None,
+        agent_type: None,
+    }
+}
+
 pub fn usage(
     value: &Value,
-    key: impl Into<crate::model::agents::AgentKey>,
+    key: impl Into<AgentKey>,
     session: &str,
     child: Option<&str>,
     at: i64,
