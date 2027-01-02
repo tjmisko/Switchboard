@@ -10,7 +10,7 @@ use crate::{
     model::switchboard::Switchboard,
     process, report,
 };
-use std::{io, sync::Arc};
+use std::{collections::HashMap, io, sync::Arc};
 use tokio::sync::{mpsc, oneshot, watch};
 
 const ENDED_GRACE_MS: i64 = 60_000;
@@ -153,22 +153,23 @@ pub async fn run_with(
                 |event| !matches!(&event.kind, EventKind::SessionSnapshot(s) if !valid.contains(&s.key)),
             );
         }
-        let unknown: std::collections::HashSet<_> = events
-            .iter()
-            .filter_map(|event| match &event.kind {
-                EventKind::Hook(h) => h
-                    .key
-                    .filter(|key| !board.contains(*key))
-                    .and_then(AgentKey::process),
-                _ => None,
-            })
-            .collect();
+        let mut unknown: HashMap<process::ProcessKey, bool> = HashMap::new();
+        for event in &events {
+            if let EventKind::Hook(h) = &event.kind
+                && let Some(key) = h.key.filter(|key| !board.contains(*key))
+                && let Some(key) = key.process()
+            {
+                *unknown.entry(key).or_default() |= starts_work(&h.action);
+            }
+        }
         if !unknown.is_empty() {
             let found = tokio::task::spawn_blocking(move || {
                 unknown
                     .into_iter()
-                    .filter_map(|key| process::snapshot(key, customs).map(|p| (key, p)))
-                    .collect::<std::collections::HashMap<_, _>>()
+                    .filter_map(|(key, working)| {
+                        process::snapshot_hooked(key, customs, working).map(|p| (key, p))
+                    })
+                    .collect::<HashMap<_, _>>()
             })
             .await
             .map_err(io::Error::other)?;
@@ -268,7 +269,7 @@ pub async fn run_with(
                 let next = Arc::new(LiveView::new(&board, version, at));
                 let changed = {
                     let old = views.borrow();
-                    old.targets != next.targets || old.omitted != next.omitted
+                    !old.same_rows(&next)
                 };
                 if changed {
                     crate::counters::add(&crate::counters::VIEW_PUBLISHES, 1);
@@ -400,6 +401,13 @@ fn operate(
         feed(board, history, at, OperatorInput::Directory(directory));
     }
     feed(board, history, at, input);
+}
+
+fn starts_work(action: &Action) -> bool {
+    matches!(
+        action,
+        Action::RunStart | Action::ToolStart | Action::AttentionRaise
+    )
 }
 
 #[cfg(feature = "attention")]

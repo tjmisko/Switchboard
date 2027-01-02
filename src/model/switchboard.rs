@@ -5,7 +5,7 @@ use crate::model::agents::AgentKey;
 use crate::model::events::{Action, Event, EventKind, Hook};
 use crate::model::location::Location;
 use crate::model::status::Status;
-use crate::model::views::{View, location_of};
+use crate::model::views::{Link, View, location_of};
 use crate::settled::{AgentRow, BindingChange, ClosedAttention, RunRow, SessionRow, Settled};
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -122,8 +122,9 @@ impl Switchboard {
             EventKind::ToolWaitObserved(w) => Some(w.key),
             EventKind::WorkflowObserved { key, .. } => Some(*key),
             EventKind::WorkerObserved { child, .. } => Some(child.key),
-            EventKind::Named { key, .. } => Some(*key),
+            EventKind::Named { key, .. } | EventKind::AgentHidden { key, .. } => Some(*key),
             EventKind::Usage(_)
+            | EventKind::ViewDetect(_)
             | EventKind::ToolCallObserved(_)
             | EventKind::Placement(_)
             | EventKind::StatusClaims(_)
@@ -186,8 +187,10 @@ impl Switchboard {
 
     fn end(&mut self, key: AgentKey, at: i64) -> bool {
         self.sightings.remove(&key);
+        let views = self.views.len();
+        self.views.retain(|v| Some(v.terminal) != key.process());
         let Some(a) = self.agents.iter_mut().find(|a| a.key() == key) else {
-            return false;
+            return self.views.len() != views;
         };
         if a.ended_at.is_some() {
             return false;
@@ -199,7 +202,6 @@ impl Switchboard {
             self.bindings
                 .push(BindingChange::Close { session, key, end });
         }
-        self.views.retain(|v| Some(v.terminal) != key.process());
         true
     }
 
@@ -213,6 +215,14 @@ impl Switchboard {
                 self.views.extend(view);
                 true
             }
+            EventKind::ViewDetect(view) => {
+                if self.views.iter().any(|v| v.terminal == view.terminal) {
+                    return false;
+                }
+                self.views.push(view);
+                true
+            }
+            EventKind::AgentHidden { key, hidden } => self.hide(key, hidden),
             EventKind::ReportedDetect {
                 source,
                 serial,
@@ -674,6 +684,33 @@ impl Switchboard {
         agent.ended_at.is_none().then_some(agent)
     }
 
+    pub fn hidden(&self, key: AgentKey) -> bool {
+        self.live(key).is_some_and(|agent| agent.hidden)
+    }
+
+    fn hide(&mut self, key: AgentKey, hidden: bool) -> bool {
+        let Some(agent) = self
+            .agents
+            .iter_mut()
+            .find(|a| a.key() == key && a.ended_at.is_none() && a.hidden != hidden)
+        else {
+            return false;
+        };
+        agent.hidden = hidden;
+        if let Some(view) = self
+            .views
+            .iter_mut()
+            .find(|v| Some(v.terminal) == key.process())
+        {
+            view.link = if hidden {
+                Link::Unknown
+            } else {
+                Link::Agent(key)
+            };
+        }
+        true
+    }
+
     pub fn route(&self, hook: &Hook) -> Option<AgentKey> {
         // A session start says which process runs the session now, so it can take it over.
         if hook.action == Action::SessionStart
@@ -687,6 +724,7 @@ impl Switchboard {
     fn route_session(&self, key: Option<AgentKey>, session: &str) -> Option<AgentKey> {
         let held = self.sessions.get(session).copied();
         held.and_then(|key| self.live(key))
+            .filter(|agent| !agent.hidden)
             .or_else(|| self.live(key?))
             .map(Agent::key)
             .or(held)

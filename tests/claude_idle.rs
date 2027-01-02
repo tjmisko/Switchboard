@@ -130,6 +130,7 @@ mod sample {
         model::events::{Action, EventKind},
         model::live::{LiveView, Target},
         model::status::Status,
+        model::views::{Link, View},
         nav::{PaneSample, PaneTitle},
         process::ProcessKey,
     };
@@ -165,11 +166,21 @@ mod sample {
     }
 
     fn view(targets: Vec<Target>) -> LiveView {
+        let views = targets
+            .iter()
+            .map(|target| View {
+                terminal: target.key.process().unwrap(),
+                location: target.location.unwrap(),
+                link: Link::Agent(target.key),
+            })
+            .collect();
         LiveView {
+            views,
             version: 1,
             generated_at: 0,
             targets,
             omitted: 0,
+            ..Default::default()
         }
     }
 

@@ -1,9 +1,11 @@
 //! Process discovery and death supervision, over `sys`.
 
 use crate::Harness;
-use crate::harness::Custom;
+use crate::adapter;
+use crate::harness::{Custom, HarnessRules};
 use crate::model::events::{Descendant, Event, EventKind, TreeDiff};
 use crate::model::tasks::ProcessOrigin;
+use crate::model::views::View;
 use crate::sys::{self, ProcState};
 use crate::wire::TREE_CHUNK;
 use std::collections::{HashMap, HashSet};
@@ -82,19 +84,17 @@ pub fn snapshot_using(
     if matches!(stat.state, ProcState::Dead | ProcState::Zombie) {
         return None;
     }
-    let found = identify(key.pid, &stat.comm, customs)?;
-    let parent = outer_harness(&stat, customs, &stat_of);
-    if stat.tty == 0 {
-        let skip = found
-            .args
-            .or_else(|| cmdline(key.pid))
-            .is_some_and(|args| match found.custom {
-                Some(custom) => !custom.interactive(&args),
-                None => !interactive(found.harness, &args),
-            });
-        if skip {
-            return None;
-        }
+    let found = identify_using(key.pid, &stat.comm, customs, &cmdline)?;
+    let harness = found.harness;
+    let part = found.part(|| cmdline(key.pid));
+    let (tty, parent) = match part {
+        Part::Worker => (0, None),
+        Part::Viewer => return None,
+        // A hook can name a worker's host or daemon, which may have a terminal.
+        Part::Ignored if stat.tty == 0 || !harness.rules().worker_verbs.is_empty() => return None,
+        Part::Agent | Part::Ignored => (stat.tty, outer_harness(&stat, customs, &stat_of)),
+    };
+    if tty == 0 && part != Part::Worker {
         parent?;
     }
     Some(Process {
@@ -102,12 +102,23 @@ pub fn snapshot_using(
         starttime: key.starttime,
         boot: key.boot,
         ppid: stat.ppid,
-        tty: stat.tty,
-        harness: found.harness,
+        tty,
+        harness,
         cwd: sys::cwd(key.pid),
         state: stat.state,
         parent,
     })
+}
+
+// An idle worker has no row, unless the hook shows it at work.
+pub fn snapshot_hooked(key: ProcessKey, customs: &[Custom], working: bool) -> Option<Process> {
+    let process = snapshot(key, customs)?;
+    if working {
+        return Some(process);
+    }
+    let worker =
+        sys::cmdline(key.pid).is_some_and(|args| part(process.harness, &args) == Part::Worker);
+    (!worker || !adapter::idle_worker(process.harness, key)).then_some(process)
 }
 
 fn outer_harness(
@@ -197,8 +208,30 @@ pub struct Identified<'a> {
     pub args: Option<Vec<String>>,
 }
 
+impl Identified<'_> {
+    fn part(self, cmdline: impl FnOnce() -> Option<Vec<String>>) -> Part {
+        let Some(args) = self.args.or_else(cmdline) else {
+            return Part::Agent;
+        };
+        match self.custom {
+            Some(custom) if custom.interactive(&args) => Part::Agent,
+            Some(_) => Part::Ignored,
+            None => part(self.harness, &args),
+        }
+    }
+}
+
 /// Harness for a process by `comm`, then by the `argv[0]` basename; returns the command line if it was read.
 pub fn identify<'a>(pid: i32, comm: &str, customs: &'a [Custom]) -> Option<Identified<'a>> {
+    identify_using(pid, comm, customs, sys::cmdline)
+}
+
+fn identify_using<'a>(
+    pid: i32,
+    comm: &str,
+    customs: &'a [Custom],
+    cmdline: impl Fn(i32) -> Option<Vec<String>>,
+) -> Option<Identified<'a>> {
     if let Some((harness, custom)) = Harness::from_comm(comm, customs) {
         return Some(Identified {
             harness,
@@ -206,7 +239,7 @@ pub fn identify<'a>(pid: i32, comm: &str, customs: &'a [Custom]) -> Option<Ident
             args: None,
         });
     }
-    let args = sys::cmdline(pid)?;
+    let args = cmdline(pid)?;
     Some(Identified {
         harness: Harness::from_argv0(&args)?,
         custom: None,
@@ -221,17 +254,34 @@ pub const DAEMON: [&str; 3] = ["app-server", "--daemon", "--daemonize"];
 /// call still reads as `claude`.
 pub const CLAUDE_SEARCH_TOOLS: [&str; 3] = ["ugrep", "rg", "bfs"];
 
+/// Part: what a harness process does, and so whether it is an agent, a view or both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Part {
+    Agent,
+    Worker,
+    Viewer,
+    Ignored,
+}
+
 pub fn interactive(harness: Harness, args: &[String]) -> bool {
+    matches!(part(harness, args), Part::Agent | Part::Worker)
+}
+
+pub fn part(harness: Harness, args: &[String]) -> Part {
+    let rules = harness.rules();
+    if let Some(verb) = harness.argv0_verb(args) {
+        return verb_part(&rules, verb);
+    }
     let argv0_name = args
         .first()
         .map(|arg0| arg0.rsplit('/').next().unwrap_or(arg0));
     if harness == Harness::Claude
         && argv0_name.is_some_and(|name| CLAUDE_SEARCH_TOOLS.contains(&name))
     {
-        return false;
+        return Part::Ignored;
     }
     if args.iter().any(|arg| DAEMON.contains(&arg.as_str())) {
-        return false;
+        return Part::Ignored;
     }
     let first = args
         .iter()
@@ -239,12 +289,34 @@ pub fn interactive(harness: Harness, args: &[String]) -> bool {
         .find(|arg| !arg.starts_with('-'))
         .map(String::as_str);
     if matches!(harness, Harness::External(_)) {
-        return false;
+        return Part::Ignored;
     }
     let print = args
         .iter()
-        .any(|arg| harness.rules().interactive_flags.contains(&arg.as_str()));
-    print || !first.is_some_and(|verb| harness.rules().batch_verbs.contains(&verb))
+        .any(|arg| rules.interactive_flags.contains(&arg.as_str()));
+    match first {
+        Some(verb) if !print => verb_part(&rules, verb),
+        _ => Part::Agent,
+    }
+}
+
+fn verb_part(rules: &HarnessRules, verb: &str) -> Part {
+    if rules.worker_verbs.contains(&verb) {
+        return Part::Worker;
+    }
+    if rules.viewer_verbs.contains(&verb) {
+        return Part::Viewer;
+    }
+    if rules.batch_verbs.contains(&verb) {
+        return Part::Ignored;
+    }
+    Part::Agent
+}
+
+#[derive(Debug, Default)]
+pub struct Scan {
+    pub agents: Vec<Process>,
+    pub viewers: Vec<View>,
 }
 
 /// Return a vector of harness-like processes.
@@ -256,16 +328,22 @@ pub fn interactive(harness: Harness, args: &[String]) -> bool {
 /// between the directory listing and the stat read. If
 /// the race condition is encountered, the processes is skipped.
 pub fn scan_harnesses(customs: &[Custom]) -> Option<Vec<Process>> {
-    scan_stats(&sys::processes(), customs)
+    Some(scan_stats(&sys::processes(), customs).agents)
 }
 
-fn scan_stats(stats: &[sys::Stat], customs: &[Custom]) -> Option<Vec<Process>> {
+fn scan_stats(stats: &[sys::Stat], customs: &[Custom]) -> Scan {
     let mut cache = VERDICTS.lock().unwrap_or_else(|e| e.into_inner());
-    scan_harnesses_in(stats, customs, sys::cmdline, &mut cache)
+    scan_harnesses_in(
+        stats,
+        customs,
+        sys::cmdline,
+        adapter::idle_worker,
+        &mut cache,
+    )
 }
 
 // Verdicts for ttyed processes, keyed by pid, starttime and comm, so an exec is seen again.
-pub type Verdicts = (usize, HashMap<(i32, u64, String), Option<Harness>>);
+pub type Verdicts = (usize, HashMap<(i32, u64, String), Option<(Harness, Part)>>);
 
 static VERDICTS: std::sync::LazyLock<std::sync::Mutex<Verdicts>> =
     std::sync::LazyLock::new(Default::default);
@@ -291,9 +369,12 @@ pub fn scan_harnesses_in(
     stats: &[sys::Stat],
     customs: &[Custom],
     cmdline: impl Fn(i32) -> Option<Vec<String>>,
+    idle_worker: impl Fn(Harness, ProcessKey) -> bool,
     cache: &mut Verdicts,
-) -> Option<Vec<Process>> {
+) -> Scan {
     let mut out = Vec::new();
+    let mut viewers = Vec::new();
+    let mut workers: HashSet<i32> = HashSet::new();
     let (owner, verdicts) = cache;
     if *owner != customs.as_ptr() as usize {
         *owner = customs.as_ptr() as usize;
@@ -302,46 +383,48 @@ pub fn scan_harnesses_in(
     let mut kept = HashMap::with_capacity(verdicts.len());
     let by_pid: HashMap<i32, &sys::Stat> = stats.iter().map(|s| (s.pid, s)).collect();
     let mut found: HashSet<i32> = HashSet::new();
-    let mut judge = |stat: &sys::Stat| -> Option<Process> {
+    let mut judge = |stat: &sys::Stat| -> Option<(Process, Part)> {
         let pid = stat.pid;
         let key = (pid, stat.starttime, stat.comm.clone());
         let verdict = match verdicts.remove(&key) {
             Some(verdict) => verdict,
-            None => identify(pid, &stat.comm, customs).and_then(
-                |Identified {
-                     harness,
-                     custom,
-                     args,
-                 }| {
-                    let skip = args
-                        .or_else(|| cmdline(pid))
-                        .is_some_and(|args| match custom {
-                            Some(custom) => !custom.interactive(&args),
-                            None => !interactive(harness, &args),
-                        });
-                    (!skip).then_some(harness)
-                },
-            ),
+            None => identify_using(pid, &stat.comm, customs, &cmdline)
+                .map(|found| (found.harness, found.part(|| cmdline(pid))))
+                .filter(|(_, part)| *part != Part::Ignored),
         };
         kept.insert(key, verdict);
-        Some(Process {
+        let (harness, part) = verdict?;
+        let worker = part == Part::Worker;
+        let process = Process {
             pid: stat.pid,
             ppid: stat.ppid,
-            tty: stat.tty,
-            harness: verdict?,
+            tty: if worker { 0 } else { stat.tty },
+            harness,
             cwd: sys::cwd(pid),
             state: stat.state,
             starttime: stat.starttime,
             boot: boot_id(),
             parent: None,
-        })
+        };
+        if worker && idle_worker(harness, process.process_key()) {
+            return None;
+        }
+        Some((process, part))
     };
     let live = |stat: &&sys::Stat| !matches!(stat.state, ProcState::Zombie | ProcState::Dead);
     for stat in stats.iter().filter(live).filter(|stat| stat.tty != 0) {
-        if let Some(process) = judge(stat) {
-            found.insert(process.pid);
-            out.push(process);
+        let Some((process, part)) = judge(stat) else {
+            continue;
+        };
+        if part == Part::Viewer {
+            viewers.extend(View::unlinked(&process));
+            continue;
         }
+        if part == Part::Worker {
+            workers.insert(process.pid);
+        }
+        found.insert(process.pid);
+        out.push(process);
     }
     let mut loose: Vec<&sys::Stat> = stats
         .iter()
@@ -350,18 +433,25 @@ pub fn scan_harnesses_in(
         .collect();
     loose.sort_by_key(|stat| (stat.starttime, stat.pid));
     for stat in loose {
-        if nearest_harness(stat, &by_pid, &found).is_none() {
+        let inside = nearest_harness(stat, &by_pid, &found).is_some();
+        if !inside && !Harness::may_be_worker(&stat.comm) {
             continue;
         }
-        if let Some(process) = judge(stat) {
-            found.insert(process.pid);
-            out.push(process);
+        let Some((process, part)) = judge(stat) else {
+            continue;
+        };
+        if part == Part::Worker {
+            workers.insert(process.pid);
+        } else if !inside || part == Part::Viewer {
+            continue;
         }
+        found.insert(process.pid);
+        out.push(process);
     }
     *verdicts = kept;
-    out.retain(|p| !found.contains(&p.ppid));
+    out.retain(|p| workers.contains(&p.pid) || !found.contains(&p.ppid));
     let kept: HashSet<i32> = out.iter().map(|p| p.pid).collect();
-    for p in &mut out {
+    for p in out.iter_mut().filter(|p| !workers.contains(&p.pid)) {
         let Some(stat) = by_pid.get(&p.pid) else {
             continue;
         };
@@ -372,7 +462,10 @@ pub fn scan_harnesses_in(
         });
     }
     out.sort_by_key(|p| (p.starttime, p.pid));
-    Some(out)
+    Scan {
+        agents: out,
+        viewers,
+    }
 }
 
 pub fn shell_command(args: &[String]) -> Option<String> {
@@ -831,14 +924,24 @@ pub async fn poll_processes(
                     let stats = sys::processes();
                     let scanned = scan_stats(&stats, customs);
                     let now = chrono::Utc::now().timestamp_millis();
-                    let diffs = scanned
-                        .as_deref()
-                        .map(|harnesses| taken.observe(harnesses, &stats, boot_id(), sys::cmdline, sys::listening, sys::started_ms, now))
-                        .unwrap_or_default();
+                    let diffs = taken.observe(&scanned.agents, &stats, boot_id(), sys::cmdline, sys::listening, sys::started_ms, now);
                     (scanned, taken, diffs)
                 }).await else { continue };
                 trees = returned;
-                let Some(processes) = scanned else { continue };
+                let Scan { agents: processes, viewers } = scanned;
+                for view in viewers {
+                    let key = view.terminal;
+                    if !watched.insert(key) {
+                        continue;
+                    }
+                    if tx.send(Event::now(EventKind::ViewDetect(view))).await.is_err() {
+                        return;
+                    }
+                    match open_watch(key) {
+                        Some(pidfd) => { tokio::spawn(watch_death(key, pidfd, deaths_tx.clone())); }
+                        None => { blind.insert(key); }
+                    }
+                }
                 for p in &processes {
                     let key = p.process_key();
                     if watched.contains(&key) {

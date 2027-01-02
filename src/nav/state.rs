@@ -342,6 +342,7 @@ impl Nav {
                         .filter(|t| ring_status(t.status, t.suspended) == Status::Permission)
                         .cloned()
                         .collect(),
+                    ..LiveView::default()
                 };
                 &filtered
             } else {

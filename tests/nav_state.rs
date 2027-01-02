@@ -68,6 +68,7 @@ fn view() -> LiveView {
         generated_at: 0,
         targets: vec![target(5), target(6)],
         omitted: 0,
+        ..Default::default()
     }
 }
 

@@ -328,6 +328,7 @@ fn daemon_with_link(
         generated_at: 0,
         targets: agents.iter().map(|a| target(a)).collect(),
         omitted: 0,
+        ..Default::default()
     };
     let (views, views_rx) = watch::channel(Arc::new(view));
     let (focused_tx, focused) = watch::channel(None);

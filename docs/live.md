@@ -34,7 +34,7 @@ Each target:
 | `status_since`, `observed_at` | Milliseconds since the epoch. |
 | `children` | Count of child agents with an open activity or attention span. |
 | `children_seen` | Count of distinct child agents seen in this session. |
-| `navigable` | True when the row has a terminal location, so `next`, `prev`, `attention` and `focus` can reach it. On a remote row, see below. |
+| `navigable` | True when the row has a terminal location, so `next`, `prev`, `attention` and `focus` can reach it. False for a Claude Code background session. On a remote row, see below. |
 | `workspace` | Workspace number. Null when unknown, negative for special workspaces. |
 | `focused` | True for the session whose pane is focused. |
 

@@ -24,7 +24,7 @@ fn scan(stats: &[Stat]) -> Vec<Process> {
 fn scan_with(stats: &[Stat], cmdline: impl Fn(i32) -> Option<Vec<String>>) -> Vec<Process> {
     common::default_config();
     let mut cache = Verdicts::default();
-    scan_harnesses_in(stats, &[], cmdline, &mut cache).unwrap()
+    scan_harnesses_in(stats, &[], cmdline, |_, _| false, &mut cache).agents
 }
 
 fn pids(found: &[Process]) -> Vec<i32> {

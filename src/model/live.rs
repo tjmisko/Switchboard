@@ -4,6 +4,7 @@ use crate::model::agents::AgentKey;
 use crate::model::location::Location;
 use crate::model::status::Status;
 use crate::model::switchboard::Switchboard;
+use crate::model::views::View;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Target {
@@ -41,11 +42,13 @@ pub struct LiveView {
     pub generated_at: i64,
     pub targets: Vec<Target>,
     pub omitted: usize,
+    pub hidden: Vec<Target>,
+    pub views: Vec<View>,
 }
 
 impl LiveView {
     pub fn new(board: &Switchboard, version: u64, at: i64) -> Self {
-        let mut targets: Vec<Target> = board
+        let targets: Vec<Target> = board
             .agents()
             .filter(|a| a.ended_at.is_none())
             .map(|a| (a, board.location(a.key())))
@@ -77,6 +80,8 @@ impl LiveView {
                 services: a.spans.services(),
             })
             .collect();
+        let (hidden, mut targets): (Vec<_>, Vec<_>) =
+            targets.into_iter().partition(|t| board.hidden(t.key));
         targets.sort_by_key(order);
         let omitted = targets.len().saturating_sub(256);
         targets.truncate(256);
@@ -85,7 +90,22 @@ impl LiveView {
             generated_at: at,
             targets,
             omitted,
+            hidden,
+            views: board.views().copied().collect(),
         }
+    }
+
+    pub fn same_rows(&self, other: &Self) -> bool {
+        self.targets == other.targets
+            && self.omitted == other.omitted
+            && self.hidden == other.hidden
+            && self.views == other.views
+    }
+
+    pub fn views_itself(&self, agent: AgentKey) -> bool {
+        self.views
+            .iter()
+            .any(|view| view.shows(agent) && Some(view.terminal) == agent.process())
     }
 
     pub fn json(&self) -> serde_json::Value {

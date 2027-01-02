@@ -6,6 +6,7 @@ pub mod paths;
 #[cfg(feature = "history")]
 pub mod rebuild;
 pub mod scan;
+pub mod sessions;
 pub mod tasks;
 pub mod transcript;
 pub mod workflows;
