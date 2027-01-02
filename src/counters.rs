@@ -24,6 +24,7 @@ pub static SCAN_US: AtomicU64 = AtomicU64::new(0);
 pub static SCAN_WAKE_TIMER: AtomicU64 = AtomicU64::new(0);
 pub static SCAN_WAKE_RESCAN: AtomicU64 = AtomicU64::new(0);
 pub static SCAN_WAKE_VIEW: AtomicU64 = AtomicU64::new(0);
+pub static LINK_READS: AtomicU64 = AtomicU64::new(0);
 pub static VIEW_PUBLISHES: AtomicU64 = AtomicU64::new(0);
 pub static ROUTE_REFRESHES: AtomicU64 = AtomicU64::new(0);
 pub static ROUTE_REFRESH_US: AtomicU64 = AtomicU64::new(0);
@@ -37,7 +38,7 @@ pub fn since(counter: &AtomicU64, start: Instant) {
 }
 
 pub fn json() -> serde_json::Value {
-    let all: [(&str, &AtomicU64); 23] = [
+    let all: [(&str, &AtomicU64); 24] = [
         ("proc_walks", &PROC_WALKS),
         ("proc_walk_pids", &PROC_WALK_PIDS),
         ("proc_walk_us", &PROC_WALK_US),
@@ -57,6 +58,7 @@ pub fn json() -> serde_json::Value {
         ("scan_wake_timer", &SCAN_WAKE_TIMER),
         ("scan_wake_rescan", &SCAN_WAKE_RESCAN),
         ("scan_wake_view", &SCAN_WAKE_VIEW),
+        ("link_reads", &LINK_READS),
         ("view_publishes", &VIEW_PUBLISHES),
         ("route_refreshes", &ROUTE_REFRESHES),
         ("route_refresh_us", &ROUTE_REFRESH_US),

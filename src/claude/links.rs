@@ -93,6 +93,7 @@ pub fn read(
     boot: u128,
     alive: impl Fn(ProcessKey) -> bool,
 ) -> Reading {
+    crate::counters::add(&crate::counters::LINK_READS, 1);
     let (background, own): (Vec<_>, Vec<_>) = json_files(sessions)
         .into_iter()
         .filter_map(|(name, path)| session(&name, &path, boot))
@@ -173,6 +174,12 @@ impl Links {
         let mut events = self.go_home(&reading.unparked, views, at);
         events.extend(self.events(views, at));
         events
+    }
+
+    pub fn unread(&self, journal: &Path) -> bool {
+        json_files(journal)
+            .iter()
+            .any(|(id, _)| !self.openings.contains(id))
     }
 
     // Whether this terminal may show a session other than its own.
