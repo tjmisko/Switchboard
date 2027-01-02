@@ -35,15 +35,15 @@ Each target:
 | `children` | Count of child agents with an open activity or attention span. |
 | `children_seen` | Count of distinct child agents seen in this session. |
 | `navigable` | True when the row has a terminal location, so `next`, `prev`, `attention` and `focus` can reach it. False for a Claude Code background session that no terminal shows. On a remote row, see below. |
-| `views` | The terminals showing this session, each `{pid, starttime, boot, tty}` of the process that owns the terminal. Empty when no terminal shows it, or when Switchboard cannot tell which does. |
+| `views` | The terminals showing this session, each `{pid, starttime, boot, tty}` of the process that owns the terminal. Empty when no terminal shows it, or when Switchboard cannot tell which does. The one focused last comes first. |
 | `attachable` | The id to pass to `claude attach`, or null when the session cannot be attached. |
 | `workspace` | Workspace number. Null when unknown, negative for special workspaces. |
 | `focused` | True for the session whose pane is focused. |
 
 An ordinary session is its own view: `views` holds its own process. A Claude Code
 background session runs in a process of its own, and a terminal only shows it, so the
-two differ and there can be several. `tty`, `workspace` and `navigable` describe one of
-the views. `switchboard explain PID` prints each view, what it shows and the evidence.
+two differ and there can be several. `tty`, `workspace` and `navigable` describe the
+view focused last, which is the one `focus` raises. `switchboard explain PID` prints each view, what it shows and the evidence.
 
 To find which terminal shows a background session, Switchboard may write a title
 starting with `sb-tag-` to the session and then put the old title back. It does this

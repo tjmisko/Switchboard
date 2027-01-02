@@ -176,6 +176,7 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
         | EventKind::AttachId { .. }
         | EventKind::ViewDetect(_)
         | EventKind::ViewLinked { .. }
+        | EventKind::ViewFocused(_)
         | EventKind::StatusClaims(_)
         | EventKind::Focus(_)
         | EventKind::SourceTasks { .. }
@@ -278,6 +279,7 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
         | EventKind::AttachId { .. }
         | EventKind::ViewDetect(_)
         | EventKind::ViewLinked { .. }
+        | EventKind::ViewFocused(_)
         | EventKind::StatusClaims(_)
         | EventKind::Focus(_)
         | EventKind::SourceTasks { .. }
