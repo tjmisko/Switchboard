@@ -239,18 +239,26 @@ impl Switchboard {
         for view in self.views.iter_mut().filter(|v| v.shows(key)) {
             (view.link, view.evidence) = (Link::Unknown, ENDED);
         }
-        let Some(a) = self.agents.iter_mut().find(|a| a.key() == key) else {
-            return self.views.len() != views;
+        let unviewed = self.views.len() != views;
+        let Some(a) = self
+            .agents
+            .iter_mut()
+            .find(|a| a.key() == key && a.ended_at.is_none())
+        else {
+            if unviewed {
+                self.claim_all(at);
+            }
+            return unviewed;
         };
-        if a.ended_at.is_some() {
-            return false;
-        }
         let end = at.max(a.observed_at);
         a.ended_at = Some(end);
         a.spans.close(at);
         if let (Some(session), Some(_)) = (a.session.clone(), key.process()) {
             self.bindings
                 .push(BindingChange::Close { session, key, end });
+        }
+        if unviewed {
+            self.claim_all(at);
         }
         true
     }
@@ -277,7 +285,7 @@ impl Switchboard {
                 link,
                 evidence,
             } => self.relink(terminal, link, evidence, event.at),
-            EventKind::AgentHidden { key, hidden } => self.hide(key, hidden),
+            EventKind::AgentHidden { key, hidden } => self.hide(key, hidden, event.at),
             EventKind::AttachId { key, id } => {
                 let Some(agent) = self
                     .agents
@@ -740,7 +748,7 @@ impl Switchboard {
         self.live(key).is_some_and(|agent| agent.hidden)
     }
 
-    fn hide(&mut self, key: AgentKey, hidden: bool) -> bool {
+    fn hide(&mut self, key: AgentKey, hidden: bool, at: i64) -> bool {
         let Some(agent) = self
             .agents
             .iter_mut()
@@ -760,6 +768,7 @@ impl Switchboard {
                 (view.link, view.evidence) = (Link::Unknown, PARKED);
             }
         }
+        self.claim_all(at);
         true
     }
 
