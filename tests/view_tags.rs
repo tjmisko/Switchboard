@@ -17,6 +17,8 @@ struct Fake {
     changes: Mutex<Option<mpsc::Receiver<(String, String)>>>,
     changed: Option<mpsc::Sender<(String, String)>>,
     dead: bool,
+    // How many more times the panes can be read.
+    reads: Option<Mutex<usize>>,
 }
 
 impl Screen for Fake {
@@ -40,8 +42,12 @@ impl Screen for Fake {
         true
     }
 
-    async fn panes(&self) -> Vec<PaneNow> {
-        self.panes.lock().unwrap().clone()
+    async fn panes(&self) -> Option<Vec<PaneNow>> {
+        if let Some(reads) = &self.reads {
+            let mut left = reads.lock().unwrap();
+            *left = left.checked_sub(1)?;
+        }
+        Some(self.panes.lock().unwrap().clone())
     }
 
     async fn changes(&self) -> Option<mpsc::Receiver<(String, String)>> {
@@ -75,9 +81,13 @@ fn fake(panes: Vec<PaneNow>, showing: &[i32]) -> Fake {
 }
 
 async fn ask(screen: &Fake) -> Vec<(i32, i32)> {
+    ask_about(screen, Some("the name")).await
+}
+
+async fn ask_about(screen: &Fake, name: Option<&str>) -> Vec<(i32, i32)> {
     let workers = [Tagged {
         worker: key(9),
-        name: Some("the name".into()),
+        name: name.map(str::to_owned),
     }];
     let terminals = [1, 2, 3].map(|tty| (key(tty), Location::Tty(tty)));
     let mut seen: Vec<_> = round(screen, &workers, &terminals)
@@ -121,8 +131,8 @@ async fn should_see_the_tag_and_leave_the_title_when_the_session_replaced_it_at_
 }
 
 #[tokio::test]
-async fn should_write_the_sessions_name_when_no_title_was_reported() {
-    let screen = fake(Vec::new(), &[]);
+async fn should_write_the_sessions_name_when_no_terminal_showed_the_tag() {
+    let screen = fake(vec![pane(1, "w1", "other")], &[]);
     assert!(ask(&screen).await.is_empty());
     assert_eq!(writes(&screen)[1..], ["the name"]);
 }
@@ -138,7 +148,47 @@ async fn should_place_nothing_when_a_window_title_covers_several_panes() {
     screen.changed = Some(changed);
     screen.changes = Mutex::new(Some(changes));
     assert!(ask(&screen).await.is_empty());
-    assert_eq!(writes(&screen).len(), 2);
+    assert!(writes(&screen).is_empty());
+}
+
+#[tokio::test]
+async fn should_write_no_tag_when_titles_cannot_be_read_back() {
+    for panes in [
+        Vec::new(),
+        vec![pane(1, "w1", "")],
+        vec![pane(77, "w1", "not a session's terminal")],
+    ] {
+        let screen = fake(panes, &[1]);
+        assert!(ask(&screen).await.is_empty());
+        assert!(writes(&screen).is_empty());
+    }
+    let mut screen = fake(vec![pane(1, "w1", "old")], &[1]);
+    screen.reads = Some(Mutex::new(0));
+    assert!(ask(&screen).await.is_empty());
+    assert!(writes(&screen).is_empty());
+}
+
+#[tokio::test]
+async fn should_put_the_old_title_back_when_the_last_look_at_the_panes_fails() {
+    let (changed, changes) = mpsc::channel(8);
+    let mut screen = fake(vec![pane(1, "w1", "old")], &[1]);
+    screen.changed = Some(changed);
+    screen.changes = Mutex::new(Some(changes));
+    screen.reads = Some(Mutex::new(1));
+    assert_eq!(ask(&screen).await, [(1, 9)]);
+    assert_eq!(writes(&screen)[1..], ["old"]);
+}
+
+#[tokio::test]
+async fn should_never_write_a_blank_title_when_the_session_has_no_name() {
+    for name in [None, Some(""), Some(" \u{7}")] {
+        let screen = fake(vec![pane(1, "w1", "other")], &[]);
+        assert!(ask_about(&screen, name).await.is_empty());
+        let writes = writes(&screen);
+        assert_eq!(writes.len(), 2);
+        assert!(writes.iter().all(|title| !title.trim().is_empty()));
+        assert!(!writes[1].contains("sb-tag-"));
+    }
 }
 
 #[tokio::test]
