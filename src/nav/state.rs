@@ -190,12 +190,19 @@ impl Nav {
 
     pub fn on_views(&mut self, view: &LiveView) {
         let observed = Self::key_at(view, self.focused_at);
-        if observed == *self.focused.borrow() {
+        if still_shown || observed == current {
             return;
         }
         self.set_focused(observed);
         self.observed_remote = match observed {
             Some(_) => None,
+        let current = *self.focused.borrow();
+        // Two sessions can share a terminal, so the one chosen stays while it is still shown there.
+        let still_shown = current.is_some_and(|key| {
+            view.views
+                .iter()
+                .any(|v| Some(v.location) == self.focused_at && v.shows(key))
+        });
             None => self.remote_at(self.focused_at),
         };
         if self.in_flight > 0 {

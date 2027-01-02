@@ -906,3 +906,36 @@ fn should_change_the_focused_session_when_the_link_of_the_focused_terminal_moves
     });
     rt.shutdown_background();
 }
+
+#[test]
+fn should_reach_every_session_with_next_when_two_share_a_terminal() {
+    let mut session = Session::new("shared");
+    let shared = session.agent();
+    let other = session.agent();
+    desktop(&session, &[&shared, &other], "0");
+    let rt = runtime();
+    let _compositor = compositor(&rt, &session, clients(&[&shared, &other]));
+    let (stopped, running) = (background(900), background(901));
+    let view = live(
+        vec![stopped.clone(), running.clone(), target(&other)],
+        vec![
+            view_showing(&shared, Shows::Agent(stopped.key)),
+            view_showing(&shared, Shows::Agent(running.key)),
+            view_showing(&other, Shows::Agent(other.key.into())),
+        ],
+    );
+    let daemon = background_daemon(&rt, &session, view);
+    rt.block_on(async {
+        wait_for_routes(&daemon.socket, 2).await;
+        let mut command = "focus 900:1";
+        for expected in [stopped.key, running.key, other.key.into()] {
+            assert_eq!(nav::client(&daemon.socket, command).await.unwrap(), "ok\n");
+            // A second request makes sure the loop has gone round since the focus.
+            nav::client(&daemon.socket, "metrics").await.unwrap();
+            assert_eq!(*daemon.focused.borrow(), Some(expected));
+            command = "next";
+        }
+    });
+    assert_eq!(session.log("focus.log"), ["0x1", "0x1", "0x2"]);
+    rt.shutdown_background();
+}
