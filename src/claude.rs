@@ -1,6 +1,7 @@
 //! Claude Code observers supplementing hooks.
 
 pub mod backfill;
+pub mod blocked;
 pub mod idle;
 pub mod paths;
 #[cfg(feature = "history")]
