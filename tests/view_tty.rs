@@ -7,13 +7,17 @@ use std::{
     os::fd::AsRawFd,
     os::unix::process::CommandExt,
     process::{Child, Command, Stdio},
+    sync::Arc,
     time::Duration,
 };
 use switchboard::{
     claude::tags::{Desktop, Screen},
-    process::{ProcessKey, key_for_pid},
+    model::events::EventKind,
+    model::live::LiveView,
+    process::{ProcessKey, key_for_pid, poll_processes},
     sys,
 };
+use tokio::sync::{mpsc, watch};
 
 unsafe extern "C" {
     fn unlockpt(fd: i32) -> i32;
@@ -84,4 +88,34 @@ async fn should_write_the_tag_when_standard_input_is_the_sessions_own_pty() {
     let mut bytes = [0; 64];
     let read = master.read(&mut bytes).unwrap();
     assert_eq!(&bytes[..read], b"\x1b]2;tag\x07");
+}
+
+#[tokio::test]
+async fn should_replace_the_agent_with_a_view_when_an_older_version_journaled_a_session_list() {
+    common::default_config();
+    let (_master, tty) = pty();
+    let (_child, key) = on_tty("tty-upgrade", &tty, "sleep 30\n:");
+    let (events, mut found) = mpsc::channel(4096);
+    let (_live, views) = watch::channel(Arc::new(LiveView::default()));
+    let (_hints, hints) = mpsc::channel(1);
+    let task = tokio::spawn(poll_processes(
+        events,
+        vec![(key, false)],
+        views,
+        &[],
+        hints,
+    ));
+    let mut seen = Vec::new();
+    let _ = tokio::time::timeout(Duration::from_secs(5), async {
+        while let Some(event) = found.recv().await {
+            match event.kind {
+                EventKind::ProcessDeath(dead) if dead == key => seen.push("death"),
+                EventKind::ViewDetect(view) if view.terminal == key => seen.push("view"),
+                _ => {}
+            }
+        }
+    })
+    .await;
+    task.abort();
+    assert_eq!(seen, ["death", "view"]);
 }
