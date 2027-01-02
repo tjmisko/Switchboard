@@ -29,6 +29,10 @@ struct Wake {
 
 #[cfg(target_os = "linux")]
 impl Wake {
+    fn new() -> Self {
+        Self::default()
+    }
+
     fn arm(&mut self, dirs: &[PathBuf]) {
         let found: Vec<PathBuf> = dirs.iter().filter(|dir| dir.is_dir()).cloned().collect();
         if found == self.dirs {
@@ -48,17 +52,20 @@ impl Wake {
             return std::future::pending().await;
         };
         if watch.changed().await.is_err() {
-            *self = Self::default();
+            *self = Self::new();
         }
     }
 }
 
 #[cfg(not(target_os = "linux"))]
-#[derive(Default)]
 struct Wake;
 
 #[cfg(not(target_os = "linux"))]
 impl Wake {
+    fn new() -> Self {
+        Self
+    }
+
     fn arm(&mut self, _dirs: &[PathBuf]) {}
 
     fn watching(&self) -> bool {
@@ -77,7 +84,7 @@ fn now() -> i64 {
 pub async fn run(mut live: watch::Receiver<Arc<LiveView>>, events: mpsc::Sender<Event>) {
     let (sessions, journal) = (paths::sessions(), paths::attach_journal());
     let dirs = [sessions.clone(), journal.clone()];
-    let mut wake = Wake::default();
+    let mut wake = Wake::new();
     let mut links = Links::default();
     let (round_done, mut rounds) = mpsc::channel(1);
     loop {
