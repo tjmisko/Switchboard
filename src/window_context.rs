@@ -2,6 +2,7 @@
 
 use crate::model::events::{Event, EventKind, WindowContext};
 use crate::model::live::LiveView;
+use crate::model::views::Link;
 use crate::terminal::Terminal;
 use crate::wm::Wm;
 use std::{
@@ -260,11 +261,12 @@ fn terminal_classes() -> Option<Vec<String>> {
     )
 }
 
-fn agent_ttys(live: &watch::Receiver<Arc<LiveView>>) -> HashSet<i32> {
-    live.borrow()
-        .targets
+// A terminal on the agent list shows no session, so it counts as a plain terminal.
+pub fn agent_ttys(live: &LiveView) -> HashSet<i32> {
+    live.views
         .iter()
-        .filter_map(|t| t.location?.tty())
+        .filter(|view| matches!(view.link, Link::Agent(_)))
+        .filter_map(|view| view.location.tty())
         .collect()
 }
 
@@ -332,7 +334,7 @@ async fn resolve_active(
         class: window.class,
         pid: window.pid,
     };
-    let agents = agent_ttys(live);
+    let agents = agent_ttys(&live.borrow());
     let shared = resolver.clone();
     let observed = tokio::task::spawn_blocking(move || {
         let mut resolver = shared.lock().unwrap_or_else(|e| e.into_inner());

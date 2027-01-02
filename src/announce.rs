@@ -1,9 +1,9 @@
 //! Tells the local terminal which session a pane shows when the agent runs over ssh, by writing a
 //! user variable to the pane's tty. Also holds the focus token the WezTerm integration checks.
 
-use crate::{model::agents::AgentKey, model::live::LiveView, process::ProcessKey};
+use crate::{model::live::LiveView, model::views::Link, process::ProcessKey};
 use std::{
-    collections::HashSet,
+    collections::HashMap,
     io::Write,
     sync::{Arc, Mutex},
 };
@@ -126,20 +126,58 @@ pub fn write_to(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     crate::sys::open_own_tty(path)?.write_all(bytes)
 }
 
-fn announce_one(key: ProcessKey, tty: i32, hostname: &str) {
-    if crate::process::key_for_pid(key.pid) != Some(key) {
+fn announce_one(shown: &Shown, hostname: &str) {
+    let terminal = shown.terminal;
+    if crate::process::key_for_pid(terminal.pid) != Some(terminal) {
         return;
     }
-    let Some(environ) = crate::sys::environ(key.pid) else {
+    let Some(environ) = crate::sys::environ(terminal.pid) else {
         return;
     };
     let (Some(path), Some(bytes)) = (
-        tty_path(tty),
-        announcement(&environ, &session_value(hostname, key)),
+        tty_path(shown.tty),
+        announcement(&environ, &session_value(hostname, shown.agent)),
     ) else {
         return;
     };
     let _ = write_to(&path, &bytes);
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Shown {
+    pub terminal: ProcessKey,
+    pub tty: i32,
+    pub agent: ProcessKey,
+}
+
+// What each terminal was last told it shows.
+#[derive(Default)]
+pub struct Told(HashMap<ProcessKey, ProcessKey>);
+
+impl Told {
+    pub fn due(&mut self, live: &LiveView) -> Vec<Shown> {
+        self.0.retain(|terminal, agent| {
+            live.views
+                .iter()
+                .any(|v| v.terminal == *terminal && v.shows((*agent).into()))
+        });
+        live.views
+            .iter()
+            .filter_map(|view| {
+                let Link::Agent(agent) = view.link else {
+                    return None;
+                };
+                let shown = Shown {
+                    terminal: view.terminal,
+                    tty: view.location.tty()?,
+                    agent: agent.process()?,
+                };
+                let known = live.targets.iter().any(|t| t.key == agent);
+                let news = known && self.0.insert(shown.terminal, shown.agent) != Some(shown.agent);
+                news.then_some(shown)
+            })
+            .collect()
+    }
 }
 
 pub async fn run(mut live: watch::Receiver<Arc<LiveView>>) {
@@ -147,20 +185,12 @@ pub async fn run(mut live: watch::Receiver<Arc<LiveView>>) {
     if hostname.is_empty() {
         return;
     }
-    let mut seen: HashSet<AgentKey> = HashSet::new();
+    let mut told = Told::default();
     loop {
         let view = live.borrow_and_update().clone();
-        seen.retain(|key| view.targets.iter().any(|t| t.key == *key));
-        for target in &view.targets {
-            if seen.insert(target.key)
-                && let Some(key) = target.key.process()
-                && let Some(tty) = target
-                    .location
-                    .and_then(crate::model::location::Location::tty)
-            {
-                let hostname = hostname.clone();
-                tokio::task::spawn_blocking(move || announce_one(key, tty, &hostname));
-            }
+        for shown in told.due(&view) {
+            let hostname = hostname.clone();
+            tokio::task::spawn_blocking(move || announce_one(&shown, &hostname));
         }
         if live.changed().await.is_err() {
             return;

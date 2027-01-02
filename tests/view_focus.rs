@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use switchboard::{
     Harness, Process, Switchboard,
+    announce::{Shown, Told},
     model::events::{Event, EventKind, Place, StatusClaims},
     model::live::LiveView,
     model::location::Location,
@@ -198,5 +199,57 @@ fn should_skip_a_session_with_no_view_when_cycling_or_asking_for_attention() {
         }
         visited.sort_unstable();
         assert_eq!(visited, [FORK, FORK, 400, 400], "{command}");
+    }
+}
+
+fn announced(terminal: i32, agent: i32) -> Shown {
+    Shown {
+        terminal: key(terminal),
+        tty: terminal,
+        agent: key(agent),
+    }
+}
+
+#[test]
+fn should_announce_the_session_shown_to_each_terminal_when_two_show_it() {
+    let board = two_views_of_a_fork();
+    let mut told = Told::default();
+    assert_eq!(
+        told.due(&live(&board)),
+        [announced(7, FORK), announced(8, FORK)]
+    );
+    assert!(told.due(&live(&board)).is_empty());
+}
+
+#[test]
+fn should_announce_again_when_the_terminal_switches_sessions() {
+    let mut board = two_views_of_a_fork();
+    worker(&mut board, MAIN);
+    let mut told = Told::default();
+    told.due(&live(&board));
+    link(&mut board, 7, Link::Nothing);
+    assert!(told.due(&live(&board)).is_empty());
+    link(&mut board, 7, shows(MAIN));
+    assert_eq!(told.due(&live(&board)), [announced(7, MAIN)]);
+}
+
+#[test]
+fn should_announce_nothing_when_the_session_shown_is_not_listed() {
+    let mut board = Switchboard::new();
+    terminal(&mut board, 7, shows(FORK));
+    assert!(Told::default().due(&live(&board)).is_empty());
+}
+
+#[cfg(all(feature = "attention", target_os = "linux"))]
+mod window {
+    use super::*;
+    use switchboard::window_context::agent_ttys;
+
+    #[test]
+    fn should_know_every_terminal_showing_a_session_when_resolving_windows() {
+        let mut board = two_views_of_a_fork();
+        terminal(&mut board, 9, Link::Nothing);
+        terminal(&mut board, 10, Link::Unknown);
+        assert_eq!(agent_ttys(&live(&board)), [7, 8].into());
     }
 }
