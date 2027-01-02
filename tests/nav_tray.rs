@@ -23,6 +23,7 @@ use switchboard::{
         windowless::{self, Open},
     },
     process::{ProcessKey, key_for_pid},
+    reattach::SPAWN_GRACE,
     remote,
     wm::Wm,
 };
@@ -210,10 +211,10 @@ fn should_find_nothing_to_open_when_a_row_has_no_window_for_another_reason() {
         boot: 1,
     };
     let mut view = view(key, Some("ab12"));
-    assert!(windowless::find(&view, "session-a").is_some());
-    assert!(windowless::find(&view, "5:8").is_none());
+    assert!(windowless::find(&view, "session-a", 2_000).is_some());
+    assert!(windowless::find(&view, "5:8", 2_000).is_none());
     view.windowless.clear();
-    assert!(windowless::find(&view, "5:7").is_none());
+    assert!(windowless::find(&view, "5:7", 2_000).is_none());
 }
 
 #[tokio::test]
@@ -235,7 +236,7 @@ async fn should_raise_the_terminal_when_a_listing_is_clicked() {
     };
     let selector = format!("boot:{:032x}:pid:9:start:7", 1);
     assert_eq!(
-        windowless::find(&view, &selector),
+        windowless::find(&view, &selector, 0),
         Some(Open::Listing(listing))
     );
     let mut stage = Stage::new();
@@ -245,4 +246,51 @@ async fn should_raise_the_terminal_when_a_listing_is_clicked() {
         "error: terminal/window route unavailable\n"
     );
     assert_eq!(stage.nav.selected(), None::<AgentKey>);
+}
+
+#[test]
+fn should_open_nothing_when_a_session_lost_its_window_less_than_two_seconds_ago() {
+    let key = ProcessKey {
+        pid: 5,
+        starttime: 7,
+        boot: 1,
+    };
+    let view = view(key, Some("ab12"));
+    assert!(windowless::find(&view, "5:7", 1_999).is_none());
+    assert!(windowless::find(&view, "5:7", 2_000).is_some());
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn should_answer_the_next_command_when_a_terminal_is_still_opening() {
+    let dir = common::temp("nav-tray-wait");
+    script(&dir.join("claude"), "exit 0");
+    script(&dir.join("terminal"), "exec /bin/sleep 5");
+    let config = format!("terminal {}\n", dir.join("terminal").display());
+    std::fs::write(dir.join("config"), config).unwrap();
+    let mut env = common::env::lock();
+    // SAFETY: this binary reads the environment only through std.
+    unsafe { env.set("SWITCHBOARD_CONFIG", dir.join("config")) };
+    let worker = Worker::start(&dir);
+    let listed = ProcessKey {
+        pid: 9,
+        starttime: 7,
+        boot: 1,
+    };
+    let mut view = view(worker.key(), Some("ab12"));
+    view.listings.push(Listing {
+        terminal: listed,
+        location: Location::Tty(9),
+        place: None,
+        since: 0,
+    });
+    let mut stage = Stage::new();
+    let started = Instant::now();
+    let (reply, mut opening) = oneshot::channel();
+    let circle = Command::Navigate(Verb::Focus(short(worker.key())));
+    stage.nav.on_command(circle, reply, started, &view);
+
+    let reply = stage.focus(&short(listed), &view).await;
+    assert_eq!(reply, "error: terminal/window route unavailable\n");
+    assert!(opening.try_recv().is_err());
+    assert!(started.elapsed() < SPAWN_GRACE);
 }

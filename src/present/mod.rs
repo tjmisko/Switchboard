@@ -247,7 +247,7 @@ pub struct Cell {
     pub tooltip: String,
 }
 
-fn settled(since: i64, now: i64) -> bool {
+pub fn settled(since: i64, now: i64) -> bool {
     !(0..WINDOWLESS_DELAY_MS).contains(&(now - since))
 }
 

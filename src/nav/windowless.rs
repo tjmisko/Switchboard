@@ -6,6 +6,7 @@ use crate::{
         agents::AgentKey,
         live::{Listing, LiveView},
     },
+    present,
     process::{self, ProcessKey},
     reattach,
 };
@@ -30,11 +31,13 @@ pub fn named(key: ProcessKey, id: &str) -> bool {
             )
 }
 
-pub fn find(view: &LiveView, selector: &str) -> Option<Open> {
+// A session that just lost its window is still drawn as a chip, so a click does not open it yet.
+pub fn find(view: &LiveView, selector: &str, now: i64) -> Option<Open> {
     let session = view.targets.iter().find_map(|target| {
         let key = target.key.process()?;
         let asked = named(key, selector) || target.session.as_deref() == Some(selector);
-        (asked && view.windowless.contains_key(&target.key)).then(|| Open::Session {
+        let since = *view.windowless.get(&target.key)?;
+        (asked && present::settled(since, now)).then(|| Open::Session {
             key,
             harness: target.harness,
             id: view.attach_ids.get(&AgentKey::Process(key)).cloned(),

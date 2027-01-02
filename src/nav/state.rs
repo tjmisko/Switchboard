@@ -414,7 +414,9 @@ impl Nav {
     ) {
         let chosen = self.choose(verb, view);
         let open = match verb {
-            Verb::Focus(selector) if chosen.is_none() => windowless::find(view, selector),
+            Verb::Focus(selector) if chosen.is_none() => {
+                windowless::find(view, selector, chrono::Utc::now().timestamp_millis())
+            }
             _ => None,
         };
         if chosen.is_none() && open.is_none() {

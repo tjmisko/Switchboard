@@ -15,7 +15,7 @@ Every bar here shows three things:
 | Faint chip, `session list` | A terminal on Claude Code's agent list. It has no status. | Raises the terminal. |
 
 A session keeps its chip for two seconds after its window goes, so switching
-sessions in one terminal does not flicker. Circles open in the terminal the
+sessions in one terminal does not flicker. A click opens nothing until then. Circles open in the terminal the
 `terminal` line of the config file names; see [live.md](live.md).
 
 Chips follow the order of `live.json`, and so do the circles among themselves. A

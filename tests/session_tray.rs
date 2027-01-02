@@ -244,7 +244,7 @@ fn should_agree_with_navigation_when_a_row_is_drawn_as_a_circle() {
     for cell in cells(&feed(&board), NOW) {
         let pid = cell.pid.unwrap() as i32;
         let chosen = choose(&view, None, &format!("focus {}", cell.selector));
-        let opened = windowless::find(&view, &cell.selector);
+        let opened = windowless::find(&view, &cell.selector, NOW);
         match cell.shape {
             Shape::Chip => assert_eq!((chosen, opened), (Some(key(pid).into()), None)),
             Shape::Circle => assert!(chosen.is_none() && opened.is_some()),
