@@ -241,6 +241,17 @@ mod sample {
     }
 
     #[test]
+    fn should_not_end_a_run_when_another_sessions_idle_title_appears_in_the_same_terminal() {
+        let mut hints = IdleHints::default();
+        let mut view = view(vec![claude(7)]);
+        view.views[0].terminal.pid = 8;
+        let idle = sample(true, "✳ other task");
+        let t0 = Instant::now();
+        hint_events(&mut hints, &view, &idle, t0, 100_000);
+        assert!(hint_events(&mut hints, &view, &idle, t0 + 20 * SECS, 120_000).is_empty());
+    }
+
+    #[test]
     fn should_allow_a_resend_when_the_hint_was_unsent() {
         let mut hints = IdleHints::default();
         let (view, idle) = (view(vec![claude(7)]), sample(true, "✳ task"));
