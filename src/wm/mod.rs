@@ -2,7 +2,7 @@
 
 #[cfg(target_os = "linux")]
 use serde_json::Value;
-use {crate::nav::focus::FocusStrategy, std::io};
+use {crate::nav::focus::FocusStrategy, std::io, tokio::sync::mpsc};
 
 #[cfg(target_os = "macos")]
 mod accessibility;
@@ -77,7 +77,7 @@ pub use {
 /// Placeholder for the window-manager event source. For now it parks forever
 /// so the spawned task neither panics nor busy-loops while the real
 /// implementation is built out.
-pub async fn poll_window_manager(_tx: tokio::sync::mpsc::Sender<crate::model::events::Event>) {
+pub async fn poll_window_manager(_tx: mpsc::Sender<crate::model::events::Event>) {
     std::future::pending::<()>().await;
 }
 
@@ -103,6 +103,15 @@ where
             return format!("started under {started:?} but now see {now:?}; restart to use it");
         }
     }
+}
+
+// Each title change as the desktop reports it, so a title replaced at once is still seen.
+pub async fn title_changes() -> Option<mpsc::Receiver<(String, String)>> {
+    #[cfg(target_os = "linux")]
+    if Wm::detect() == Some(Wm::Hyprland) {
+        return hyprland_titles().await;
+    }
+    None
 }
 
 /// Window: a top-level window as the desktop lists it.

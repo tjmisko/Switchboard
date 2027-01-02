@@ -3,14 +3,15 @@
 use crate::{
     backfill::{self, BackfillRequest},
     claude::paths::project_dir,
+    claude::sessions,
     claude::transcript::{
-        agent_label, agent_transcripts, call_details, entries, lines, task_events, tool_results,
-        usage,
+        agent_label, agent_transcripts, call_details, entries, interrupt, lines, task_events,
+        tool_results, usage,
     },
     claude::workflows::worker_metadata,
     harness::Harness,
     model::agents::AgentKey,
-    model::events::{ChildKind, ChildObservation, Event, EventKind},
+    model::events::{Action, ChildKind, ChildObservation, Event, EventKind, Hook, ParentKind},
     model::live::Target,
     scan::Scanner,
     transcript::{Segmented, Writer, safe_id},
@@ -110,38 +111,8 @@ fn ai_title(value: &Value, session: &str) -> Option<String> {
     (!title.is_empty()).then_some(title)
 }
 
-fn session_record(path: &Path) -> Option<Value> {
-    let bytes = std::fs::read(path).ok().filter(|b| b.len() <= 65536)?;
-    serde_json::from_slice(&bytes).ok()
-}
-
-fn session_record_own(dir: &Path, root: &Target) -> Option<Value> {
-    let key = root.key.process()?;
-    let record = session_record(&dir.join(format!("{}.json", key.pid)))?;
-    if record["pid"].as_i64() != Some(key.pid as i64)
-        || record["procStart"].as_str() != Some(&key.starttime.to_string())
-    {
-        return None;
-    }
-    Some(record)
-}
-
-// A parked session runs in a background job; the terminal process only views it.
-fn session_record_job(dir: &Path, own: &Value) -> Option<Value> {
-    let job = own["parkedJobId"].as_str().filter(|id| !id.is_empty())?;
-    std::fs::read_dir(dir)
-        .ok()?
-        .take(1024)
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| path.extension().is_some_and(|e| e == "json"))
-        .filter_map(|path| session_record(&path))
-        .find(|record| record["jobId"].as_str() == Some(job))
-}
-
 fn session_name(dir: &Path, root: &Target) -> Option<String> {
-    let own = session_record_own(dir, root)?;
-    let record = session_record_job(dir, &own).unwrap_or(own);
+    let record = sessions::record(dir, root.key.process()?)?;
     if let Some(session) = &root.session
         && record["sessionId"].as_str() != Some(session)
     {
@@ -155,14 +126,12 @@ fn session_name(dir: &Path, root: &Target) -> Option<String> {
 }
 
 fn session_link(dir: &Path, root: &Target) -> Option<(String, Option<i64>)> {
-    let own = session_record_own(dir, root)?;
-    let updated = own["updatedAt"].as_i64();
-    let record = session_record_job(dir, &own).unwrap_or(own);
-    let session = record["sessionId"]
-        .as_str()
-        .filter(|id| safe_id(id))?
-        .to_owned();
-    Some((session, updated))
+    let record = sessions::record(dir, root.key.process()?)?;
+    if sessions::parked(&record) {
+        return None;
+    }
+    let updated = record["updatedAt"].as_i64();
+    Some((sessions::session(&record)?.to_owned(), updated))
 }
 
 impl Scanner {
@@ -243,6 +212,116 @@ impl Scanner {
             });
         }
         out
+    }
+
+    pub fn attach_ids(&self, dir: &Path, roots: &[Target], at: i64) -> Vec<Event> {
+        roots
+            .iter()
+            .filter(|root| root.harness == Harness::Claude)
+            .filter_map(|root| {
+                let record = sessions::record(dir, root.key.process()?)?;
+                Some(Event {
+                    at,
+                    kind: EventKind::AttachId {
+                        key: root.key,
+                        id: sessions::attach_id(&record),
+                    },
+                })
+            })
+            .collect()
+    }
+
+    // A parked terminal only shows sessions; its own has moved to a worker.
+    pub fn parked(&self, dir: &Path, shown: &[Target], hidden: &[Target], at: i64) -> Vec<Event> {
+        let mut out = Vec::new();
+        for (root, was_parked) in shown
+            .iter()
+            .map(|root| (root, false))
+            .chain(hidden.iter().map(|root| (root, true)))
+            .filter(|(root, _)| root.harness == Harness::Claude)
+        {
+            let Some(record) = root
+                .key
+                .process()
+                .and_then(|key| sessions::record(dir, key))
+            else {
+                continue;
+            };
+            let parked = sessions::parked(&record);
+            if parked == was_parked {
+                continue;
+            }
+            if parked && let Some(session) = &root.session {
+                out.push(Event {
+                    at: record["updatedAt"].as_i64().map_or(at, |u| u.min(at)),
+                    kind: EventKind::Hook(Hook {
+                        key: Some(root.key),
+                        session: session.clone(),
+                        writer: String::new(),
+                        correlation: None,
+                        action: Action::SessionEnd,
+                        user_input: false,
+                        label: None,
+                        tool: None,
+                        hint: false,
+                        model: None,
+                        provider: None,
+                        agent_type: None,
+                    }),
+                });
+            }
+            out.push(Event {
+                at,
+                kind: EventKind::AgentHidden {
+                    key: root.key,
+                    hidden: parked,
+                },
+            });
+        }
+        out
+    }
+
+    pub fn lineage(
+        &self,
+        dir: &Path,
+        jobs: &Path,
+        shown: &[Target],
+        hidden: &[Target],
+        at: i64,
+    ) -> Vec<Event> {
+        let records: Vec<_> = shown
+            .iter()
+            .chain(hidden)
+            .filter(|root| root.harness == Harness::Claude)
+            .filter_map(|root| sessions::record(dir, root.key.process()?))
+            .collect();
+        records
+            .iter()
+            .filter_map(|record| {
+                let job = sessions::attach_id(record)?;
+                let session = sessions::session(record)?;
+                let left = records
+                    .iter()
+                    .filter(|other| sessions::parked_job(other) == Some(&job))
+                    .filter_map(sessions::session)
+                    .find(|parent| *parent != session);
+                let (parent, kind) = match left {
+                    Some(parent) => (parent.to_owned(), ParentKind::Continues),
+                    None => (
+                        sessions::forked_from(jobs, &job, session)?,
+                        ParentKind::Forked,
+                    ),
+                };
+                Some(Event {
+                    at,
+                    kind: EventKind::Descends {
+                        session: session.to_owned(),
+                        parent,
+                        kind,
+                    },
+                })
+            })
+            .collect()
     }
 
     pub fn links(&mut self, dir: &Path, roots: &[Target], at: i64) -> Vec<Event> {
@@ -445,6 +524,7 @@ impl Scanner {
                     out.push(event);
                 }
                 out.extend(tool_results(&value, root.key, session, "", at));
+                out.extend(interrupt(&value, root.key, session, at));
                 tasks.extend(task_events(
                     &value,
                     root.key,

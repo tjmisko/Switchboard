@@ -38,6 +38,7 @@ pub async fn run(
 ) {
     let base = crate::claude::paths::projects();
     let sessions = crate::claude::paths::sessions();
+    let jobs = crate::claude::paths::jobs();
     let codex = crate::codex::paths::index();
     let rollouts = crate::codex::paths::sessions();
     let pi = crate::pi::paths::sessions();
@@ -45,7 +46,10 @@ pub async fn run(
     let mut full = true;
     let mut quiet_ticks = 0;
     loop {
-        let roots = views.borrow_and_update().targets.clone();
+        let (roots, hidden) = {
+            let view = views.borrow_and_update();
+            (view.targets.clone(), view.hidden.clone())
+        };
         let scan_transcripts = full
             || roots
                 .iter()
@@ -57,6 +61,7 @@ pub async fn run(
         let scan_start = std::time::Instant::now();
         let path = base.clone();
         let sessions = sessions.clone();
+        let jobs = jobs.clone();
         let codex = codex.clone();
         let rollouts = rollouts.clone();
         let pi = pi.clone();
@@ -64,9 +69,12 @@ pub async fn run(
             let at = chrono::Utc::now().timestamp_millis();
             let mut events = scanner.workflows(&path, &roots, at);
             if scan_transcripts {
+                events.extend(scanner.parked(&sessions, &roots, &hidden, at));
                 events.extend(scanner.links(&sessions, &roots, at));
+                events.extend(scanner.lineage(&sessions, &jobs, &roots, &hidden, at));
                 events.extend(scanner.scan(&path, &roots, at));
                 events.extend(scanner.names(&sessions, &roots, at));
+                events.extend(scanner.attach_ids(&sessions, &roots, at));
                 events.extend(scanner.rollouts(&codex, &rollouts, &roots, at));
                 events.extend(scanner.pi(&pi, &roots, at));
             }

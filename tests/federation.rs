@@ -483,7 +483,7 @@ fn should_sort_a_bound_remote_row_by_its_local_pane_when_merging() {
         target(3, None),
     ];
     assert_eq!(
-        names(&merge(&local, &remote)),
+        names(&merge(&view_of(local), &remote)),
         ["local1", "alpha42", "local2", "local3"]
     );
 }
@@ -496,7 +496,7 @@ fn should_put_unbound_remote_rows_after_unplaced_local_rows_then_by_host() {
     let remote = rendered(&hosts, &[], 2);
     let local = vec![target(3, None), target(1, Some(place(1, 10)))];
     assert_eq!(
-        names(&merge(&local, &remote)),
+        names(&merge(&view_of(local), &remote)),
         ["local1", "local3", "alpha6", "beta5"]
     );
 }
@@ -508,7 +508,10 @@ fn should_keep_the_local_order_when_there_are_no_remote_rows() {
         target(2, Some(place(-1, 0))),
         target(3, None),
     ];
-    assert_eq!(names(&merge(&local, &[])), ["local1", "local2", "local3"]);
+    assert_eq!(
+        names(&merge(&view_of(local), &[])),
+        ["local1", "local2", "local3"]
+    );
 }
 
 #[test]
@@ -552,6 +555,7 @@ fn view_of(targets: Vec<Target>) -> switchboard::model::live::LiveView {
         generated_at: 1,
         targets,
         omitted: 0,
+        ..Default::default()
     }
 }
 

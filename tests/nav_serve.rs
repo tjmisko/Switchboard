@@ -16,7 +16,10 @@ use std::{
 };
 use switchboard::{
     harness::Harness,
+    model::events::EventKind,
     model::live::{LiveView, Target},
+    model::location::Location,
+    model::views::{Link as Shows, OWN, View},
     nav,
     process::{ProcessKey, boot_id},
     remote::{self, Link, Msg},
@@ -164,7 +167,7 @@ impl Drop for Session {
 fn target(agent: &Agent) -> Target {
     Target {
         key: agent.key.into(),
-        location: Some(switchboard::model::location::Location::Tty(agent.tty)),
+        location: Some(Location::Tty(agent.tty)),
         title: String::new(),
         project: String::new(),
         session: None,
@@ -183,6 +186,47 @@ fn target(agent: &Agent) -> Target {
         waiting_on: Vec::new(),
         services: Vec::new(),
         parent: None,
+    }
+}
+
+fn view_showing(terminal: &Agent, link: Shows) -> View {
+    View {
+        terminal: terminal.key,
+        location: Location::Tty(terminal.tty),
+        link,
+        evidence: OWN,
+    }
+}
+
+// A session in a process of its own, with no tty.
+fn background(pid: i32) -> Target {
+    let agent = Agent {
+        gui: 0,
+        key: ProcessKey {
+            pid,
+            starttime: 1,
+            boot: 1,
+        },
+        tty: 0,
+        tty_name: String::new(),
+    };
+    Target {
+        location: None,
+        ..target(&agent)
+    }
+}
+
+fn live(mut targets: Vec<Target>, views: Vec<View>) -> LiveView {
+    for target in &mut targets {
+        target.location = views
+            .iter()
+            .find(|view| view.shows(target.key))
+            .map(|view| view.location);
+    }
+    LiveView {
+        targets,
+        views,
+        ..Default::default()
     }
 }
 
@@ -300,8 +344,9 @@ fn compositor(rt: &tokio::runtime::Runtime, session: &Session, clients: String) 
 struct Daemon {
     socket: PathBuf,
     focused: watch::Receiver<Option<switchboard::model::agents::AgentKey>>,
+    told: mpsc::Receiver<switchboard::Event>,
     _events: mpsc::Sender<switchboard::Event>,
-    _views: watch::Sender<Arc<LiveView>>,
+    views: watch::Sender<Arc<LiveView>>,
 }
 
 fn daemon(rt: &tokio::runtime::Runtime, session: &Session, agents: &[&Agent]) -> Daemon {
@@ -318,20 +363,30 @@ fn daemon_with_link(
     agents: &[&Agent],
     link: Link,
 ) -> Daemon {
+    let view = live(
+        agents.iter().map(|a| target(a)).collect(),
+        agents
+            .iter()
+            .map(|a| view_showing(a, Shows::Agent(a.key.into())))
+            .collect(),
+    );
+    daemon_with_view(rt, session, view, link)
+}
+
+fn daemon_with_view(
+    rt: &tokio::runtime::Runtime,
+    session: &Session,
+    view: LiveView,
+    link: Link,
+) -> Daemon {
     let socket = session.dir.join("nav.sock");
     let listener = {
         let _enter = rt.enter();
         switchboard::ipc::bind_commands(&socket).unwrap()
     };
-    let view = LiveView {
-        version: 1,
-        generated_at: 0,
-        targets: agents.iter().map(|a| target(a)).collect(),
-        omitted: 0,
-    };
     let (views, views_rx) = watch::channel(Arc::new(view));
     let (focused_tx, focused) = watch::channel(None);
-    let (events, _unused) = mpsc::channel(64);
+    let (events, told) = mpsc::channel(64);
     let (queries, _unused_queries) = mpsc::channel(8);
     let (focus_edge, _edges) = watch::channel(switchboard::model::events::Focus::None);
     let (samples, _samples_rx) = watch::channel(Arc::new(nav::PaneSample::empty()));
@@ -352,8 +407,9 @@ fn daemon_with_link(
     Daemon {
         socket,
         focused,
+        told,
         _events: events,
-        _views: views,
+        views,
     }
 }
 
@@ -756,5 +812,154 @@ fn should_answer_other_commands_when_a_pane_bind_is_waiting_on_the_hub() {
         );
         assert_eq!(bind.await.unwrap().unwrap(), "ok\n");
     });
+    rt.shutdown_background();
+}
+
+fn background_daemon(rt: &tokio::runtime::Runtime, session: &Session, view: LiveView) -> Daemon {
+    let link = {
+        let _enter = rt.enter();
+        remote::start(Vec::new()).0
+    };
+    daemon_with_view(rt, session, view, link)
+}
+
+#[test]
+fn should_raise_the_terminal_when_the_session_runs_in_another_process() {
+    let mut session = Session::new("background");
+    let terminal = session.agent();
+    desktop(&session, &[&terminal], "0");
+    let rt = runtime();
+    let _compositor = compositor(&rt, &session, clients(&[&terminal]));
+    let fork = background(900);
+    let view = live(
+        vec![fork.clone()],
+        vec![view_showing(&terminal, Shows::Agent(fork.key))],
+    );
+    let daemon = background_daemon(&rt, &session, view);
+    rt.block_on(async {
+        wait_for_routes(&daemon.socket, 1).await;
+        let reply = nav::client(&daemon.socket, "focus 900:1").await.unwrap();
+        assert_eq!(reply, "ok\n");
+        assert_eq!(*daemon.focused.borrow(), Some(fork.key));
+    });
+    assert_eq!(session.log("focus.log"), ["0x1"]);
+    rt.shutdown_background();
+}
+
+#[test]
+fn should_refuse_to_raise_when_the_process_of_the_view_has_ended() {
+    let mut session = Session::new("endedview");
+    let terminal = session.agent();
+    desktop(&session, &[&terminal], "0");
+    let rt = runtime();
+    let _compositor = compositor(&rt, &session, clients(&[&terminal]));
+    let fork = background(900);
+    let mut shown = view_showing(&terminal, Shows::Agent(fork.key));
+    shown.terminal.starttime += 1;
+    let daemon = background_daemon(&rt, &session, live(vec![fork], vec![shown]));
+    rt.block_on(async {
+        wait_for_routes(&daemon.socket, 1).await;
+        let reply = nav::client(&daemon.socket, "focus 900:1").await.unwrap();
+        assert_eq!(reply, "error: process lifetime ended\n");
+    });
+    assert!(session.log("focus.log").is_empty());
+    rt.shutdown_background();
+}
+
+#[test]
+fn should_change_the_focused_session_when_the_link_of_the_focused_terminal_moves() {
+    let mut session = Session::new("moved");
+    let terminal = session.agent();
+    desktop(&session, &[&terminal], "0");
+    let rt = runtime();
+    let compositor = compositor(&rt, &session, clients(&[&terminal]));
+    let (main, fork) = (background(900), background(901));
+    let showing = |key| {
+        live(
+            vec![main.clone(), fork.clone()],
+            vec![view_showing(&terminal, Shows::Agent(key))],
+        )
+    };
+    let mut daemon = background_daemon(&rt, &session, showing(main.key));
+    rt.block_on(async {
+        wait_for_routes(&daemon.socket, 1).await;
+        compositor.activate(0);
+        let wait = Duration::from_secs(5);
+        tokio::time::timeout(wait, daemon.focused.wait_for(|f| *f == Some(main.key)))
+            .await
+            .unwrap()
+            .unwrap();
+        daemon.views.send_replace(Arc::new(showing(fork.key)));
+        tokio::time::timeout(wait, daemon.focused.wait_for(|f| *f == Some(fork.key)))
+            .await
+            .unwrap()
+            .unwrap();
+        let told = tokio::time::timeout(wait, async {
+            while let Some(event) = daemon.told.recv().await {
+                if let EventKind::ViewFocused(key) = event.kind {
+                    return Some(key);
+                }
+            }
+            None
+        });
+        assert_eq!(told.await.unwrap(), Some(terminal.key));
+    });
+    rt.shutdown_background();
+}
+
+#[test]
+fn should_reach_every_session_with_next_when_two_share_a_terminal() {
+    let mut session = Session::new("shared");
+    let shared = session.agent();
+    let other = session.agent();
+    desktop(&session, &[&shared, &other], "0");
+    let rt = runtime();
+    let _compositor = compositor(&rt, &session, clients(&[&shared, &other]));
+    let (stopped, running) = (background(900), background(901));
+    let view = live(
+        vec![stopped.clone(), running.clone(), target(&other)],
+        vec![
+            view_showing(&shared, Shows::Agent(stopped.key)),
+            view_showing(&shared, Shows::Agent(running.key)),
+            view_showing(&other, Shows::Agent(other.key.into())),
+        ],
+    );
+    let daemon = background_daemon(&rt, &session, view);
+    rt.block_on(async {
+        wait_for_routes(&daemon.socket, 2).await;
+        let mut command = "focus 900:1";
+        for expected in [stopped.key, running.key, other.key.into()] {
+            assert_eq!(nav::client(&daemon.socket, command).await.unwrap(), "ok\n");
+            // A second request makes sure the loop has gone round since the focus.
+            nav::client(&daemon.socket, "metrics").await.unwrap();
+            assert_eq!(*daemon.focused.borrow(), Some(expected));
+            command = "next";
+        }
+    });
+    assert_eq!(session.log("focus.log"), ["0x1", "0x1", "0x2"]);
+    rt.shutdown_background();
+}
+
+#[test]
+fn should_pass_over_a_session_with_no_window_when_asking_for_attention_or_next() {
+    let mut session = Session::new("unrouted");
+    let first = session.agent();
+    let hidden = session.agent();
+    let last = session.agent();
+    desktop(&session, &[&first, &last], "0");
+    let rt = runtime();
+    let _compositor = compositor(&rt, &session, clients(&[&first, &last]));
+    let daemon = daemon(&rt, &session, &[&first, &hidden, &last]);
+    rt.block_on(async {
+        wait_for_routes(&daemon.socket, 2).await;
+        for command in [&focus_command(&first), "attention", "next", "next", "prev"] {
+            let reply = nav::client(&daemon.socket, command).await.unwrap();
+            assert_eq!(reply, "ok\n", "{command}");
+        }
+    });
+    assert_eq!(
+        session.log("focus.log"),
+        ["0x1", "0x2", "0x1", "0x2", "0x1"]
+    );
     rt.shutdown_background();
 }

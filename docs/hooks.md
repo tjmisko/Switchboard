@@ -33,6 +33,7 @@ report column is the `event` field on `events.sock` (see `docs/reports.md`).
 - A Claude Code `RunEnd` also raises attention when the turn ended on a call that auto mode blocked and Claude Code now asks "Run anyway?". The installed hooks do not report that prompt, so the hook reads the end of the transcript.
 - `ToolStart` for a question tool (`AskUserQuestion`, `ExitPlanMode`, `request_user_input`) raises attention.
 - A Claude Code `ToolFailed` with `is_interrupt` also ends the run.
+- Claude Code fires no hook for most interrupts. The transcript scan reads its interrupt mark and ends the run.
 - `ChildSpawn` and `ChildStop` rescan transcripts. `ChildActivity` counts as `RunStart`.
 
 Hooks installed by older releases pass native names such as `PreToolUse` or

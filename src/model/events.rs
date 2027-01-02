@@ -2,6 +2,7 @@
 
 use crate::model::agents::AgentKey;
 use crate::model::tasks::{EndReason, ProcessOrigin, Role, ServiceState, TaskId, TaskKind};
+use crate::model::views::{Link, View};
 use crate::process::{Process, ProcessKey};
 
 #[derive(Debug, Clone)]
@@ -27,6 +28,13 @@ pub enum EventKind {
         serial: u64,
         cwd: Option<std::path::PathBuf>,
     },
+    ViewDetect(View),
+    ViewLinked {
+        terminal: ProcessKey,
+        link: Link,
+        evidence: &'static str,
+    },
+    ViewFocused(ProcessKey),
     ProcessDeath(ProcessKey),
     ReportedEnd {
         serial: u64,
@@ -60,6 +68,19 @@ pub enum EventKind {
     Named {
         key: AgentKey,
         name: String,
+    },
+    AgentHidden {
+        key: AgentKey,
+        hidden: bool,
+    },
+    AttachId {
+        key: AgentKey,
+        id: Option<String>,
+    },
+    Descends {
+        session: String,
+        parent: String,
+        kind: ParentKind,
     },
     StatusClaims(StatusClaims),
     Activity {
@@ -209,6 +230,24 @@ impl ChildKind {
         match text {
             "workflow" => Self::Workflow,
             _ => Self::Plain,
+        }
+    }
+}
+
+/// Parent kind: how a session came from its parent: run inside it, continued from it, or forked from it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ParentKind {
+    Nested,
+    Continues,
+    Forked,
+}
+
+impl ParentKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Nested => "nested",
+            Self::Continues => "continues",
+            Self::Forked => "forked",
         }
     }
 }

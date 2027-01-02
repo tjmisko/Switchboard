@@ -10,7 +10,7 @@ use crate::{
         palette::{Palette, Style},
     },
     model::status::{Status, Tone},
-    present::{self, Cell, Feed, Projects},
+    present::{self, Cell, Feed, Projects, Shape as Kind},
 };
 use std::{
     cell::Cell as StepCell, io, net::SocketAddr, path::PathBuf, rc::Rc, sync::mpsc,
@@ -88,6 +88,11 @@ const BAR_BORDER: f64 = 1.5;
 const BAR_RADIUS: f64 = 6.;
 pub const BAR_FONT: f64 = 12.;
 const DIM: f64 = 0.4;
+// The tray: circles for sessions with no window, set apart at the end of the row.
+const TRAY_GAP: f64 = 8.;
+const TRAY_DOT: f64 = 12.;
+const TRAY_DOT_SMALL: f64 = 9.;
+const LISTING: f64 = 0.3;
 
 // The Linux strip, after the Waybar style; sizes are in points.
 pub const STRIP_HEIGHT: f64 = 30.;
@@ -116,6 +121,8 @@ const STRIP_DOT_REST: f64 = 0.7;
 const STRIP_DOT_DIM: f64 = 0.3;
 const STRIP_DOT_GLOW: f64 = 6.;
 const STRIP_DOT_GLOW_SPREAD: f64 = 1.;
+// Beside dots a tray circle is smaller, so the two differ.
+const STRIP_TRAY_DOT_SMALL: f64 = 7.;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -159,6 +166,8 @@ pub struct Session {
     pub card: Card,
     // Characters of the label that name the project, drawn bold.
     pub project: usize,
+    pub kind: Kind,
+    pub clickable: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -177,6 +186,7 @@ pub fn model(cells: &[Cell], up: bool) -> Model {
     }
     let labels: Vec<String> = cells
         .iter()
+        .filter(|cell| cell.shape != Kind::Circle)
         .take(MAX_SEGMENTS)
         .map(|cell| cell.label.clone())
         .collect();
@@ -195,9 +205,54 @@ pub fn model(cells: &[Cell], up: bool) -> Model {
             tooltip: cell.tooltip.clone(),
             card: Card::of(cell, Missing::Drop),
             project: cell.project.chars().count(),
+            kind: cell.shape,
+            clickable: cell.clickable,
         })
         .collect();
     Model { up, sessions }
+}
+
+// The sessions with a segment of their own. Many chips never push a circle off the bar.
+fn drawn(model: &Model) -> Vec<&Session> {
+    let (circles, chips): (Vec<_>, Vec<_>) = model
+        .sessions
+        .iter()
+        .partition(|session| session.kind == Kind::Circle);
+    chips
+        .into_iter()
+        .take(MAX_SEGMENTS)
+        .chain(circles.into_iter().take(MAX_SEGMENTS))
+        .collect()
+}
+
+fn labels_of(sessions: &[&Session]) -> Vec<String> {
+    sessions
+        .iter()
+        .filter(|session| session.kind != Kind::Circle)
+        .map(|session| session.label.clone())
+        .collect()
+}
+
+// Points the tray takes: its circles, each `side` wide with `gap`, and the space before it.
+fn tray_width(sessions: &[&Session], side: f64, gap: f64) -> f64 {
+    let circles = sessions.iter().filter(|s| s.kind == Kind::Circle).count();
+    match circles {
+        0 => 0.,
+        n => n as f64 * (side + gap) + TRAY_GAP,
+    }
+}
+
+// Moves the tray away from the chips before it; gives the row's new width.
+fn part_tray(segments: &mut [Segment], first: Option<usize>, row: f64) -> f64 {
+    match first {
+        Some(first) if first > 0 => {
+            for segment in &mut segments[first..] {
+                segment.x += TRAY_GAP;
+            }
+            row + TRAY_GAP
+        }
+        _ => row,
+    }
 }
 
 // Points for bar labels: `SWITCHBOARD_BOARD_WIDTH` when set, else `width`.
@@ -472,6 +527,17 @@ impl Frame {
         self.image.width as f64 / self.scale
     }
 
+    // What a click at `x` does; none off the sessions, and on one that cannot be opened.
+    pub fn click(&self, x: f64) -> Option<Action> {
+        let selector = self.targets.get(hit(&self.segments, x)?)?;
+        let inert = self
+            .model
+            .sessions
+            .iter()
+            .any(|session| &session.selector == selector && !session.clickable);
+        (!inert).then(|| Action::Focus(selector.clone()))
+    }
+
     pub fn height_points(&self) -> f64 {
         self.image.height as f64 / self.scale
     }
@@ -507,7 +573,13 @@ fn render_within(
         style: Style,
         opacity: f64,
         project: usize,
+        kind: Kind,
     }
+    let sessions = drawn(model);
+    let side = match mode {
+        Mode::Dots => TRAY_DOT_SMALL,
+        Mode::Bars | Mode::Labels => TRAY_DOT,
+    };
     let placeholder = (!model.up)
         .then_some("Switchboard down")
         .or(model.sessions.is_empty().then_some("no sessions"));
@@ -517,30 +589,28 @@ fn render_within(
             style: palette.style(Status::Unknown, false),
             opacity: DIM,
             project: 0,
+            kind: Kind::Chip,
         }],
-        None => model
-            .sessions
+        None => sessions
             .iter()
-            .take(MAX_SEGMENTS)
             .map(|s| Cell {
                 text: s.short.clone(),
                 style: palette.style(s.status, s.focused),
-                opacity: if s.dim { DIM } else { 1. },
+                opacity: match s.kind {
+                    Kind::Listing => LISTING,
+                    _ if s.dim => DIM,
+                    Kind::Chip | Kind::Circle => 1.,
+                },
                 project: s.project,
+                kind: s.kind,
             })
             .collect(),
     };
     // Bars are cut by their measured width, so each ends where the font says it fits.
     if mode != Mode::Dots && placeholder.is_none() {
-        let labels: Vec<String> = model
-            .sessions
-            .iter()
-            .take(MAX_SEGMENTS)
-            .map(|s| s.label.clone())
-            .collect();
         let fitted = fit_measured(
-            &labels,
-            width - 2. * (ITEM_PAD + ITEM_MARGIN),
+            &labels_of(&sessions),
+            width - 2. * (ITEM_PAD + ITEM_MARGIN) - tray_width(&sessions, side, GAP),
             2. * BAR_PAD + GAP,
             measure,
         );
@@ -551,18 +621,23 @@ fn render_within(
     let widths: Vec<f64> = cells
         .iter()
         .map(|cell| match mode {
+            _ if cell.kind == Kind::Circle => side,
             Mode::Dots => DOT,
             Mode::Bars | Mode::Labels => measure(&cell.text) + 2. * BAR_PAD,
         })
         .collect();
-    let (segments, total) = layout(&widths, GAP);
+    let (mut segments, total) = layout(&widths, GAP);
+    let tray = cells.iter().position(|cell| cell.kind == Kind::Circle);
+    let total = part_tray(&mut segments, tray, total);
     let mut image = Image::new(
         (total * scale).ceil() as usize,
         (HEIGHT * scale).round() as usize,
     );
     let mut labels = Vec::new();
     for (cell, segment) in cells.iter().zip(&segments) {
+        let circle = cell.kind == Kind::Circle;
         let (side, border, radius) = match mode {
+            _ if circle => (side, DOT_BORDER, side / 2.),
             Mode::Dots => (DOT, DOT_BORDER, DOT / 2.),
             Mode::Bars | Mode::Labels => (HEIGHT, BAR_BORDER, BAR_RADIUS),
         };
@@ -576,7 +651,7 @@ fn render_within(
             style: cell.style,
             opacity: cell.opacity,
         });
-        if mode != Mode::Dots {
+        if mode != Mode::Dots && !circle {
             let [r, g, b] = palette.text;
             labels.push(Label {
                 x: segment.x + BAR_PAD,
@@ -590,12 +665,7 @@ fn render_within(
         Some(_) => (Vec::new(), Vec::new()),
         None => (
             segments,
-            model
-                .sessions
-                .iter()
-                .take(MAX_SEGMENTS)
-                .map(|s| s.selector.clone())
-                .collect(),
+            sessions.iter().map(|s| s.selector.clone()).collect(),
         ),
     };
     Frame {
@@ -675,7 +745,13 @@ pub fn render_strip(
         dim: bool,
         remote: bool,
         project: usize,
+        kind: Kind,
     }
+    let sessions = drawn(model);
+    let side = match mode {
+        Mode::Dots => STRIP_TRAY_DOT_SMALL,
+        Mode::Bars | Mode::Labels => STRIP_DOT,
+    };
     let placeholder = (!model.up).then_some("Switchboard down");
     let mut cells: Vec<Cell> = match placeholder {
         Some(text) => vec![Cell {
@@ -685,11 +761,10 @@ pub fn render_strip(
             dim: true,
             remote: false,
             project: 0,
+            kind: Kind::Chip,
         }],
-        None => model
-            .sessions
+        None => sessions
             .iter()
-            .take(MAX_SEGMENTS)
             .map(|s| Cell {
                 text: s.short.clone(),
                 status: s.status,
@@ -697,6 +772,7 @@ pub fn render_strip(
                 dim: s.dim,
                 remote: s.remote,
                 project: s.project,
+                kind: s.kind,
             })
             .collect(),
     };
@@ -705,14 +781,9 @@ pub fn render_strip(
         _ => 0.,
     };
     if mode != Mode::Dots && placeholder.is_none() {
-        let labels: Vec<String> = model
-            .sessions
-            .iter()
-            .take(MAX_SEGMENTS)
-            .map(|s| s.label.clone())
-            .collect();
         let overhead = 2. * (STRIP_BAR_PAD + STRIP_BAR_EDGE + STRIP_BAR_MARGIN) + dot;
-        let fitted = fit_measured(&labels, label_budget(strip.width), overhead, measure);
+        let width = label_budget(strip.width) - tray_width(&sessions, side, 2. * STRIP_DOT_MARGIN);
+        let fitted = fit_measured(&labels_of(&sessions), width, overhead, measure);
         for (cell, text) in cells.iter_mut().zip(fitted) {
             cell.text = text;
         }
@@ -722,12 +793,15 @@ pub fn render_strip(
     let widths: Vec<f64> = cells
         .iter()
         .map(|cell| match mode {
+            _ if cell.kind == Kind::Circle => side + 2. * STRIP_DOT_MARGIN,
             Mode::Dots => STRIP_DOT + 2. * STRIP_DOT_MARGIN,
             Mode::Bars => bar_box(&cell.text) + 2. * STRIP_BAR_MARGIN,
             Mode::Labels => bar_box(&cell.text) + dot + 2. * STRIP_BAR_MARGIN,
         })
         .collect();
     let (mut segments, row) = layout(&widths, 0.);
+    let tray = cells.iter().position(|cell| cell.kind == Kind::Circle);
+    let row = part_tray(&mut segments, tray, row);
     let offset = center_offset(strip.width, row, scale);
     for segment in &mut segments {
         segment.x += offset;
@@ -751,16 +825,25 @@ pub fn render_strip(
     for (cell, segment) in cells.iter().zip(&segments) {
         let shades = palette.shades(cell.status);
         let focus = cell.focused && !cell.dim;
-        match mode {
+        let (shape, side) = match cell.kind {
+            Kind::Circle => (Mode::Dots, side),
+            Kind::Chip | Kind::Listing => (mode, STRIP_DOT),
+        };
+        let fade = match cell.kind {
+            Kind::Listing => LISTING,
+            Kind::Chip | Kind::Circle => 1.,
+        };
+        match shape {
             Mode::Dots => {
+                let rest = any_focused && !cell.focused && cell.kind == Kind::Chip;
                 let opacity = if cell.dim {
                     STRIP_DOT_DIM
-                } else if any_focused && !cell.focused {
+                } else if rest {
                     STRIP_DOT_REST
                 } else {
-                    1.
+                    fade
                 };
-                let side = STRIP_DOT * scale;
+                let side = side * scale;
                 let rect = [
                     (segment.x + STRIP_DOT_MARGIN) * scale,
                     (image.height as f64 - side) / 2.,
@@ -790,7 +873,7 @@ pub fn render_strip(
                 });
             }
             Mode::Labels => {
-                let opacity = if cell.dim { STRIP_BAR_DIM } else { 1. };
+                let opacity = if cell.dim { STRIP_BAR_DIM } else { fade };
                 let bar = bar_height(strip.font);
                 if focus {
                     let rect = [
@@ -835,7 +918,7 @@ pub fn render_strip(
                 });
             }
             Mode::Bars => {
-                let opacity = if cell.dim { STRIP_BAR_DIM } else { 1. };
+                let opacity = if cell.dim { STRIP_BAR_DIM } else { fade };
                 let bar = bar_height(strip.font);
                 let rect = [
                     (segment.x + STRIP_BAR_MARGIN) * scale,
@@ -905,12 +988,7 @@ pub fn render_strip(
         Some(_) => (Vec::new(), Vec::new()),
         None => (
             segments,
-            model
-                .sessions
-                .iter()
-                .take(MAX_SEGMENTS)
-                .map(|s| s.selector.clone())
-                .collect(),
+            sessions.iter().map(|s| s.selector.clone()).collect(),
         ),
     };
     Frame {
@@ -992,8 +1070,11 @@ pub fn menu_in(
         .iter()
         .map(|s| {
             Entry::Item(Item {
-                title: format!("{}  ·  {}", s.label, s.status.name()),
-                action: Some(Action::Focus(s.selector.clone())),
+                title: match s.kind {
+                    Kind::Chip | Kind::Circle => format!("{}  ·  {}", s.label, s.status.name()),
+                    Kind::Listing => s.label.clone(),
+                },
+                action: s.clickable.then(|| Action::Focus(s.selector.clone())),
                 checked: s.focused,
                 dot: Some(palette.style(s.status, s.focused)),
             })
@@ -1178,6 +1259,8 @@ pub struct Board {
     stamp: Option<crate::sys::FileStamp>,
     latest: Feed,
     shown: Option<Shown>,
+    // When the sessions change shape with no new feed.
+    due: Option<i64>,
     step: Rc<StepCell<usize>>,
 }
 
@@ -1197,6 +1280,7 @@ impl Board {
             stamp: None,
             latest: Feed::default(),
             shown: None,
+            due: None,
             step: Rc::default(),
         }
     }
@@ -1241,11 +1325,12 @@ impl Board {
                 .map(|row| row.selector.clone()),
             self.step.get(),
         );
-        if self.shown.as_ref() == Some(&key) {
+        let now = chrono::Utc::now().timestamp_millis();
+        if self.shown.as_ref() == Some(&key) && self.due.is_none_or(|due| now < due) {
             return None;
         }
         self.shown = Some(key);
-        let now = chrono::Utc::now().timestamp_millis();
+        self.due = present::next_change(&self.latest, now);
         let cells = present::cells(&self.latest, &Projects::load(), now);
         let model = model(&cells, owner.is_some());
         let (drawn, share) = match FIT_WIDTHS.get(self.step.get()) {
@@ -1319,6 +1404,8 @@ mod tests {
             tooltip: format!("{label}\n{status}"),
             card: Card::default(),
             project: 0,
+            kind: Kind::Chip,
+            clickable: true,
         }
     }
 
@@ -2706,6 +2793,153 @@ mod tests {
     fn should_draw_working_and_muted_bars_pixel_for_pixel_when_bars_have_10_point_padding() {
         let frames = unchanged_tones();
         assert_eq!(fingerprint(&frames), FINGERPRINT_BAR_PAD_10);
+    }
+
+    fn circle(label: &str, status: &str, clickable: bool) -> Session {
+        Session {
+            kind: Kind::Circle,
+            clickable,
+            ..session(label, status, false)
+        }
+    }
+
+    fn listing() -> Session {
+        Session {
+            kind: Kind::Listing,
+            ..session("session list", "unknown", false)
+        }
+    }
+
+    fn middle(segment: Segment) -> f64 {
+        segment.x + segment.width / 2.
+    }
+
+    #[test]
+    fn should_draw_the_tray_apart_in_status_colors_when_sessions_have_no_window() {
+        let model = up(vec![
+            session("aa", "working", false),
+            circle("bb", "permission", true),
+            circle("cc", "idle", true),
+        ]);
+        for mode in [Mode::Bars, Mode::Labels, Mode::Dots] {
+            let strip = on_strip(&model, mode);
+            let [chip, first, second] = strip.segments[..] else {
+                panic!("{mode:?}: {:?}", strip.segments);
+            };
+            assert_eq!(first.x - (chip.x + chip.width), TRAY_GAP, "{mode:?}");
+            assert_eq!(second.x, first.x + first.width, "{mode:?}");
+            let center = |segment| at(&strip, middle(segment), 15.);
+            assert_eq!(center(first), opaque(Palette::DEFAULT.attention.border));
+            assert_eq!(center(second), opaque(Palette::DEFAULT.idle.border));
+            assert_eq!(strip.labels.len(), usize::from(mode != Mode::Dots));
+
+            let menu_bar = render(&model, mode, 2., &chars);
+            let [chip, first, _] = menu_bar.segments[..] else {
+                panic!("{mode:?}: {:?}", menu_bar.segments);
+            };
+            assert_eq!(first.x - (chip.x + chip.width), GAP + TRAY_GAP);
+            let pixel = menu_bar.image.pixel((middle(first) * 2.) as usize, 22);
+            assert_eq!(pixel, opaque(Palette::DEFAULT.attention.fill));
+        }
+    }
+
+    #[test]
+    fn should_keep_every_circle_when_there_are_more_chips_than_segments() {
+        let mut sessions: Vec<_> = (0..MAX_SEGMENTS + 3)
+            .map(|n| session(&format!("session number {n}"), "working", false))
+            .collect();
+        sessions.push(circle("waiting", "permission", true));
+        let model = up(sessions);
+        let bars = render_strip(
+            &Palette::DEFAULT,
+            &model,
+            Mode::Bars,
+            2.,
+            strip(1_000.),
+            &|text| chars(text) * 2.,
+        );
+        assert_eq!(bars.targets.len(), MAX_SEGMENTS + 1);
+        assert_eq!(bars.targets.last().unwrap(), "sel-waiting");
+        let last = bars.segments[MAX_SEGMENTS];
+        assert!(last.x + last.width <= 1000., "{last:?}");
+        let menu_bar = render(&model, Mode::Dots, 2., &chars);
+        assert_eq!(menu_bar.targets.last().unwrap(), "sel-waiting");
+    }
+
+    #[test]
+    fn should_act_only_on_a_circle_that_can_be_attached_when_clicked() {
+        let model = up(vec![
+            listing(),
+            circle("open", "idle", true),
+            circle("shut", "idle", false),
+        ]);
+        for frame in [
+            on_strip(&model, Mode::Bars),
+            render(&model, Mode::Dots, 2., &chars),
+        ] {
+            let click = |index: usize| frame.click(middle(frame.segments[index]));
+            assert_eq!(click(0), Some(Action::Focus("sel-session list".into())));
+            assert_eq!(click(1), Some(Action::Focus("sel-open".into())));
+            assert_eq!(click(2), None);
+            assert_eq!(frame.click(-1.), None);
+        }
+        let menu = menu(&model, Mode::Bars, None, false);
+        let Entry::Item(shut) = &menu[2] else {
+            panic!("{menu:?}")
+        };
+        assert_eq!(
+            (shut.title.as_str(), &shut.action),
+            ("shut  \u{b7}  idle", &None)
+        );
+        let Entry::Item(list) = &menu[0] else {
+            panic!("{menu:?}")
+        };
+        assert_eq!(list.title, "session list");
+    }
+
+    #[test]
+    fn should_nearly_hide_the_chip_when_a_terminal_shows_a_list_of_sessions() {
+        let model = up(vec![listing()]);
+        let bars = on_strip(&model, Mode::Bars);
+        assert_eq!(bars.labels[0].text, "session list");
+        assert_eq!(bars.labels[0].color[3], (LISTING * 255.).round() as u8);
+        let dots = on_strip(&model, Mode::Dots);
+        let muted = Palette::DEFAULT.muted.border;
+        assert_eq!(
+            at(&dots, middle(dots.segments[0]), 15.),
+            over(muted, LISTING)
+        );
+        let menu_bar = render(&model, Mode::Dots, 2., &chars);
+        let alpha = menu_bar.image.pixel(15, 22)[3];
+        assert_eq!(alpha, (LISTING * 255.).round() as u8);
+    }
+
+    #[test]
+    fn should_drop_the_session_when_the_delay_passes_with_no_new_feed() {
+        let dir =
+            scratch_helper::scratch(format!("switchboard-board-settles-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("live.json");
+        let key = process::key_for_pid(std::process::id() as i32).unwrap();
+        let write = |since: i64| {
+            let view = json!({"version": 1, "publisher_pid": key.pid, "publisher_started": key.starttime,
+                "publisher_boot": format!("{:032x}", key.boot), "targets": [
+                {"boot":"01","pid":42,"starttime":100,"title":"a","project":"p","agent":"claude",
+                 "cwd":"","status":3,"windowless_since":since}]});
+            std::fs::write(&path, view.to_string()).unwrap();
+        };
+        write(chrono::Utc::now().timestamp_millis());
+        let mut board = Board::new(path, None, false, Box::new(chars));
+        let first = board.poll(Mode::Dots).expect("first frame");
+        assert_eq!(first.model.sessions[0].kind, Kind::Chip);
+        assert!(board.poll(Mode::Dots).is_none());
+        board.due = Some(0);
+        assert!(board.poll(Mode::Dots).is_some(), "due");
+        let wait = present::WINDOWLESS_DELAY_MS as u64 + 50;
+        std::thread::sleep(std::time::Duration::from_millis(wait));
+        let settled = board.poll(Mode::Dots).expect("a settled frame");
+        assert!(settled.model.sessions.is_empty());
+        assert!(board.poll(Mode::Dots).is_none());
     }
 
     #[test]

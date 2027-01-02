@@ -3,12 +3,16 @@
 pub mod backfill;
 pub mod blocked;
 pub mod idle;
+pub mod links;
 pub mod paths;
 #[cfg(feature = "history")]
 pub mod rebuild;
 pub mod scan;
+pub mod sessions;
+pub mod tags;
 pub mod tasks;
 pub mod transcript;
+pub mod watch;
 pub mod workflows;
 
 use crate::limit::hit_limit;

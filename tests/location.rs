@@ -69,6 +69,7 @@ fn view(targets: Vec<Target>) -> LiveView {
         generated_at: 0,
         targets,
         omitted: 0,
+        ..Default::default()
     }
 }
 
@@ -81,7 +82,7 @@ fn should_mark_a_session_navigable_when_it_has_a_location() {
 #[test]
 fn should_derive_a_tty_location_when_the_process_has_a_tty() {
     let board = board_with(&[process(1, 7), process(2, 0)]);
-    let locations: Vec<_> = board.agents().map(|a| a.location).collect();
+    let locations: Vec<_> = board.agents().map(|a| board.location(a.key())).collect();
     assert_eq!(locations, [Some(Location::Tty(7)), None]);
 }
 
@@ -148,8 +149,8 @@ fn should_write_tty_0_and_navigable_false_to_live_json_when_a_session_has_no_loc
 fn should_refuse_a_focus_when_the_process_no_longer_holds_the_tty_it_was_routed_by() {
     let key = key_for_pid(std::process::id() as i32).unwrap();
     let held = switchboard::sys::stat(key.pid).unwrap().unwrap().tty;
-    assert!(holds_location(key.into(), Location::Tty(held)));
-    assert!(!holds_location(key.into(), Location::Tty(held + 1)));
+    assert!(holds_location(key, Location::Tty(held)));
+    assert!(!holds_location(key, Location::Tty(held + 1)));
 }
 
 #[test]
@@ -160,5 +161,5 @@ fn should_refuse_a_focus_when_the_process_lifetime_differs() {
         starttime: key.starttime + 1,
         ..key
     };
-    assert!(!holds_location(reused.into(), Location::Tty(held)));
+    assert!(!holds_location(reused, Location::Tty(held)));
 }

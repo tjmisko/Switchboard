@@ -309,6 +309,10 @@ pub fn hostname() -> String {
     c_string(&buf)
 }
 
+pub fn stdin_path(_pid: i32) -> Option<PathBuf> {
+    None
+}
+
 pub fn tty_path(tty: i32) -> Option<PathBuf> {
     if tty == 0 {
         return None;

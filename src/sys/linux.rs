@@ -129,6 +129,10 @@ pub fn hostname() -> String {
         .unwrap_or_default()
 }
 
+pub fn stdin_path(pid: i32) -> Option<PathBuf> {
+    std::fs::read_link(format!("/proc/{pid}/fd/0")).ok()
+}
+
 pub fn tty_path(tty_nr: i32) -> Option<PathBuf> {
     let major = (tty_nr >> 8) & 0xfff;
     let minor = (tty_nr & 0xff) | ((tty_nr >> 12) & 0xfff00);

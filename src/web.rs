@@ -183,6 +183,7 @@ async fn connection(
             .send(Query {
                 window: window.clone(),
                 reply,
+                views: None,
                 #[cfg(feature = "attention")]
                 operator: Some(operator),
             })

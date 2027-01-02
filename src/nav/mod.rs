@@ -6,6 +6,7 @@ use crate::{
     model::live::{LiveView, Target},
     model::location::Location,
     model::status::{Status, Tone},
+    process::ProcessKey,
     remote::{Link, Msg},
     route::{Route, join},
     terminal::{PaneHandle, Terminal},
@@ -22,6 +23,7 @@ pub mod commands;
 pub mod focus;
 mod sample;
 mod state;
+pub mod windowless;
 
 pub use sample::{PaneSample, PaneTitle};
 pub use state::{Done, Nav};
@@ -146,7 +148,7 @@ pub fn route_for_command(
     ))
 }
 
-async fn refresh(wm: Option<impl Desktop>) -> io::Result<Map> {
+pub async fn refresh(wm: Option<impl Desktop>) -> io::Result<Map> {
     let sampled = Instant::now();
     let windows = match wm {
         Some(wm) => wm.windows().await?,
@@ -286,7 +288,7 @@ pub fn choose_any(
             .find(|r| r.key == key)
             .map(|r| RowId::Remote(r.key.clone()));
     }
-    let rows: Vec<(RowId, Status)> = federation::merge(&view.targets, remote)
+    let rows: Vec<(RowId, Status)> = federation::merge(view, remote)
         .into_iter()
         .filter_map(|m| match m {
             federation::Merged::Local(_, t) if !t.navigable() => None,
@@ -353,14 +355,7 @@ pub fn choose(view: &LiveView, selected: Option<AgentKey>, command: &str) -> Opt
                 .and_then(|id| {
                     rows.iter().find(|t| {
                         let named = match t.key {
-                            AgentKey::Process(key) => {
-                                id == format!("{}:{}", key.pid, key.starttime)
-                                    || id
-                                        == format!(
-                                            "boot:{:032x}:pid:{}:start:{}",
-                                            key.boot, key.pid, key.starttime
-                                        )
-                            }
+                            AgentKey::Process(key) => windowless::named(key, id),
                             AgentKey::Reported { serial } => {
                                 id == format!("{}:{serial}", t.harness.name())
                             }
@@ -374,10 +369,7 @@ pub fn choose(view: &LiveView, selected: Option<AgentKey>, command: &str) -> Opt
     Some(rows[index].key)
 }
 
-pub fn holds_location(key: AgentKey, location: Location) -> bool {
-    let Some(key) = key.process() else {
-        return false;
-    };
+pub fn holds_location(key: ProcessKey, location: Location) -> bool {
     let Ok(Some(stat)) = crate::sys::stat(key.pid) else {
         return false;
     };
@@ -387,14 +379,13 @@ pub fn holds_location(key: AgentKey, location: Location) -> bool {
 }
 
 async fn focus(
-    key: AgentKey,
-    location: Location,
+    (terminal, location): (ProcessKey, Location),
     route: &Route,
     received: Instant,
     raise: bool,
     desktop: (Wm, FocusStrategy),
 ) -> io::Result<u128> {
-    if !holds_location(key, location) {
+    if !holds_location(terminal, location) {
         return Err(io::Error::other("process lifetime ended"));
     }
     dispatch(desktop, route, received, raise).await
@@ -697,6 +688,7 @@ pub async fn serve(
         desktop_tx,
     ));
     spawn_desktop_setup(&desktop);
+    let focus_events = events.clone();
     #[cfg(all(feature = "attention", target_os = "linux"))]
     tokio::spawn(crate::window_context::run(
         views.clone(),
@@ -715,7 +707,16 @@ pub async fn serve(
     let (done_tx, mut done_rx) = mpsc::unbounded_channel::<Done>();
     let (verified_tx, mut verified_rx) = mpsc::unbounded_channel::<(Instant, bool)>();
     let mut nav = Nav::new(focused, maps_tx, desktop, link, (done_tx, verified_tx));
+    let mut told = None;
     loop {
+        nav.on_views(&views.borrow_and_update());
+        let terminal = nav.focused_terminal(&views.borrow());
+        if terminal != told
+            && let Some(terminal) = terminal
+            && tell_focused(&focus_events, terminal)
+        {
+            told = Some(terminal);
+        }
         let target = nav.focus_target();
         focus_edge.send_if_modified(|old| {
             let changed = *old != target;
@@ -725,6 +726,7 @@ pub async fn serve(
         let confirm_by = nav.deadline().unwrap_or_else(Instant::now);
         tokio::select! {
             _ = tokio::time::sleep_until(confirm_by.into()), if nav.deadline().is_some() => nav.on_deadline(),
+            Ok(()) = views.changed() => {}
             Ok(()) = maps_rx.changed() => {
                 let map = maps_rx.borrow_and_update().clone();
                 nav.on_map(map, &views.borrow());
@@ -735,7 +737,7 @@ pub async fn serve(
                 nav.on_active_window(map, address, &views.borrow());
             },
             Some(req) = rx.recv() => {
-                let view = views.borrow_and_update().clone();
+                let view = views.borrow().clone();
                 match commands::parse(&req.text) {
                     Ok(command) => nav.on_command(command, req.reply, req.received, &view),
                     Err(e) => {
@@ -750,6 +752,17 @@ pub async fn serve(
             }
         }
     }
+}
+
+fn tell_focused(
+    events: &mpsc::WeakSender<crate::model::events::Event>,
+    terminal: ProcessKey,
+) -> bool {
+    let event =
+        crate::model::events::Event::now(crate::model::events::EventKind::ViewFocused(terminal));
+    events
+        .upgrade()
+        .is_some_and(|events| events.try_send(event).is_ok())
 }
 
 async fn watch_routes(

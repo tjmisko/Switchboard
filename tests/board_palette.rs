@@ -2,6 +2,7 @@ use switchboard::{
     bar::palette::Palette,
     board::{self, Entry, Mode, Model, Session},
     model::status::Status,
+    present::Shape,
 };
 
 fn chars(text: &str) -> f64 {
@@ -22,6 +23,8 @@ fn model() -> Model {
             tooltip: "a\nworking".into(),
             card: Default::default(),
             project: 0,
+            kind: Shape::Chip,
+            clickable: true,
         }],
     }
 }

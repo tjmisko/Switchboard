@@ -271,9 +271,7 @@ enum Click {
 // What a button press at `x`, in surface units, does.
 fn press(frame: &Frame, x: f64, zoom: f64, button: u32) -> Option<Click> {
     match button {
-        BUTTON_LEFT => Some(Click::Act(Action::Focus(
-            frame.targets.get(hit(&frame.segments, x / zoom)?)?.clone(),
-        ))),
+        BUTTON_LEFT => frame.click(x / zoom).map(Click::Act),
         BUTTON_RIGHT => Some(Click::Menu),
         _ => None,
     }
@@ -341,12 +339,18 @@ fn after_close(chosen: &[String], output_present: bool) -> AfterClose {
 fn recolor(entries: &[Entry], model: &Model, palette: &Palette) -> Vec<Entry> {
     entries
         .iter()
-        .map(|entry| match entry {
+        .enumerate()
+        .map(|(index, entry)| match entry {
             Entry::Item(item @ Item { dot: Some(_), .. }) => {
-                let Some(Action::Focus(selector)) = &item.action else {
-                    return entry.clone();
+                let session = match &item.action {
+                    Some(Action::Focus(selector)) => {
+                        model.sessions.iter().find(|s| &s.selector == selector)
+                    }
+                    // A session that cannot be opened; the menu starts with the sessions in order.
+                    None => model.sessions.get(index),
+                    Some(_) => None,
                 };
-                let Some(session) = model.sessions.iter().find(|s| &s.selector == selector) else {
+                let Some(session) = session else {
                     return entry.clone();
                 };
                 Entry::Item(Item {
@@ -1766,6 +1770,7 @@ mod tests {
     use super::*;
     use crate::board::{HEIGHT, Mode, Model, Session, menu_in, render};
     use crate::model::status::Status;
+    use crate::present::Shape;
 
     fn frame(mode: Mode, labels: &[&str]) -> Frame {
         let sessions = labels
@@ -1781,6 +1786,8 @@ mod tests {
                 tooltip: String::new(),
                 card: Card::default(),
                 project: 0,
+                kind: Shape::Chip,
+                clickable: true,
             })
             .collect();
         render(&Model { up: true, sessions }, mode, 2., &|text| {
@@ -2214,6 +2221,8 @@ mod tests {
             tooltip: format!("{label}\n{}", status.name()),
             card: Card::default(),
             project: 0,
+            kind: Shape::Chip,
+            clickable: true,
         }
     }
 
@@ -2261,6 +2270,28 @@ mod tests {
             ],
         };
         let dir = shots_dir();
+        let windowless = |label: &str, status: Status, kind: Shape| Session {
+            kind,
+            ..shot_session(label, status, false, false)
+        };
+        let mut tray = model.clone();
+        tray.sessions.insert(
+            1,
+            windowless("session list", Status::Unknown, Shape::Listing),
+        );
+        tray.sessions.extend([
+            windowless("a", Status::Permission, Shape::Circle),
+            windowless("b", Status::Working, Shape::Circle),
+            windowless("c", Status::Idle, Shape::Circle),
+        ]);
+        for (name, mode) in [
+            ("tray-bars", Mode::Bars),
+            ("tray-labels", Mode::Labels),
+            ("tray-dots", Mode::Dots),
+        ] {
+            let shown = shot_strip(&tray, mode, 2., 1600, BAR_FONT, &font);
+            std::fs::write(dir.join(format!("{name}.png")), png(&shown.image)).unwrap();
+        }
         for mode in [Mode::Bars, Mode::Dots] {
             for zoom in [1., 1.5] {
                 let shown = shot_strip(&model, mode, zoom, 800, BAR_FONT, &font);
@@ -2577,6 +2608,8 @@ mod tests {
     fn sample_cell() -> crate::present::Cell {
         crate::present::Cell {
             selector: "sel".into(),
+            shape: Shape::Chip,
+            clickable: true,
             label: "switchboard Pre Push Email Check History".into(),
             project: "switchboard".into(),
             full: "switchboard".into(),

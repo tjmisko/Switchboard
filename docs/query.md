@@ -65,7 +65,7 @@ Without `--json` the output is a plain-text summary. With it:
 ```json
 {"v":2,"found":true,"session":"6f1c...",
  "harness":"claude","provider":"anthropic","model":"claude-opus-4-5",
- "parent":{"session":"a0b1...","kind":"resume"},"cwd":"/home/me/switchboard",
+ "parent":{"session":"a0b1...","kind":"continues"},"cwd":"/home/me/switchboard",
  "sessions":[{"session":"6f1c...","first_start":1730900000000,"last_end":1730903600000}],
  "process":{"pid":1234,"starttime":5678,"boot":"<hex>","harness":"claude",
             "project":"switchboard","title":"...","observed_at":1730900000000,"ended_at":null,
@@ -86,7 +86,9 @@ Without `--json` the output is a plain-text summary. With it:
 
 `process` is null when no process is known for the session. `harness`, `provider`,
 `model` and `parent` come from the session record and are null when unknown;
-`parent` is `{session, kind}`. `process.parent` is null when the parent process is
+`parent` is `{session, kind}`, where `kind` is `nested` (run inside the parent),
+`continues` (the parent moved to this session, as when Claude Code parks one) or
+`forked`. `process.parent` is null when the parent process is
 unknown. `sessions` comes from the process's bindings, with a null `last_end` for a
 session still bound; a process with no bindings falls back to its runs. `usage`
 models are grouped by model and provider, and a message is priced with its own

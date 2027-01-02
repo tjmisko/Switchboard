@@ -17,7 +17,8 @@ Top level:
 | `omitted` | Sessions left out because the list is capped at 256. |
 | `capabilities` | `{"terminals": [...], "wm": "hyprland", "fallback": "window"}`. `wm` is `hyprland`, `i3`, `x11`, `kwin`, `gnome` or `macos` (the Accessibility backend), or `none` when no window manager is detected. `fallback` is how a terminal with no pane API is brought forward: `window` on Linux, `app` on macOS. |
 | `publisher_pid`, `publisher_started`, `publisher_boot` | Identity of the daemon that wrote the file. |
-| `targets` | Sessions, in navigation order. |
+| `targets` | Sessions, in navigation order. A session that continues another, such as a parked Claude Code session, takes its place in the order. |
+| `listings` | Terminals that show a list of sessions and none of them, such as Claude Code's agent list. Each is `{pid, starttime, boot, selector, tty, workspace, since}`. Pass `selector` to `switchboard focus` to raise the terminal. |
 
 Each target:
 
@@ -34,9 +35,27 @@ Each target:
 | `status_since`, `observed_at` | Milliseconds since the epoch. |
 | `children` | Count of child agents with an open activity or attention span. |
 | `children_seen` | Count of distinct child agents seen in this session. |
-| `navigable` | True when the row has a terminal location, so `next`, `prev`, `attention` and `focus` can reach it. On a remote row, see below. |
+| `navigable` | True when the row has a terminal location, so `next`, `prev`, `attention` and `focus` can reach it. False for a Claude Code background session that no terminal shows. On a remote row, see below. |
+| `views` | The terminals showing this session, each `{pid, starttime, boot, tty}` of the process that owns the terminal. Empty when no terminal shows it, or when Switchboard cannot tell which does. The one focused last comes first. |
+| `attachable` | The id to pass to `claude attach`, or null when the session cannot be attached. |
+| `windowless_since` | Milliseconds since the epoch: when the last terminal stopped showing this session. Set for a background session that no terminal shows, and for a session whose own terminal now shows another. Null otherwise. |
 | `workspace` | Workspace number. Null when unknown, negative for special workspaces. |
 | `focused` | True for the session whose pane is focused. |
+
+An ordinary session is its own view: `views` holds its own process. A Claude Code
+background session runs in a process of its own, and a terminal only shows it, so the
+two differ and there can be several. `tty`, `workspace` and `navigable` describe the
+view focused last, which is the one `focus` raises. `switchboard explain PID` prints
+each view, what it shows and the evidence.
+
+`focus` on a background session that no terminal shows opens a new terminal, the
+`terminal` line of the config file, on the harness's own attach command, such as
+`claude attach ID`. It fails when `attachable` is null. `next`, `prev` and
+`attention` skip these sessions.
+
+To find which terminal shows a background session, Switchboard may write a title
+starting with `sb-tag-` to the session and then put the old title back. It does this
+when it starts, and when Claude's own files fit more than one answer.
 
 ## Remote rows
 
@@ -75,8 +94,8 @@ pane on the host. A client already attached stays attached. If the session has e
 the window says so and waits for Enter. A stale host is refused without a window.
 
 The terminal is the `terminal` line in the config file, a command prefix that the
-program and its arguments are appended to. The default is
-`wezterm cli spawn --new-window --`, which needs a running WezTerm.
+program and its arguments are appended to. Without that line, Switchboard opens the
+terminal that is running: WezTerm first, then foot, kitty or Alacritty.
 
 ```
 terminal wezterm start --

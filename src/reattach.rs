@@ -1,6 +1,7 @@
-//! `switchboard attach`: reattaches a remote tmux pane in a new local terminal.
+//! `switchboard attach`: reattaches a remote tmux pane in a new local terminal. Opens a
+//! terminal on a local background session too.
 
-use crate::{announce, federation::RemoteKey, process::ProcessKey};
+use crate::{announce, federation::RemoteKey, harness::Harness, process::ProcessKey};
 use std::{
     io::{self, Write},
     path::{Path, PathBuf},
@@ -8,7 +9,7 @@ use std::{
 };
 
 const TMUX_DIRS: &[&str] = &["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"];
-const SPAWN_GRACE: Duration = Duration::from_secs(2);
+pub const SPAWN_GRACE: Duration = Duration::from_secs(2);
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct TmuxPane {
@@ -93,6 +94,30 @@ pub fn ssh_args(key: &RemoteKey) -> Vec<String> {
     ]
 }
 
+// The command that attaches a terminal to session `id`. The program is looked up where the
+// session's own process would find it, since the daemon's PATH may not have it.
+pub fn session_command(
+    harness: Harness,
+    id: &str,
+    environ: Option<Vec<u8>>,
+) -> Option<Vec<String>> {
+    let args = harness.attach_args(id)?;
+    let name = harness.process_name();
+    let found = environ
+        .as_deref()
+        .and_then(|environ| var(environ, "PATH"))
+        .and_then(|path| {
+            std::env::split_paths(path)
+                .filter(|dir| dir.is_absolute())
+                .map(|dir| dir.join(name))
+                .find(|candidate| candidate.is_file())
+        })
+        .and_then(|path| path.into_os_string().into_string().ok());
+    let mut command = vec![found.unwrap_or_else(|| name.to_owned())];
+    command.extend(args);
+    Some(command)
+}
+
 pub fn bind_value(key: &RemoteKey) -> String {
     format!("{}:{}", key.host, key.tail())
 }
@@ -175,7 +200,6 @@ pub async fn spawn(terminal: Vec<String>, key: RemoteKey) -> io::Result<u128> {
     spawn_with_grace(terminal, key, SPAWN_GRACE).await
 }
 
-// A terminal still running after `grace` counts as started.
 pub async fn spawn_with_grace(
     terminal: Vec<String>,
     key: RemoteKey,
@@ -184,9 +208,26 @@ pub async fn spawn_with_grace(
     let exe = std::env::current_exe()?;
     let (program, args) = spawn_args(&terminal, &exe, &key)
         .ok_or_else(|| io::Error::other("terminal command is empty"))?;
+    start(&program, &args, grace).await
+}
+
+pub async fn open(
+    mut terminal: Vec<String>,
+    command: Vec<String>,
+    grace: Duration,
+) -> io::Result<u128> {
+    terminal.extend(command);
+    let Some((program, args)) = terminal.split_first() else {
+        return Err(io::Error::other("terminal command is empty"));
+    };
+    start(program, args, grace).await
+}
+
+// A terminal still running after `grace` counts as started.
+async fn start(program: &str, args: &[String], grace: Duration) -> io::Result<u128> {
     let mut child = crate::sys::spawn_detached(
-        tokio::process::Command::new(&program)
-            .args(&args)
+        tokio::process::Command::new(program)
+            .args(args)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null()),

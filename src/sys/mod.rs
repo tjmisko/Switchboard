@@ -35,7 +35,7 @@ use windows as os;
 use os::read_boot_id;
 pub use os::{
     cmdline, cwd, environ, hostname, listening, lower_thread_priority, runtime_base, started_ms,
-    stat, tty_path, uid,
+    stat, stdin_path, tty_path, uid,
 };
 pub use shared::{
     ProcessGroup, exec, file_identity, home_dir, is_executable, is_socket, open_nonblocking,

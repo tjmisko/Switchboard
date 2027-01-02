@@ -121,7 +121,7 @@ pub fn combine(
         .into_iter()
         .map(Some)
         .collect();
-    let merged = crate::federation::merge(&view.targets, &remote.rows)
+    let merged = crate::federation::merge(view, &remote.rows)
         .into_iter()
         .filter_map(|row| match row {
             crate::federation::Merged::Local(i, _) => locals.get_mut(i)?.take(),

@@ -2,18 +2,24 @@
 
 use crate::model::agents::Agent;
 use crate::model::agents::AgentKey;
-use crate::model::events::{Action, Event, EventKind};
+use crate::model::events::{Action, Event, EventKind, Hook, ParentKind};
+use crate::model::live::Seat;
 use crate::model::location::Location;
 use crate::model::status::Status;
+use crate::model::views::{Link, OWN, View, location_of};
+use crate::model::windowless::Windowless;
+use crate::process::ProcessKey;
 use crate::settled::{AgentRow, BindingChange, ClosedAttention, RunRow, SessionRow, Settled};
 use std::collections::{HashMap, HashSet, VecDeque};
 
 const MAX_UNBOUND: usize = 4096;
+const ENDED: &str = "the agent it showed has ended";
+const PARKED: &str = "its own session has moved to another agent";
 
 /// Evidence: where a session binding came from, with what that source must satisfy.
 pub(crate) enum Evidence<'a> {
     Link,
-    Hook(&'a crate::model::events::Hook),
+    Hook(&'a Hook),
     Snapshot {
         state: &'a crate::model::events::Snapshot,
         now: i64,
@@ -33,6 +39,13 @@ pub(crate) struct Sighting {
     pub pane: String,
     pub at: i64,
     pub requests: Vec<(i64, Option<String>)>,
+}
+
+struct Parent {
+    session: String,
+    kind: ParentKind,
+    // The parent's rank in the order, kept for when its agent has gone.
+    rank: Option<(i64, i32)>,
 }
 
 /// Unbound hooks: hooks that arrived before their session was bound to an agent.
@@ -66,6 +79,8 @@ impl UnboundHooks {
 #[derive(Default)]
 pub struct Switchboard {
     agents: Vec<Agent>,
+    views: Vec<View>,
+    windowless: Windowless,
     index: HashMap<AgentKey, usize>,
     sessions: HashMap<String, AgentKey>,
     horizon: i64,
@@ -78,7 +93,7 @@ pub struct Switchboard {
     unbound: UnboundHooks,
     last_hooks: HashMap<AgentKey, i64>,
     bindings: Vec<BindingChange>,
-    parents: HashMap<String, String>,
+    parents: HashMap<String, Parent>,
     seen: HashMap<AgentKey, i64>,
     #[cfg(feature = "attention")]
     pub operator: crate::model::operator::Operator,
@@ -107,12 +122,10 @@ impl Switchboard {
                 Some(AgentKey::Process(*k))
             }
             EventKind::SessionStart { key: k, .. } => Some(*k),
-            EventKind::Hook(h) => h.key.or_else(|| self.sessions.get(&h.session).copied()),
+            EventKind::Hook(h) => self.route(h).or(h.key),
             EventKind::TaskStarted(crate::model::events::TaskDeclared { key, session, .. })
             | EventKind::TaskEnded { key, session, .. }
-            | EventKind::TaskSnapshot { key, session, .. } => {
-                key.or_else(|| self.sessions.get(session).copied())
-            }
+            | EventKind::TaskSnapshot { key, session, .. } => self.route_session(*key, session),
             EventKind::ProcessTreeObserved(diff) => Some(AgentKey::Process(diff.harness)),
             EventKind::AttentionAnswered(a) => Some(a.key),
             EventKind::BlockSighting(t) => Some(t.key),
@@ -122,8 +135,14 @@ impl Switchboard {
             EventKind::ToolWaitObserved(w) => Some(w.key),
             EventKind::WorkflowObserved { key, .. } => Some(*key),
             EventKind::WorkerObserved { child, .. } => Some(child.key),
-            EventKind::Named { key, .. } => Some(*key),
+            EventKind::Named { key, .. }
+            | EventKind::AgentHidden { key, .. }
+            | EventKind::AttachId { key, .. } => Some(*key),
+            EventKind::Descends { session, .. } => self.holder(session),
             EventKind::Usage(_)
+            | EventKind::ViewDetect(_)
+            | EventKind::ViewLinked { .. }
+            | EventKind::ViewFocused(_)
             | EventKind::ToolCallObserved(_)
             | EventKind::Placement(_)
             | EventKind::StatusClaims(_)
@@ -138,7 +157,18 @@ impl Switchboard {
             | EventKind::ReaderDetach { .. } => None,
         };
         let at = event.at;
+        let moves_views = matches!(
+            event.kind,
+            EventKind::ProcessDetect(_)
+                | EventKind::ProcessDeath(_)
+                | EventKind::ViewDetect(_)
+                | EventKind::ViewLinked { .. }
+                | EventKind::AgentHidden { .. }
+        );
         let mut changed = self.apply_inner(event);
+        if changed && moves_views {
+            self.windowless.observe(&self.agents, &self.views, at);
+        }
         if let Some(key) = affected.filter(|_| changed) {
             self.dirty.insert(key);
             let seen = self.seen.entry(key).or_insert(at);
@@ -166,11 +196,68 @@ impl Switchboard {
         {
             changed |= agent.spans.set_claim(
                 self.claim_source,
-                agent.location.and_then(|l| self.claims.get(&l).copied()),
+                location_of(&self.views, agent.key()).and_then(|l| self.claims.get(&l).copied()),
                 at,
             );
         }
         changed
+    }
+
+    fn claim_all(&mut self, at: i64) -> bool {
+        let mut changed = false;
+        for agent in self.agents.iter_mut().filter(|a| a.ended_at.is_none()) {
+            if agent.spans.set_claim(
+                self.claim_source,
+                location_of(&self.views, agent.key()).and_then(|l| self.claims.get(&l).copied()),
+                at,
+            ) {
+                agent
+                    .spans
+                    .project(agent.session_started_at, agent.ended_at, self.horizon);
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    fn relink(
+        &mut self,
+        terminal: ProcessKey,
+        mut link: Link,
+        mut evidence: &'static str,
+        at: i64,
+    ) -> bool {
+        if let Link::Agent(key) = link
+            && self.contains(key)
+            && self.live(key).is_none()
+        {
+            (link, evidence) = (Link::Unknown, ENDED);
+        }
+        let Some(view) = self.views.iter_mut().find(|v| v.terminal == terminal) else {
+            return false;
+        };
+        if (view.link, view.evidence) == (link, evidence) {
+            return false;
+        }
+        (view.link, view.evidence) = (link, evidence);
+        self.claim_all(at);
+        true
+    }
+
+    // The view focused last goes first, so it is the one that gives its agent a location.
+    fn focus_view(&mut self, terminal: ProcessKey, at: i64) -> bool {
+        let Some(index) = self.views.iter().position(|v| v.terminal == terminal) else {
+            return false;
+        };
+        let moved = match self.views[index].link {
+            Link::Agent(key) => self.views[..index].iter().any(|v| v.shows(key)),
+            Link::Nothing | Link::Unknown => false,
+        };
+        self.views[..=index].rotate_right(1);
+        if moved {
+            self.claim_all(at);
+        }
+        moved
     }
 
     fn detect(&mut self, mut agent: Agent) -> bool {
@@ -186,12 +273,22 @@ impl Switchboard {
 
     fn end(&mut self, key: AgentKey, at: i64) -> bool {
         self.sightings.remove(&key);
-        let Some(a) = self.agents.iter_mut().find(|a| a.key() == key) else {
-            return false;
-        };
-        if a.ended_at.is_some() {
-            return false;
+        let views = self.views.len();
+        self.views.retain(|v| Some(v.terminal) != key.process());
+        for view in self.views.iter_mut().filter(|v| v.shows(key)) {
+            (view.link, view.evidence) = (Link::Unknown, ENDED);
         }
+        let unviewed = self.views.len() != views;
+        let Some(a) = self
+            .agents
+            .iter_mut()
+            .find(|a| a.key() == key && a.ended_at.is_none())
+        else {
+            if unviewed {
+                self.claim_all(at);
+            }
+            return unviewed;
+        };
         let end = at.max(a.observed_at);
         a.ended_at = Some(end);
         a.spans.close(at);
@@ -199,12 +296,52 @@ impl Switchboard {
             self.bindings
                 .push(BindingChange::Close { session, key, end });
         }
+        if unviewed {
+            self.claim_all(at);
+        }
         true
     }
 
     fn apply_inner(&mut self, event: Event) -> bool {
         match event.kind {
-            EventKind::ProcessDetect(process) => self.detect(Agent::new(process, event.at)),
+            EventKind::ProcessDetect(process) => {
+                let view = View::of_itself(&process);
+                if !self.detect(Agent::new(process, event.at)) {
+                    return false;
+                }
+                self.views.extend(view);
+                true
+            }
+            EventKind::ViewDetect(view) => {
+                if self.views.iter().any(|v| v.terminal == view.terminal) {
+                    return false;
+                }
+                self.views.push(view);
+                true
+            }
+            EventKind::ViewLinked {
+                terminal,
+                link,
+                evidence,
+            } => self.relink(terminal, link, evidence, event.at),
+            EventKind::ViewFocused(terminal) => self.focus_view(terminal, event.at),
+            EventKind::AgentHidden { key, hidden } => self.hide(key, hidden, event.at),
+            EventKind::AttachId { key, id } => {
+                let Some(agent) = self
+                    .agents
+                    .iter_mut()
+                    .find(|a| a.key() == key && a.ended_at.is_none() && a.attach_id != id)
+                else {
+                    return false;
+                };
+                agent.attach_id = id;
+                true
+            }
+            EventKind::Descends {
+                session,
+                parent,
+                kind,
+            } => self.descend(session, parent, kind),
             EventKind::ReportedDetect {
                 source,
                 serial,
@@ -233,15 +370,7 @@ impl Switchboard {
                 )
             }
             EventKind::Hook(hook) => {
-                let key = hook
-                    .key
-                    .filter(|key| {
-                        self.agents
-                            .iter()
-                            .any(|a| a.key() == *key && a.ended_at.is_none())
-                    })
-                    .or_else(|| self.sessions.get(&hook.session).copied());
-                let Some(key) = key else {
+                let Some(key) = self.route(&hook) else {
                     self.unbound.push(Event {
                         at: event.at,
                         kind: EventKind::Hook(hook),
@@ -394,20 +523,7 @@ impl Switchboard {
             EventKind::StatusClaims(claims) => {
                 self.claim_source = claims.source;
                 self.claims = claims.claims;
-                let mut changed = false;
-                for agent in self.agents.iter_mut().filter(|a| a.ended_at.is_none()) {
-                    if agent.spans.set_claim(
-                        self.claim_source,
-                        agent.location.and_then(|l| self.claims.get(&l).copied()),
-                        event.at,
-                    ) {
-                        agent
-                            .spans
-                            .project(agent.session_started_at, agent.ended_at, self.horizon);
-                        changed = true;
-                    }
-                }
-                changed
+                self.claim_all(event.at)
             }
             EventKind::TaskStarted(declared) => {
                 let Some(agent) = self.task_agent(declared.key, &declared.session) else {
@@ -524,13 +640,7 @@ impl Switchboard {
     }
 
     fn task_agent(&mut self, key: Option<AgentKey>, session: &str) -> Option<&mut Agent> {
-        let key = key
-            .filter(|key| {
-                self.agents
-                    .iter()
-                    .any(|a| a.key() == *key && a.ended_at.is_none())
-            })
-            .or_else(|| self.sessions.get(session).copied())?;
+        let key = self.route_session(key, session)?;
         self.agents.iter_mut().find(|a| {
             a.key() == key && a.ended_at.is_none() && a.session.as_deref() == Some(session)
         })
@@ -538,6 +648,18 @@ impl Switchboard {
 
     pub fn agents(&self) -> std::slice::Iter<'_, Agent> {
         self.agents.iter()
+    }
+
+    pub fn views(&self) -> std::slice::Iter<'_, View> {
+        self.views.iter()
+    }
+
+    pub fn windowless(&self) -> &Windowless {
+        &self.windowless
+    }
+
+    pub fn location(&self, agent: AgentKey) -> Option<Location> {
+        location_of(&self.views, agent)
     }
 
     pub fn place(&self, location: Location) -> Option<crate::model::events::Place> {
@@ -639,14 +761,14 @@ impl Switchboard {
     }
 
     fn session_row(&self, agent: &Agent, session: &str, previous: bool, seen: i64) -> SessionRow {
-        let parent_session = self.parents.get(session).cloned();
+        let parent = self.parents.get(session);
         SessionRow {
             session: session.into(),
             harness: agent.harness.name().into(),
             provider: agent.provider.clone().filter(|_| !previous),
             model: agent.model.clone().filter(|_| !previous),
-            parent_kind: parent_session.as_ref().map(|_| "nested".into()),
-            parent_session,
+            parent_kind: parent.map(|p| p.kind.as_str().into()),
+            parent_session: parent.map(|p| p.session.clone()),
             project: if previous {
                 String::new()
             } else {
@@ -662,11 +784,136 @@ impl Switchboard {
     }
 
     pub fn holder(&self, session: &str) -> Option<AgentKey> {
-        self.sessions.get(session).copied().filter(|key| {
-            self.index
-                .get(key)
-                .is_some_and(|i| self.agents[*i].ended_at.is_none())
+        let key = self.sessions.get(session).copied()?;
+        self.live(key).map(Agent::key)
+    }
+
+    fn live(&self, key: AgentKey) -> Option<&Agent> {
+        let agent = &self.agents[*self.index.get(&key)?];
+        agent.ended_at.is_none().then_some(agent)
+    }
+
+    pub fn hidden(&self, key: AgentKey) -> bool {
+        self.live(key).is_some_and(|agent| agent.hidden)
+    }
+
+    fn descend(&mut self, session: String, parent: String, kind: ParentKind) -> bool {
+        if session == parent || self.holder(&session).is_none() {
+            return false;
+        }
+        let rank = match kind {
+            ParentKind::Continues => self.rank(&parent),
+            ParentKind::Nested | ParentKind::Forked => None,
+        };
+        if let Some(old) = self.parents.get(&session) {
+            let same = old.session == parent && old.kind == kind;
+            let learned = same && old.rank.is_none() && rank.is_some();
+            let surer = old.kind == ParentKind::Forked && kind == ParentKind::Continues;
+            if !learned && !surer {
+                return false;
+            }
+        }
+        self.parents.insert(
+            session,
+            Parent {
+                session: parent,
+                kind,
+                rank,
+            },
+        );
+        true
+    }
+
+    fn rank(&self, session: &str) -> Option<(i64, i32)> {
+        if let Some(rank) = self.parents.get(session).and_then(|parent| parent.rank) {
+            return Some(rank);
+        }
+        let agent = self.live(self.holder(session)?)?;
+        Some((agent.observed_at, agent.key().parts().0))
+    }
+
+    pub fn seat(&self, agent: &Agent) -> Option<Seat> {
+        let parent = self.parents.get(agent.session.as_deref()?)?;
+        let (observed_at, pid) = parent.rank?;
+        let holder = self.holder(&parent.session);
+        if holder.is_some_and(|key| !self.hidden(key)) {
+            return None;
+        }
+        let terminal = holder.and_then(AgentKey::process);
+        let left = self.views.iter().find(|v| Some(v.terminal) == terminal);
+        Some(Seat {
+            place: self
+                .location(agent.key())
+                .or_else(|| self.windowless.last_location(agent.key()))
+                .and_then(|location| self.place(location))
+                .or_else(|| self.place(left?.location)),
+            observed_at,
+            pid,
         })
+    }
+
+    fn hide(&mut self, key: AgentKey, hidden: bool, at: i64) -> bool {
+        let Some(agent) = self
+            .agents
+            .iter_mut()
+            .find(|a| a.key() == key && a.ended_at.is_none() && a.hidden != hidden)
+        else {
+            return false;
+        };
+        agent.hidden = hidden;
+        if let Some(view) = self
+            .views
+            .iter_mut()
+            .find(|v| Some(v.terminal) == key.process())
+        {
+            if !hidden {
+                (view.link, view.evidence) = (Link::Agent(key), OWN);
+            } else if view.shows_itself() {
+                (view.link, view.evidence) = (Link::Unknown, PARKED);
+            }
+        }
+        self.claim_all(at);
+        true
+    }
+
+    pub fn route(&self, hook: &Hook) -> Option<AgentKey> {
+        // A session start says which process runs the session now, so it can take it over.
+        if hook.action == Action::SessionStart
+            && let Some(agent) = hook.key.and_then(|key| self.live(key))
+        {
+            return Some(agent.key());
+        }
+        self.route_session(hook.key, &hook.session)
+    }
+
+    fn route_session(&self, key: Option<AgentKey>, session: &str) -> Option<AgentKey> {
+        if let Some(agent) = key.and_then(|key| self.live(key)) {
+            let others = agent.session.as_deref().is_some_and(|own| own != session);
+            // A replayed hook already names the agent it was routed to.
+            if self.deferred || !(agent.hidden || others) {
+                return Some(agent.key());
+            }
+        }
+        let held = self.sessions.get(session).copied();
+        held.and_then(|key| self.live(key))
+            .filter(|agent| !agent.hidden)
+            .or_else(|| self.live(key?))
+            .map(Agent::key)
+            .or(held)
+    }
+
+    // A closing hook from an agent that lost its session says nothing about the new holder.
+    pub(crate) fn closes_elsewhere(&self, hook: &Hook) -> bool {
+        closing(&hook.action)
+            && self
+                .route(hook)
+                .and_then(|key| self.live(key))
+                .is_some_and(|agent| {
+                    agent.session.is_none()
+                        && self
+                            .holder(&hook.session)
+                            .is_some_and(|holder| holder != agent.key() && !self.hidden(holder))
+                })
     }
 
     fn bind(&mut self, key: AgentKey, session: &str, at: i64, evidence: Evidence) -> Bound {
@@ -728,12 +975,7 @@ impl Switchboard {
         true
     }
 
-    fn hook_binds(
-        &self,
-        key: AgentKey,
-        hook: &crate::model::events::Hook,
-        at: i64,
-    ) -> Option<bool> {
+    fn hook_binds(&self, key: AgentKey, hook: &Hook, at: i64) -> Option<bool> {
         let agent = self
             .agents
             .iter()
@@ -744,17 +986,11 @@ impl Switchboard {
                     || (hook.action == Action::RunStart
                         && hook.writer.is_empty()
                         && at > agent.session_bound_at)));
-        if !agent.harness.rules().binds_on_closing_hook
-            && needs_binding
-            && matches!(
-                hook.action,
-                Action::SessionEnd
-                    | Action::RunEnd
-                    | Action::RunFailed
-                    | Action::RunLimited
-                    | Action::AttentionClear
-            )
-        {
+        if !agent.harness.rules().binds_on_closing_hook && needs_binding && closing(&hook.action) {
+            return None;
+        }
+        // The journal leaves these out, and a replay does not know which agents were hidden.
+        if !self.deferred && self.closes_elsewhere(hook) {
             return None;
         }
         if !needs_binding && agent.session.as_deref() != Some(&hook.session) {
@@ -886,7 +1122,11 @@ impl Switchboard {
                 source,
             });
             if let Some(parent) = parent_session {
-                self.parents.entry(session.to_string()).or_insert(parent);
+                self.parents.entry(session.to_string()).or_insert(Parent {
+                    session: parent,
+                    kind: ParentKind::Nested,
+                    rank: None,
+                });
             }
         }
         true
@@ -964,7 +1204,7 @@ impl Switchboard {
         changed
             | self.apply(Event {
                 at,
-                kind: EventKind::Hook(crate::model::events::Hook {
+                kind: EventKind::Hook(Hook {
                     key: Some(state.key),
                     session: state.session,
                     writer: String::new(),
@@ -1079,25 +1319,12 @@ impl Switchboard {
             EventKind::WorkflowObserved { key, .. } => Some(*key),
             EventKind::WorkerObserved { child, .. } => Some(child.key),
             EventKind::Named { key, .. } => Some(*key),
-            EventKind::Hook(h) => h
-                .key
-                .filter(|key| {
-                    self.index
-                        .get(key)
-                        .is_some_and(|i| self.agents[*i].ended_at.is_none())
-                })
-                .or_else(|| self.sessions.get(&h.session).copied())
-                .or(h.key),
+            EventKind::Hook(h) => self.route(h).or(h.key),
             EventKind::TaskStarted(crate::model::events::TaskDeclared { key, session, .. })
             | EventKind::TaskEnded { key, session, .. }
-            | EventKind::TaskSnapshot { key, session, .. } => key
-                .filter(|key| {
-                    self.index
-                        .get(key)
-                        .is_some_and(|i| self.agents[*i].ended_at.is_none())
-                })
-                .or_else(|| self.sessions.get(session).copied())
-                .or(*key),
+            | EventKind::TaskSnapshot { key, session, .. } => {
+                self.route_session(*key, session).or(*key)
+            }
             EventKind::ProcessTreeObserved(diff) => Some(AgentKey::Process(diff.harness)),
             _ => None,
         }
@@ -1127,6 +1354,17 @@ impl Switchboard {
             .retain(|session, _| sessions.contains_key(session));
         removed
     }
+}
+
+fn closing(action: &Action) -> bool {
+    matches!(
+        action,
+        Action::SessionEnd
+            | Action::RunEnd
+            | Action::RunFailed
+            | Action::RunLimited
+            | Action::AttentionClear
+    )
 }
 
 fn target_parent_session(

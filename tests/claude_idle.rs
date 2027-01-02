@@ -130,6 +130,7 @@ mod sample {
         model::events::{Action, EventKind},
         model::live::{LiveView, Target},
         model::status::Status,
+        model::views::{Link, OWN, View},
         nav::{PaneSample, PaneTitle},
         process::ProcessKey,
     };
@@ -165,11 +166,22 @@ mod sample {
     }
 
     fn view(targets: Vec<Target>) -> LiveView {
+        let views = targets
+            .iter()
+            .map(|target| View {
+                terminal: target.key.process().unwrap(),
+                location: target.location.unwrap(),
+                link: Link::Agent(target.key),
+                evidence: OWN,
+            })
+            .collect();
         LiveView {
+            views,
             version: 1,
             generated_at: 0,
             targets,
             omitted: 0,
+            ..Default::default()
         }
     }
 
@@ -224,6 +236,17 @@ mod sample {
         let mut codex = claude(7);
         codex.harness = switchboard::Harness::Codex;
         let (view, idle) = (view(vec![codex]), sample(true, "✳ task"));
+        let t0 = Instant::now();
+        hint_events(&mut hints, &view, &idle, t0, 100_000);
+        assert!(hint_events(&mut hints, &view, &idle, t0 + 20 * SECS, 120_000).is_empty());
+    }
+
+    #[test]
+    fn should_not_end_a_run_when_another_sessions_idle_title_appears_in_the_same_terminal() {
+        let mut hints = IdleHints::default();
+        let mut view = view(vec![claude(7)]);
+        view.views[0].terminal.pid = 8;
+        let idle = sample(true, "✳ other task");
         let t0 = Instant::now();
         hint_events(&mut hints, &view, &idle, t0, 100_000);
         assert!(hint_events(&mut hints, &view, &idle, t0 + 20 * SECS, 120_000).is_empty());

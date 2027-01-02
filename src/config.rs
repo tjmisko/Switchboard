@@ -491,14 +491,33 @@ pub fn resolve_summarize(file: Option<&str>, env: Option<&str>) -> io::Result<Op
     Ok((!command.is_empty() && command != "off").then(|| command.to_owned()))
 }
 
-pub const DEFAULT_TERMINAL: &str = "wezterm cli spawn --new-window --";
+// `cli spawn` with no window open would otherwise start a server nobody can see.
+pub const DEFAULT_TERMINAL: &str = "wezterm cli --no-auto-start spawn --new-window --";
 
-pub fn resolve_terminal(file: Option<&str>) -> io::Result<Vec<String>> {
+// Process names of other terminals, and the command that opens a window in each.
+const OTHER_TERMINALS: [(&str, &str); 4] = [
+    ("foot", "foot"),
+    ("footclient", "footclient"),
+    ("kitty", "kitty"),
+    ("alacritty", "alacritty -e"),
+];
+
+pub fn default_terminal(running: &[&str]) -> &'static str {
+    if running.contains(&"wezterm-gui") {
+        return DEFAULT_TERMINAL;
+    }
+    OTHER_TERMINALS
+        .iter()
+        .find(|(name, _)| running.contains(name))
+        .map_or(DEFAULT_TERMINAL, |(_, command)| command)
+}
+
+pub fn resolve_terminal(file: Option<&str>, running: &[&str]) -> io::Result<Vec<String>> {
     let lines = parse_lines(file.unwrap_or_default())?;
     let command = lines
         .terminal
         .filter(|c| !c.is_empty())
-        .unwrap_or_else(|| DEFAULT_TERMINAL.to_owned());
+        .unwrap_or_else(|| default_terminal(running).to_owned());
     Ok(command.split_whitespace().map(str::to_owned).collect())
 }
 
@@ -508,7 +527,9 @@ pub fn terminal() -> io::Result<Vec<String>> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => None,
         Err(error) => return Err(error),
     };
-    resolve_terminal(file.as_deref())
+    let stats = crate::sys::recent(crate::sys::RECENT);
+    let running: Vec<&str> = stats.iter().map(|stat| stat.comm.as_str()).collect();
+    resolve_terminal(file.as_deref(), &running)
 }
 
 pub fn resolve_plan(file: Option<&str>) -> io::Result<Option<PathBuf>> {

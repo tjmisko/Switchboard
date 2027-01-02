@@ -67,6 +67,7 @@ async fn should_read_back_every_field_the_daemon_writes_when_a_row_goes_through_
         generated_at: 5,
         targets: vec![target],
         omitted: 0,
+        ..Default::default()
     }));
     let (_focus, focus_rx) =
         tokio::sync::watch::channel(switchboard::model::events::Focus::Local(key.into()));

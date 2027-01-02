@@ -8,16 +8,23 @@ Update this file in the same change that adds or renames a type.
 |---|---|---|---|
 | Harness | `Harness` | The program that runs an agent: Claude Code, Codex, Pi, or one the user configured. | Fixed for an agent's whole life. |
 | Session | `String` id | One conversation, named by the harness's own id. | Held by at most one live agent at a time. An agent holds at most one at a time and may hold several in sequence. |
-| Agent | `Agent` | One running instance of a harness. One row on the bar. | Its key never changes. Once ended it is never revived. |
+| Parent kind | `ParentKind` | How a session came from its parent: run inside it, continued from it, or forked from it. | A fork is only a hint, and a continuation replaces it. Only a continuation changes the order. |
+| Agent | `Agent` | One running instance of a harness. At most one row on the bar. | Its key never changes. Once ended it is never revived. |
 | Agent key | `AgentKey` | What makes an agent this agent and not another: a process lifetime, or a serial for an agent reported over the events socket. | Unique among all agents the daemon has seen. Comparable; nothing else is assumed. |
 | Host | `Host` | What an agent runs as, and so how it is known and how it ends: a process, or a report source. | Fixed for an agent's whole life. The agent's key comes from it. |
 | Process | `Process`, `ProcessKey` | An OS process read at one instant, and the identity of its lifetime (pid, start time, boot). | A `ProcessKey` is never reused, even when the pid is. |
-| Location | `Location` | Where an agent can be reached on screen. | Opaque to the core. Two agents never share one. |
+| Part | `Part` | What a harness process does: an agent with its own terminal, a background worker, a terminal that only shows sessions, or neither. | Read from the command line by the harness rules. A worker has no view and no parent. |
+| View | `View` | One terminal, and the agent it shows now. | Has exactly one location. Shows at most one agent, shows nothing, or is unknown. |
+| Link | `Link` | What a view shows: one agent, nothing (a list of sessions), or unknown. | Unknown when the evidence is missing or fits more than one agent. Never binds a session to another agent. Status claims follow it. |
+| Windowless | `Windowless` | Since when no view has shown each agent that needs one, and since when each view has shown nothing. | Holds only open views and live, unhidden agents: background ones, and ones whose own terminal shows another. An agent a view shows is not in it. |
+| Listing | `Listing` | A view whose link is nothing, as the feed and the bars carry it. | Has no agent and no status. |
+| Location | `Location` | Where a view is on screen. | Opaque to the core. Two views never share one. |
 | Pane | `Pane` | The smallest thing a terminal can bring forward by itself: a WezTerm pane, a kitty window, a tmux pane, a Terminal.app tab. | Has exactly one location and one hint for finding its window. |
 | Window | `Window` | A top-level window as the desktop lists it. | Its address is unique within one listing. On macOS one window may stand for a whole app. |
 | Workspace | `i64` in `Window` and `Place` | A numbered group of windows that the desktop shows or hides together: a Hyprland workspace, a macOS Space, a Windows or KDE virtual desktop. | 0 means unknown. Negative means hidden, such as a scratchpad. The number orders sessions and is not an address. |
 | Monitor | none | A physical screen. | Not tracked. Workspaces and window positions do not say which monitor they are on. |
 | Place | `Place` | Where a session sits for ordering: workspace, window position, then tab, column and row. | Absent when the workspace is unknown. Kept in memory only. |
+| Seat | `Seat` | Where a session that continues another stands in the order: its own place or the last it had, or else that of the terminal it left. | Only for ordering. Never makes a session navigable. |
 | Terminal | `Terminal` | A program that owns panes. | Listed in one table. |
 | Desktop | `Wm` | The program that owns windows and keyboard focus. | Does not change while the daemon runs, except on macOS, where it follows AeroSpace starting and stopping. |
 | Focus strategy | `FocusStrategy` | How a desktop brings a session forward and how the result is known. | Chosen once, from the desktop; never changes while the daemon runs. |
@@ -33,7 +40,8 @@ Update this file in the same change that adds or renames a type.
 | Record | `Record` | What the daemon keeps beyond the live board: nothing, history, or history served as a dashboard. | One value, so a dashboard without history cannot be asked for. A build lacking a feature has no matching value. |
 | History | `History` | The one handle the ingest loop holds for everything kept on disk. Off is a real state. | Off opens, journals and writes nothing and never fails the core; a dead writer turns it off once. |
 | Feed row | `Row` | One session as `live.json` describes it, read once by `present::read`. | Every field has a value; an unknown status number reads as unknown. |
-| Cell | `Cell` | One feed row ready to draw: names resolved, label and tooltip built. | Every bar draws from cells, so they agree on labels and status. |
+| Cell | `Cell` | One feed row or listing ready to draw: names resolved, label and tooltip built. | Every bar draws from cells, so they agree on labels and status. |
+| Shape | `Shape` | How a bar draws a cell: a chip has a window, and a listing is a terminal on a list of sessions. A circle is kept for sessions with no window, but no bar draws one yet. | A session leaves the bar only after two seconds with no view. Agents with no location for another reason stay chips. |
 | Selected | nav state | The row that next and prev move from. | Set by commands, and by focus when no command is in flight. |
 | Focused | nav state | The row whose pane has the keyboard, as last observed. | At most one. May differ from selected while a focus is in flight. |
 

@@ -8,9 +8,10 @@ use crate::{
     model::events::{Action, Event, EventKind},
     model::live::LiveView,
     model::switchboard::Switchboard,
+    model::views::View,
     process, report,
 };
-use std::{io, sync::Arc};
+use std::{collections::HashMap, io, sync::Arc};
 use tokio::sync::{mpsc, oneshot, watch};
 
 const ENDED_GRACE_MS: i64 = 60_000;
@@ -18,6 +19,7 @@ const ENDED_GRACE_MS: i64 = 60_000;
 pub struct Query {
     pub window: crate::view::Window,
     pub reply: oneshot::Sender<crate::view::History>,
+    pub views: Option<oneshot::Sender<Vec<View>>>,
     #[cfg(feature = "attention")]
     pub operator: Option<oneshot::Sender<crate::stored::LiveTail>>,
 }
@@ -27,6 +29,7 @@ impl Query {
         Self {
             window,
             reply,
+            views: None,
             #[cfg(feature = "attention")]
             operator: None,
         }
@@ -110,6 +113,9 @@ pub async fn run_with(
             },
             Some(query) = queries.recv() => {
                 let agents = board.agents().filter(|a| a.observed_at < query.window.end && a.ended_at.is_none_or(|end| end > query.window.start)).cloned().collect();
+                if let Some(views) = query.views {
+                    let _ = views.send(board.views().copied().collect());
+                }
                 let edges = history.edges_around(query.window.start, query.window.end);
                 let _ = query.reply.send(crate::view::History { version, generated_at, agents, usage: Vec::new(), activity: edges.activity, focus: edges.focus });
                 #[cfg(feature = "attention")]
@@ -153,22 +159,23 @@ pub async fn run_with(
                 |event| !matches!(&event.kind, EventKind::SessionSnapshot(s) if !valid.contains(&s.key)),
             );
         }
-        let unknown: std::collections::HashSet<_> = events
-            .iter()
-            .filter_map(|event| match &event.kind {
-                EventKind::Hook(h) => h
-                    .key
-                    .filter(|key| !board.contains(*key))
-                    .and_then(AgentKey::process),
-                _ => None,
-            })
-            .collect();
+        let mut unknown: HashMap<process::ProcessKey, bool> = HashMap::new();
+        for event in &events {
+            if let EventKind::Hook(h) = &event.kind
+                && let Some(key) = h.key.filter(|key| !board.contains(*key))
+                && let Some(key) = key.process()
+            {
+                *unknown.entry(key).or_default() |= starts_work(&h.action);
+            }
+        }
         if !unknown.is_empty() {
             let found = tokio::task::spawn_blocking(move || {
                 unknown
                     .into_iter()
-                    .filter_map(|key| process::snapshot(key, customs).map(|p| (key, p)))
-                    .collect::<std::collections::HashMap<_, _>>()
+                    .filter_map(|(key, working)| {
+                        process::snapshot_hooked(key, customs, working).map(|p| (key, p))
+                    })
+                    .collect::<HashMap<_, _>>()
             })
             .await
             .map_err(io::Error::other)?;
@@ -268,7 +275,7 @@ pub async fn run_with(
                 let next = Arc::new(LiveView::new(&board, version, at));
                 let changed = {
                     let old = views.borrow();
-                    old.targets != next.targets || old.omitted != next.omitted
+                    !old.same_rows(&next)
                 };
                 if changed {
                     crate::counters::add(&crate::counters::VIEW_PUBLISHES, 1);
@@ -307,7 +314,7 @@ fn apply(
         if matches!(&event.kind, EventKind::Hook(h) if h.action == Action::Rescan)
             || matches!(&event.kind, EventKind::Hook(h) if h.action == Action::RunEnd
             && h.writer.is_empty()
-            && h.key.is_some_and(|key| board.agents().any(|a| {
+            && board.route(h).is_some_and(|key| board.agents().any(|a| {
                 a.key() == key && a.harness.rules().rescans_on_run_end
             })))
         {
@@ -402,6 +409,13 @@ fn operate(
     feed(board, history, at, input);
 }
 
+fn starts_work(action: &Action) -> bool {
+    matches!(
+        action,
+        Action::RunStart | Action::ToolStart | Action::AttentionRaise
+    )
+}
+
 #[cfg(feature = "attention")]
 fn submit_of(board: &Switchboard, kind: &EventKind) -> Option<Who> {
     let EventKind::Hook(hook) = kind else {
@@ -410,7 +424,7 @@ fn submit_of(board: &Switchboard, kind: &EventKind) -> Option<Who> {
     if hook.action != Action::RunStart || !hook.writer.is_empty() {
         return None;
     }
-    let key = hook.key.or_else(|| board.holder(&hook.session))?;
+    let key = board.route(hook)?;
     let agent = board.agents().find(|agent| agent.key() == key)?;
     let running = agent.spans.status().is_working();
     (!running).then_some(Who::Local(key))

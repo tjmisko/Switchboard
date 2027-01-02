@@ -8,7 +8,7 @@ use std::{
         atomic::{AtomicU32, Ordering},
     },
 };
-use switchboard::wm::{Wm, hyprland_instance};
+use switchboard::wm::{Wm, hyprland_instance, title_changes};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::UnixListener,
@@ -356,4 +356,29 @@ fn should_fail_when_no_instance_exists() {
     assert!(rt.block_on(Wm::Hyprland.windows()).is_err());
     assert!(rt.block_on(Wm::Hyprland.focus("0xabc")).is_err());
     assert!(!Wm::Hyprland.available());
+}
+
+#[test]
+fn should_report_every_title_change_when_one_replaces_another_at_once() {
+    let env = Env::new();
+    let dir = env.instance("sig", std::process::id() as i32);
+    env.set("HYPRLAND_INSTANCE_SIGNATURE", "sig");
+    let rt = runtime();
+    let _enter = rt.enter();
+    let _requests = UnixListener::bind(dir.join(".socket.sock")).unwrap();
+    let events = UnixListener::bind(dir.join(".socket2.sock")).unwrap();
+    rt.block_on(async {
+        let mut titles = title_changes().await.unwrap();
+        let (mut stream, _) = events.accept().await.unwrap();
+        stream
+            .write_all(
+                b"windowtitle>>ab\nwindowtitlev2>>ab,one, two\nwindowtitlev2>>broken\nactivewindowv2>>ab\nwindowtitlev2>>ab,three\n",
+            )
+            .await
+            .unwrap();
+        drop(stream);
+        assert_eq!(titles.recv().await, Some(("0xab".into(), "one, two".into())));
+        assert_eq!(titles.recv().await, Some(("0xab".into(), "three".into())));
+        assert_eq!(titles.recv().await, None);
+    });
 }

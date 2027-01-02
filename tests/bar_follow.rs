@@ -218,3 +218,26 @@ async fn should_print_only_its_own_cell_when_following_one_slot() {
         "a change to another slot printed a line"
     );
 }
+
+#[tokio::test]
+async fn should_empty_the_slot_by_itself_when_two_seconds_pass_with_no_window() {
+    let path = scratch("settles");
+    let key = process::key_for_pid(std::process::id() as i32).unwrap();
+    let since = chrono::Utc::now().timestamp_millis();
+    let view = json!({"version": 1, "publisher_pid": key.pid, "publisher_started": key.starttime,
+        "publisher_boot": format!("{:032x}", key.boot), "targets": [
+            {"boot":"01","pid":42,"starttime":100,"title":"one","project":"proj","agent":"claude",
+             "cwd":"","status":3,"windowless_since":since,"attachable":"ab12"}]});
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    config::atomic(&path, view.to_string().as_bytes()).unwrap();
+    let mut follower = Follower::start_slot(&path, 0);
+    assert_eq!(follower.line(SOON).await.unwrap()["shape"], "chip");
+    let settled = follower
+        .line(SOON * 5)
+        .await
+        .expect("line with no new feed");
+    assert_eq!(settled, json!({}));
+    let now = chrono::Utc::now().timestamp_millis();
+    assert!(now - since >= present::WINDOWLESS_DELAY_MS);
+    assert!(follower.line(QUIET).await.is_none());
+}
