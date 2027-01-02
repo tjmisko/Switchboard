@@ -952,8 +952,10 @@ fn write_sessions(tx: &rusqlite::Transaction, sessions: &[SessionRow]) -> rusqli
             harness = excluded.harness,
             provider = coalesce(excluded.provider, provider),
             model = coalesce(excluded.model, model),
-            parent_session = coalesce(parent_session, excluded.parent_session),
-            parent_kind = coalesce(parent_kind, excluded.parent_kind),
+            parent_session = CASE WHEN parent_kind = 'forked' AND excluded.parent_kind = 'continues'
+                THEN excluded.parent_session ELSE coalesce(parent_session, excluded.parent_session) END,
+            parent_kind = CASE WHEN parent_kind = 'forked' AND excluded.parent_kind = 'continues'
+                THEN excluded.parent_kind ELSE coalesce(parent_kind, excluded.parent_kind) END,
             project = coalesce(nullif(excluded.project, ''), project),
             title = coalesce(nullif(excluded.title, ''), title),
             first_seen = min(first_seen, excluded.first_seen),

@@ -1,7 +1,9 @@
 //! Hosts file and identity of board sessions from other hosts.
 
 use crate::{
-    model::agents::AgentKey, model::events::Place, model::live::Target, model::live::hidden,
+    model::agents::AgentKey,
+    model::events::Place,
+    model::live::{self, LiveView, Seat, Target, hidden},
 };
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
@@ -587,18 +589,11 @@ pub enum Merged<'a> {
 
 type Order<'a> = (bool, Option<(bool, Place)>, u8, &'a str, i64, i64);
 
-fn order<'a>(row: &Merged<'a>) -> Order<'a> {
+fn order<'a>(row: &Merged<'a>, seats: &HashMap<AgentKey, Seat>) -> Order<'a> {
     match row {
         Merged::Local(_, t) => {
-            let place = t.place.map(|p| (hidden(&p), p));
-            (
-                place.is_none(),
-                place,
-                0,
-                "",
-                t.observed_at,
-                t.key.parts().0.into(),
-            )
+            let (unplaced, place, observed_at, pid) = live::order(t, seats);
+            (unplaced, place, 0, "", observed_at, pid.into())
         }
         Merged::Remote(r) => {
             let place = r.place.map(|p| (hidden(&p), p));
@@ -615,13 +610,14 @@ fn order<'a>(row: &Merged<'a>) -> Order<'a> {
     }
 }
 
-pub fn merge<'a>(local: &'a [Target], remote: &'a [RemoteRow]) -> Vec<Merged<'a>> {
+pub fn merge<'a>(local: &'a LiveView, remote: &'a [RemoteRow]) -> Vec<Merged<'a>> {
     let mut rows: Vec<Merged<'a>> = local
+        .targets
         .iter()
         .enumerate()
         .map(|(i, t)| Merged::Local(i, t))
         .chain(remote.iter().map(Merged::Remote))
         .collect();
-    rows.sort_by(|a, b| order(a).cmp(&order(b)));
+    rows.sort_by(|a, b| order(a, &local.seats).cmp(&order(b, &local.seats)));
     rows
 }

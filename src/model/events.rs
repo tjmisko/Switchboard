@@ -76,6 +76,11 @@ pub enum EventKind {
         key: AgentKey,
         id: Option<String>,
     },
+    Descends {
+        session: String,
+        parent: String,
+        kind: ParentKind,
+    },
     StatusClaims(StatusClaims),
     Activity {
         active: bool,
@@ -224,6 +229,24 @@ impl ChildKind {
         match text {
             "workflow" => Self::Workflow,
             _ => Self::Plain,
+        }
+    }
+}
+
+/// Parent kind: how a session came from its parent: run inside it, continued from it, or forked from it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ParentKind {
+    Nested,
+    Continues,
+    Forked,
+}
+
+impl ParentKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Nested => "nested",
+            Self::Continues => "continues",
+            Self::Forked => "forked",
         }
     }
 }

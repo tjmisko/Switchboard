@@ -286,7 +286,7 @@ pub fn choose_any(
             .find(|r| r.key == key)
             .map(|r| RowId::Remote(r.key.clone()));
     }
-    let rows: Vec<(RowId, Status)> = federation::merge(&view.targets, remote)
+    let rows: Vec<(RowId, Status)> = federation::merge(view, remote)
         .into_iter()
         .filter_map(|m| match m {
             federation::Merged::Local(_, t) if !t.navigable() => None,

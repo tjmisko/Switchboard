@@ -417,6 +417,31 @@ fn should_record_the_parent_session_when_a_nested_session_is_written() {
 }
 
 #[test]
+fn should_keep_the_surer_parent_when_a_session_is_written_as_forked_and_as_continued() {
+    let parents = |rows: [(&str, &str); 2], tag: &str| {
+        let mut conn = history::open(&db_path(tag)).unwrap();
+        for (parent, kind) in rows {
+            let row = SessionRow {
+                parent_session: Some(parent.into()),
+                parent_kind: Some(kind.into()),
+                ..session_row("s")
+            };
+            let settled = Settled {
+                sessions: vec![row],
+                ..Default::default()
+            };
+            history::write_settled(&mut conn, &settled).unwrap();
+        }
+        let row = sessions_of(&conn, "s");
+        (row.2.unwrap(), row.3.unwrap())
+    };
+    let (fork, moved) = (("a", "forked"), ("b", "continues"));
+    let expected = ("b".to_owned(), "continues".to_owned());
+    assert_eq!(parents([fork, moved], "fork-first"), expected);
+    assert_eq!(parents([moved, fork], "moved-first"), expected);
+}
+
+#[test]
 fn should_keep_the_latest_model_and_widen_the_seen_range_when_a_session_is_written_again() {
     let mut conn = history::open(&db_path("session-update")).unwrap();
     let first = SessionRow {

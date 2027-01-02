@@ -2,7 +2,8 @@
 
 use crate::model::agents::Agent;
 use crate::model::agents::AgentKey;
-use crate::model::events::{Action, Event, EventKind, Hook};
+use crate::model::events::{Action, Event, EventKind, Hook, ParentKind};
+use crate::model::live::Seat;
 use crate::model::location::Location;
 use crate::model::status::Status;
 use crate::model::views::{Link, OWN, View, location_of};
@@ -37,6 +38,13 @@ pub(crate) struct Sighting {
     pub pane: String,
     pub at: i64,
     pub requests: Vec<(i64, Option<String>)>,
+}
+
+struct Parent {
+    session: String,
+    kind: ParentKind,
+    // The parent's rank in the order, kept for when its agent has gone.
+    rank: Option<(i64, i32)>,
 }
 
 /// Unbound hooks: hooks that arrived before their session was bound to an agent.
@@ -83,7 +91,7 @@ pub struct Switchboard {
     unbound: UnboundHooks,
     last_hooks: HashMap<AgentKey, i64>,
     bindings: Vec<BindingChange>,
-    parents: HashMap<String, String>,
+    parents: HashMap<String, Parent>,
     seen: HashMap<AgentKey, i64>,
     #[cfg(feature = "attention")]
     pub operator: crate::model::operator::Operator,
@@ -128,6 +136,7 @@ impl Switchboard {
             EventKind::Named { key, .. }
             | EventKind::AgentHidden { key, .. }
             | EventKind::AttachId { key, .. } => Some(*key),
+            EventKind::Descends { session, .. } => self.holder(session),
             EventKind::Usage(_)
             | EventKind::ViewDetect(_)
             | EventKind::ViewLinked { .. }
@@ -289,6 +298,11 @@ impl Switchboard {
                 agent.attach_id = id;
                 true
             }
+            EventKind::Descends {
+                session,
+                parent,
+                kind,
+            } => self.descend(session, parent, kind),
             EventKind::ReportedDetect {
                 source,
                 serial,
@@ -704,14 +718,14 @@ impl Switchboard {
     }
 
     fn session_row(&self, agent: &Agent, session: &str, previous: bool, seen: i64) -> SessionRow {
-        let parent_session = self.parents.get(session).cloned();
+        let parent = self.parents.get(session);
         SessionRow {
             session: session.into(),
             harness: agent.harness.name().into(),
             provider: agent.provider.clone().filter(|_| !previous),
             model: agent.model.clone().filter(|_| !previous),
-            parent_kind: parent_session.as_ref().map(|_| "nested".into()),
-            parent_session,
+            parent_kind: parent.map(|p| p.kind.as_str().into()),
+            parent_session: parent.map(|p| p.session.clone()),
             project: if previous {
                 String::new()
             } else {
@@ -738,6 +752,60 @@ impl Switchboard {
 
     pub fn hidden(&self, key: AgentKey) -> bool {
         self.live(key).is_some_and(|agent| agent.hidden)
+    }
+
+    fn descend(&mut self, session: String, parent: String, kind: ParentKind) -> bool {
+        if session == parent || self.holder(&session).is_none() {
+            return false;
+        }
+        let rank = match kind {
+            ParentKind::Continues => self.rank(&parent),
+            ParentKind::Nested | ParentKind::Forked => None,
+        };
+        if let Some(old) = self.parents.get(&session) {
+            let same = old.session == parent && old.kind == kind;
+            let learned = same && old.rank.is_none() && rank.is_some();
+            let surer = old.kind == ParentKind::Forked && kind == ParentKind::Continues;
+            if !learned && !surer {
+                return false;
+            }
+        }
+        self.parents.insert(
+            session,
+            Parent {
+                session: parent,
+                kind,
+                rank,
+            },
+        );
+        true
+    }
+
+    fn rank(&self, session: &str) -> Option<(i64, i32)> {
+        if let Some(rank) = self.parents.get(session).and_then(|parent| parent.rank) {
+            return Some(rank);
+        }
+        let agent = self.live(self.holder(session)?)?;
+        Some((agent.observed_at, agent.key().parts().0))
+    }
+
+    pub fn seat(&self, agent: &Agent) -> Option<Seat> {
+        let parent = self.parents.get(agent.session.as_deref()?)?;
+        let (observed_at, pid) = parent.rank?;
+        let holder = self.holder(&parent.session);
+        if holder.is_some_and(|key| !self.hidden(key)) {
+            return None;
+        }
+        let terminal = holder.and_then(AgentKey::process);
+        let left = self.views.iter().find(|v| Some(v.terminal) == terminal);
+        Some(Seat {
+            place: self
+                .location(agent.key())
+                .and_then(|location| self.place(location))
+                .or_else(|| self.place(left?.location)),
+            observed_at,
+            pid,
+        })
     }
 
     fn hide(&mut self, key: AgentKey, hidden: bool) -> bool {
@@ -994,7 +1062,11 @@ impl Switchboard {
                 source,
             });
             if let Some(parent) = parent_session {
-                self.parents.entry(session.to_string()).or_insert(parent);
+                self.parents.entry(session.to_string()).or_insert(Parent {
+                    session: parent,
+                    kind: ParentKind::Nested,
+                    rank: None,
+                });
             }
         }
         true
