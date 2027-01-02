@@ -101,8 +101,8 @@ fn should_decode_a_record_with_no_parent_as_none() {
 #[test]
 fn should_give_a_nested_row_no_location_when_it_has_no_tty() {
     let board = board_with_nested();
-    assert!(agent(&board, 10).location.is_some());
-    assert!(agent(&board, 20).location.is_none());
+    assert!(board.location(key(10).into()).is_some());
+    assert!(board.location(key(20).into()).is_none());
 }
 
 fn fake_stat(pid: i32, ppid: i32, tty: i32, comm: &str) -> Stat {

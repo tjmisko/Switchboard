@@ -12,7 +12,8 @@ Update this file in the same change that adds or renames a type.
 | Agent key | `AgentKey` | What makes an agent this agent and not another: a process lifetime, or a serial for an agent reported over the events socket. | Unique among all agents the daemon has seen. Comparable; nothing else is assumed. |
 | Host | `Host` | What an agent runs as, and so how it is known and how it ends: a process, or a report source. | Fixed for an agent's whole life. The agent's key comes from it. |
 | Process | `Process`, `ProcessKey` | An OS process read at one instant, and the identity of its lifetime (pid, start time, boot). | A `ProcessKey` is never reused, even when the pid is. |
-| Location | `Location` | Where an agent can be reached on screen. | Opaque to the core. Two agents never share one. |
+| View | `View` | One terminal, and the agent it shows now. | Has exactly one location. Shows at most one agent, shows nothing, or is unknown. |
+| Location | `Location` | Where a view is on screen. | Opaque to the core. Two views never share one. |
 | Pane | `Pane` | The smallest thing a terminal can bring forward by itself: a WezTerm pane, a kitty window, a tmux pane, a Terminal.app tab. | Has exactly one location and one hint for finding its window. |
 | Window | `Window` | A top-level window as the desktop lists it. | Its address is unique within one listing. On macOS one window may stand for a whole app. |
 | Terminal | `Terminal` | A program that owns panes. | Listed in one table. |

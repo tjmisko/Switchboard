@@ -81,7 +81,7 @@ fn should_mark_a_session_navigable_when_it_has_a_location() {
 #[test]
 fn should_derive_a_tty_location_when_the_process_has_a_tty() {
     let board = board_with(&[process(1, 7), process(2, 0)]);
-    let locations: Vec<_> = board.agents().map(|a| a.location).collect();
+    let locations: Vec<_> = board.agents().map(|a| board.location(a.key())).collect();
     assert_eq!(locations, [Some(Location::Tty(7)), None]);
 }
 

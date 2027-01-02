@@ -2,7 +2,6 @@
 
 use crate::Process;
 use crate::harness::{Harness, Source};
-use crate::model::location::Location;
 use crate::process::ProcessKey;
 
 const REPORTED_PID: i32 = i32::MAX;
@@ -84,7 +83,6 @@ pub struct Agent {
     pub host: Host,
     pub harness: Harness,
     pub cwd: Option<std::path::PathBuf>,
-    pub location: Option<Location>,
     pub observed_at: i64,
     pub ended_at: Option<i64>,
     pub session: Option<String>,
@@ -100,25 +98,18 @@ pub struct Agent {
 
 impl Agent {
     pub fn new(process: Process, at: i64) -> Self {
-        let location = (process.tty != 0).then_some(Location::Tty(process.tty));
         let (harness, cwd, parent) = (process.harness, process.cwd.clone(), process.parent);
-        let mut agent = Self::build(Host::Process(process), harness, cwd, location, at);
+        let mut agent = Self::build(Host::Process(process), harness, cwd, at);
         agent.parent = parent;
         agent
     }
 
     pub fn reported(source: Source, serial: u64, cwd: Option<std::path::PathBuf>, at: i64) -> Self {
         let host = Host::Reported { source, serial };
-        Self::build(host, Harness::External(source), cwd, None, at)
+        Self::build(host, Harness::External(source), cwd, at)
     }
 
-    fn build(
-        host: Host,
-        harness: Harness,
-        cwd: Option<std::path::PathBuf>,
-        location: Option<Location>,
-        at: i64,
-    ) -> Self {
+    fn build(host: Host, harness: Harness, cwd: Option<std::path::PathBuf>, at: i64) -> Self {
         Self {
             title: harness.name().to_string(),
             project: cwd
@@ -134,7 +125,6 @@ impl Agent {
             host,
             harness,
             cwd,
-            location,
             observed_at: at,
             ended_at: None,
             session: None,

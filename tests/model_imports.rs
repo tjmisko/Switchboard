@@ -7,7 +7,7 @@ const EDGES: [&str; 12] = [
     "wm", "terminal", "nav", "history", "present", "bar", "codex", "claude", "pi", "mux", "board",
     "adapter",
 ];
-const MODEL_FILES: [&str; 9] = [
+const MODEL_FILES: [&str; 10] = [
     "agents",
     "events",
     "ingest",
@@ -17,6 +17,7 @@ const MODEL_FILES: [&str; 9] = [
     "status",
     "switchboard",
     "tasks",
+    "views",
 ];
 
 fn edge_imports(source: &str) -> Vec<String> {
