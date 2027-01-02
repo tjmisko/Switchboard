@@ -5,6 +5,7 @@ use crate::model::location::Location;
 use crate::model::status::Status;
 use crate::model::switchboard::Switchboard;
 use crate::model::views::View;
+use std::collections::HashMap;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Target {
@@ -44,6 +45,7 @@ pub struct LiveView {
     pub omitted: usize,
     pub hidden: Vec<Target>,
     pub views: Vec<View>,
+    pub attach_ids: HashMap<AgentKey, String>,
 }
 
 impl LiveView {
@@ -92,6 +94,11 @@ impl LiveView {
             omitted,
             hidden,
             views: board.views().copied().collect(),
+            attach_ids: board
+                .agents()
+                .filter(|a| a.ended_at.is_none())
+                .filter_map(|a| Some((a.key(), a.attach_id.clone()?)))
+                .collect(),
         }
     }
 
@@ -100,6 +107,7 @@ impl LiveView {
             && self.omitted == other.omitted
             && self.hidden == other.hidden
             && self.views == other.views
+            && self.attach_ids == other.attach_ids
     }
 
     pub fn views_itself(&self, agent: AgentKey) -> bool {
@@ -110,7 +118,19 @@ impl LiveView {
 
     pub fn json(&self) -> serde_json::Value {
         serde_json::json!({"v": 2, "version": self.version, "generated_at": self.generated_at, "omitted": self.omitted,
-            "targets": self.targets.iter().map(Target::json).collect::<Vec<_>>()})
+            "targets": self.targets.iter().map(|t| self.row(t)).collect::<Vec<_>>()})
+    }
+
+    fn row(&self, target: &Target) -> serde_json::Value {
+        let mut row = target.json();
+        row["views"] = self
+            .views
+            .iter()
+            .filter(|view| view.shows(target.key))
+            .map(terminal)
+            .collect();
+        row["attachable"] = self.attach_ids.get(&target.key).cloned().into();
+        row
     }
 }
 
@@ -153,6 +173,14 @@ impl Target {
         }
         row
     }
+}
+
+fn terminal(view: &View) -> serde_json::Value {
+    let key = view.terminal;
+    serde_json::json!({
+        "pid": key.pid, "starttime": key.starttime, "boot": format!("{:032x}", key.boot),
+        "tty": view.location.tty().unwrap_or(0),
+    })
 }
 
 fn held(held: &crate::model::tasks::Held) -> serde_json::Value {

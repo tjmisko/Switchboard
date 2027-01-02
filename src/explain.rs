@@ -6,6 +6,7 @@ use crate::{
     model::spans::{Evidence, Spans},
     model::status::Status,
     model::tasks::{Classifier, Decided, TaskId},
+    model::views::{Link, View},
     view::{History, Window},
 };
 use tokio::sync::{mpsc, oneshot};
@@ -90,6 +91,31 @@ pub fn pick(history: &History, pid: i32) -> Option<&Agent> {
         .iter()
         .filter(|a| a.process().is_some_and(|p| p.pid == pid))
         .max_by_key(|a| (a.ended_at.is_none(), a.observed_at))
+}
+
+pub fn report_views(history: &History, views: &[View], pid: i32) -> String {
+    let agent = pick(history, pid).map(Agent::key);
+    let mut out = String::new();
+    for view in views {
+        if view.terminal.pid != pid && agent.is_none_or(|key| !view.shows(key)) {
+            continue;
+        }
+        let tty = view.location.tty().and_then(crate::sys::tty_path);
+        let at = tty.map_or(String::new(), |path| format!(" on {}", path.display()));
+        let shows = match view.link {
+            Link::Agent(key) => match key.process() {
+                Some(process) => format!("shows pid {}", process.pid),
+                None => format!("shows reported {}", key.parts().1),
+            },
+            Link::Nothing => "shows no session".into(),
+            Link::Unknown => "shows an unknown session".into(),
+        };
+        out += &format!(
+            "view: pid {}{at} {shows}: {}\n",
+            view.terminal.pid, view.evidence
+        );
+    }
+    out
 }
 
 pub fn report_tasks(agent: &Agent, classifier: &Classifier, now: i64) -> String {
@@ -217,22 +243,27 @@ pub async fn run(queries: &mpsc::Sender<Query>, argument: &str, classifier: &Cla
         return "error: usage: explain [--tasks] PID\n".into();
     };
     let (reply, response) = oneshot::channel();
+    let (views_reply, views) = oneshot::channel();
     let window = Window {
         day: String::new(),
         start: 0,
         end: i64::MAX,
     };
-    if queries.send(Query::new(window, reply)).await.is_err() {
+    let mut query = Query::new(window, reply);
+    query.views = Some(views_reply);
+    if queries.send(query).await.is_err() {
         return "error: store unavailable\n".into();
     }
     let Ok(history) = response.await else {
         return "error: store unavailable\n".into();
     };
+    let views = report_views(&history, &views.await.unwrap_or_default(), pid);
     match pick(&history, pid) {
         Some(agent) if tasks => {
             report_tasks(agent, classifier, chrono::Utc::now().timestamp_millis())
         }
-        Some(agent) => report(agent, chrono::Utc::now().timestamp_millis()),
+        Some(agent) => report(agent, chrono::Utc::now().timestamp_millis()) + &views,
+        None if !tasks && !views.is_empty() => views,
         None => format!("error: no session with pid {pid}\n"),
     }
 }

@@ -8,6 +8,7 @@ use crate::{
     model::events::{Action, Event, EventKind},
     model::live::LiveView,
     model::switchboard::Switchboard,
+    model::views::View,
     process, report,
 };
 use std::{collections::HashMap, io, sync::Arc};
@@ -18,6 +19,7 @@ const ENDED_GRACE_MS: i64 = 60_000;
 pub struct Query {
     pub window: crate::view::Window,
     pub reply: oneshot::Sender<crate::view::History>,
+    pub views: Option<oneshot::Sender<Vec<View>>>,
     #[cfg(feature = "attention")]
     pub operator: Option<oneshot::Sender<crate::stored::LiveTail>>,
 }
@@ -27,6 +29,7 @@ impl Query {
         Self {
             window,
             reply,
+            views: None,
             #[cfg(feature = "attention")]
             operator: None,
         }
@@ -110,6 +113,9 @@ pub async fn run_with(
             },
             Some(query) = queries.recv() => {
                 let agents = board.agents().filter(|a| a.observed_at < query.window.end && a.ended_at.is_none_or(|end| end > query.window.start)).cloned().collect();
+                if let Some(views) = query.views {
+                    let _ = views.send(board.views().copied().collect());
+                }
                 let edges = history.edges_around(query.window.start, query.window.end);
                 let _ = query.reply.send(crate::view::History { version, generated_at, agents, usage: Vec::new(), activity: edges.activity, focus: edges.focus });
                 #[cfg(feature = "attention")]

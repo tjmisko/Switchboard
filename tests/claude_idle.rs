@@ -130,7 +130,7 @@ mod sample {
         model::events::{Action, EventKind},
         model::live::{LiveView, Target},
         model::status::Status,
-        model::views::{Link, View},
+        model::views::{Link, OWN, View},
         nav::{PaneSample, PaneTitle},
         process::ProcessKey,
     };
@@ -172,6 +172,7 @@ mod sample {
                 terminal: target.key.process().unwrap(),
                 location: target.location.unwrap(),
                 link: Link::Agent(target.key),
+                evidence: OWN,
             })
             .collect();
         LiveView {

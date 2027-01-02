@@ -5,11 +5,14 @@ use crate::model::agents::AgentKey;
 use crate::model::events::{Action, Event, EventKind, Hook};
 use crate::model::location::Location;
 use crate::model::status::Status;
-use crate::model::views::{Link, View, location_of};
+use crate::model::views::{Link, OWN, View, location_of};
+use crate::process::ProcessKey;
 use crate::settled::{AgentRow, BindingChange, ClosedAttention, RunRow, SessionRow, Settled};
 use std::collections::{HashMap, HashSet, VecDeque};
 
 const MAX_UNBOUND: usize = 4096;
+const ENDED: &str = "the agent it showed has ended";
+const PARKED: &str = "its own session has moved to another agent";
 
 /// Evidence: where a session binding came from, with what that source must satisfy.
 pub(crate) enum Evidence<'a> {
@@ -122,9 +125,12 @@ impl Switchboard {
             EventKind::ToolWaitObserved(w) => Some(w.key),
             EventKind::WorkflowObserved { key, .. } => Some(*key),
             EventKind::WorkerObserved { child, .. } => Some(child.key),
-            EventKind::Named { key, .. } | EventKind::AgentHidden { key, .. } => Some(*key),
+            EventKind::Named { key, .. }
+            | EventKind::AgentHidden { key, .. }
+            | EventKind::AttachId { key, .. } => Some(*key),
             EventKind::Usage(_)
             | EventKind::ViewDetect(_)
+            | EventKind::ViewLinked { .. }
             | EventKind::ToolCallObserved(_)
             | EventKind::Placement(_)
             | EventKind::StatusClaims(_)
@@ -174,6 +180,47 @@ impl Switchboard {
         changed
     }
 
+    fn claim_all(&mut self, at: i64) -> bool {
+        let mut changed = false;
+        for agent in self.agents.iter_mut().filter(|a| a.ended_at.is_none()) {
+            if agent.spans.set_claim(
+                self.claim_source,
+                location_of(&self.views, agent.key()).and_then(|l| self.claims.get(&l).copied()),
+                at,
+            ) {
+                agent
+                    .spans
+                    .project(agent.session_started_at, agent.ended_at, self.horizon);
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    fn relink(
+        &mut self,
+        terminal: ProcessKey,
+        mut link: Link,
+        mut evidence: &'static str,
+        at: i64,
+    ) -> bool {
+        if let Link::Agent(key) = link
+            && self.contains(key)
+            && self.live(key).is_none()
+        {
+            (link, evidence) = (Link::Unknown, ENDED);
+        }
+        let Some(view) = self.views.iter_mut().find(|v| v.terminal == terminal) else {
+            return false;
+        };
+        if (view.link, view.evidence) == (link, evidence) {
+            return false;
+        }
+        (view.link, view.evidence) = (link, evidence);
+        self.claim_all(at);
+        true
+    }
+
     fn detect(&mut self, mut agent: Agent) -> bool {
         let key = agent.key();
         if self.index.contains_key(&key) {
@@ -189,6 +236,9 @@ impl Switchboard {
         self.sightings.remove(&key);
         let views = self.views.len();
         self.views.retain(|v| Some(v.terminal) != key.process());
+        for view in self.views.iter_mut().filter(|v| v.shows(key)) {
+            (view.link, view.evidence) = (Link::Unknown, ENDED);
+        }
         let Some(a) = self.agents.iter_mut().find(|a| a.key() == key) else {
             return self.views.len() != views;
         };
@@ -222,7 +272,23 @@ impl Switchboard {
                 self.views.push(view);
                 true
             }
+            EventKind::ViewLinked {
+                terminal,
+                link,
+                evidence,
+            } => self.relink(terminal, link, evidence, event.at),
             EventKind::AgentHidden { key, hidden } => self.hide(key, hidden),
+            EventKind::AttachId { key, id } => {
+                let Some(agent) = self
+                    .agents
+                    .iter_mut()
+                    .find(|a| a.key() == key && a.ended_at.is_none() && a.attach_id != id)
+                else {
+                    return false;
+                };
+                agent.attach_id = id;
+                true
+            }
             EventKind::ReportedDetect {
                 source,
                 serial,
@@ -404,21 +470,7 @@ impl Switchboard {
             EventKind::StatusClaims(claims) => {
                 self.claim_source = claims.source;
                 self.claims = claims.claims;
-                let mut changed = false;
-                for agent in self.agents.iter_mut().filter(|a| a.ended_at.is_none()) {
-                    if agent.spans.set_claim(
-                        self.claim_source,
-                        location_of(&self.views, agent.key())
-                            .and_then(|l| self.claims.get(&l).copied()),
-                        event.at,
-                    ) {
-                        agent
-                            .spans
-                            .project(agent.session_started_at, agent.ended_at, self.horizon);
-                        changed = true;
-                    }
-                }
-                changed
+                self.claim_all(event.at)
             }
             EventKind::TaskStarted(declared) => {
                 let Some(agent) = self.task_agent(declared.key, &declared.session) else {
@@ -702,11 +754,11 @@ impl Switchboard {
             .iter_mut()
             .find(|v| Some(v.terminal) == key.process())
         {
-            view.link = if hidden {
-                Link::Unknown
-            } else {
-                Link::Agent(key)
-            };
+            if !hidden {
+                (view.link, view.evidence) = (Link::Agent(key), OWN);
+            } else if view.shows_itself() {
+                (view.link, view.evidence) = (Link::Unknown, PARKED);
+            }
         }
         true
     }

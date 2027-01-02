@@ -2,7 +2,7 @@
 
 use crate::model::agents::AgentKey;
 use crate::model::tasks::{EndReason, ProcessOrigin, Role, ServiceState, TaskId, TaskKind};
-use crate::model::views::View;
+use crate::model::views::{Link, View};
 use crate::process::{Process, ProcessKey};
 
 #[derive(Debug, Clone)]
@@ -29,6 +29,11 @@ pub enum EventKind {
         cwd: Option<std::path::PathBuf>,
     },
     ViewDetect(View),
+    ViewLinked {
+        terminal: ProcessKey,
+        link: Link,
+        evidence: &'static str,
+    },
     ProcessDeath(ProcessKey),
     ReportedEnd {
         serial: u64,
@@ -66,6 +71,10 @@ pub enum EventKind {
     AgentHidden {
         key: AgentKey,
         hidden: bool,
+    },
+    AttachId {
+        key: AgentKey,
+        id: Option<String>,
     },
     StatusClaims(StatusClaims),
     Activity {

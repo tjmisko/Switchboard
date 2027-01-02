@@ -166,6 +166,7 @@ fn viewer(pid: i32) -> View {
         terminal: key(pid),
         location: Location::Tty(TTY),
         link: Link::Unknown,
+        evidence: "nothing has said yet",
     }
 }
 

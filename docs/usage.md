@@ -22,7 +22,8 @@ switchboard metrics
 `focus`. Discovery alone shows unknown status. Hooks provide status evidence.
 
 `switchboard explain PID` prints the evidence that decided a session's status, how
-long ago it opened, and the open evidence that agreed or lost.
+long ago it opened, and the open evidence that agreed or lost. It also prints each
+terminal that shows the session, or that the PID owns, with the evidence for it.
 `switchboard explain --tasks PID` lists the session's tasks, each with its role and
 the signal that decided it.
 
