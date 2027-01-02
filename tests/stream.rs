@@ -1,12 +1,16 @@
 use serde_json::{Value, json};
 use std::{
+    collections::HashMap,
     sync::{
         Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
     },
     time::Duration,
 };
-use switchboard::stream::{self, MAX_LINE};
+use switchboard::{
+    connection::Connection,
+    stream::{self, MAX_LINE},
+};
 use tokio::{
     io::{AsyncBufReadExt, BufReader},
     sync::Notify,
@@ -295,6 +299,24 @@ fn should_mark_only_local_rows_that_are_reattachable_when_marking_a_view() {
             Value::Null,
             Value::Null
         ]
+    );
+}
+
+#[test]
+fn should_add_clients_only_to_the_local_rows_they_show_when_marking_a_view() {
+    let mut view = json!({"targets": [
+        {"pid": 1}, {"pid": 2}, {"pid": 1, "remote": true}, {"pid": "x"}, {},
+    ]});
+    let shown = Connection::Mosh {
+        server: "203.0.113.7:60001".parse().unwrap(),
+    };
+    stream::mark_clients(&mut view, &HashMap::from([(1, vec![shown])]));
+    assert_eq!(
+        view["targets"],
+        json!([
+            {"pid": 1, "clients": [{"kind": "mosh", "server": "203.0.113.7:60001"}]},
+            {"pid": 2}, {"pid": 1, "remote": true}, {"pid": "x"}, {},
+        ])
     );
 }
 

@@ -39,6 +39,10 @@ The line may repeat:
 wrapper queue run    # queue run -- cargo test counts as cargo test
 ```
 
+`attach mosh` makes `focus` reach a session on another host over mosh when it opens
+a window for it; the default is `attach ssh`. See
+[live.md](live.md#reattaching).
+
 ## Session summaries
 
 Off by default. A `summarize` line in the config file names a command, and the

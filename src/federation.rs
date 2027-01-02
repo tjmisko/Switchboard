@@ -1,6 +1,7 @@
 //! Hosts file and identity of board sessions from other hosts.
 
 use crate::{
+    connection::{self, Connection},
     model::agents::AgentKey,
     model::events::Place,
     model::live::{self, LiveView, Seat, Target, hidden},
@@ -202,6 +203,7 @@ pub struct Row {
     pub starttime: u64,
     pub status: u8,
     pub fields: Value,
+    pub clients: Vec<Connection>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -282,6 +284,7 @@ fn parse_row(row: &Value) -> Option<Row> {
         starttime: row["starttime"].as_u64()?,
         status,
         fields,
+        clients: connection::parse_clients(&row["clients"]),
     })
 }
 
@@ -404,7 +407,8 @@ impl Hosts {
         };
         let newer = match &state.snapshot {
             None => true,
-            Some(old) if old.publisher == snapshot.publisher => snapshot.version > old.version,
+            // A row's clients change without a new version of the host's view.
+            Some(old) if old.publisher == snapshot.publisher => snapshot.version >= old.version,
             Some(old) if old.publisher.2 == snapshot.publisher.2 => {
                 snapshot.publisher.1 > old.publisher.1
             }
@@ -671,6 +675,8 @@ pub struct RemoteRow {
     pub spot: Option<Spot>,
     pub place: Option<Place>,
     pub observed_at: i64,
+    /// The connections the host says show this row.
+    pub clients: Vec<Connection>,
     pub json: Value,
 }
 
@@ -714,6 +720,7 @@ pub fn render(hosts: &Hosts, bindings: &Bindings, screen: &Screen, now: i64) -> 
                 stale,
                 spot,
                 place,
+                clients: row.clients.clone(),
                 json,
             }
         })

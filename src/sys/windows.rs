@@ -8,9 +8,9 @@
 //!
 //! The parts that need no Windows API are in `winlogic`.
 
-use super::{ProcState, Stat, winlogic};
+use super::{ProcState, Socket, Stat, winlogic};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     ffi::{OsStr, c_void},
     fs::File,
     io,
@@ -569,6 +569,11 @@ fn listener_pids(family: u32, row_words: usize) -> Vec<u32> {
             .collect();
     }
     Vec::new()
+}
+
+/// Not read on this OS.
+pub fn sockets(_pids: &[i32]) -> HashMap<i32, Vec<Socket>> {
+    HashMap::new()
 }
 
 /// Which of `pids` own a listening TCP socket.

@@ -1,6 +1,8 @@
 mod common;
 
 use serde_json::json;
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 use std::{
     io::{BufRead, BufReader},
     path::{Path, PathBuf},
@@ -36,6 +38,7 @@ fn row(stale: bool, reattach: Option<bool>) -> RemoteRow {
         suspended: false,
         stale,
         spot: None,
+        clients: Vec::new(),
         place: None,
         observed_at: 0,
         json,
@@ -231,6 +234,69 @@ fn should_build_no_command_when_the_terminal_is_empty() {
     assert_eq!(
         reattach::spawn_args(&[], Path::new("/bin/sb"), &key()),
         None
+    );
+}
+
+#[test]
+fn should_run_attach_through_a_shell_when_the_host_is_reached_over_mosh() {
+    let args = reattach::mosh_args(&key());
+    assert_eq!(args[..4], ["--", &key().host, "sh", "-c"]);
+    let attach = format!("~/.local/bin/switchboard attach {}", key().tail());
+    assert!(args[4].starts_with(&attach), "{}", args[4]);
+    assert_eq!(args.len(), 5);
+}
+
+// Runs `attach` with a `mosh` and an `ssh` that only record that they ran.
+#[cfg(unix)]
+fn programs_run(name: &str, config: &str, mosh: Option<&str>) -> String {
+    let dir = common::temp(name);
+    let ran = dir.join("ran");
+    let fake = |program: &str, status: &str| {
+        let path = dir.join(program);
+        let script = format!(
+            "#!/bin/sh\necho {program} >> '{}'\nexit {status}\n",
+            ran.display()
+        );
+        std::fs::write(&path, script).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    fake("ssh", "0");
+    if let Some(status) = mosh {
+        fake("mosh", status);
+    }
+    std::fs::write(dir.join("config"), config).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_switchboard"))
+        .args(["attach", &key().selector()])
+        .env("PATH", &dir)
+        .env("SWITCHBOARD_CONFIG", dir.join("config"))
+        .env("SWITCHBOARD_RUNTIME_DIR", &dir)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    std::fs::read_to_string(ran).unwrap()
+}
+
+#[cfg(unix)]
+#[test]
+fn should_attach_over_mosh_only_when_the_config_asks_for_it() {
+    assert_eq!(programs_run("attach-ssh", "", Some("0")), "ssh\n");
+    assert_eq!(
+        programs_run("attach-mosh", "attach mosh\n", Some("0")),
+        "mosh\n"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn should_fall_back_to_ssh_when_mosh_fails_or_is_missing() {
+    assert_eq!(
+        programs_run("attach-failed", "attach mosh\n", Some("1")),
+        "mosh\nssh\n"
+    );
+    assert_eq!(
+        programs_run("attach-missing", "attach mosh\n", None),
+        "ssh\n"
     );
 }
 

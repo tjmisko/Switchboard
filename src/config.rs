@@ -163,6 +163,7 @@ struct Lines {
     listen: Option<String>,
     summarize: Option<String>,
     terminal: Option<String>,
+    attach: Option<String>,
     plan: Option<String>,
     prices: Option<String>,
     pricing: Option<String>,
@@ -336,6 +337,7 @@ fn parse_lines(text: &str) -> io::Result<Lines> {
             "listen" => &mut lines.listen,
             "summarize" => &mut lines.summarize,
             "terminal" => &mut lines.terminal,
+            "attach" => &mut lines.attach,
             "plan" => &mut lines.plan,
             "prices" => &mut lines.prices,
             "pricing" => &mut lines.pricing,
@@ -353,6 +355,11 @@ fn parse_lines(text: &str) -> io::Result<Lines> {
         if key == "record" {
             record_name(value)
                 .map_err(|e| io::Error::other(format!("config line {number}: {e}")))?;
+        }
+        if key == "attach" && !matches!(value, "ssh" | "mosh") {
+            return Err(io::Error::other(format!(
+                "config line {number}: attach must be ssh or mosh, not {value:?}"
+            )));
         }
         if key == "pricing" && !matches!(value, "on" | "off") {
             return Err(io::Error::other(format!(
@@ -530,6 +537,21 @@ pub fn terminal() -> io::Result<Vec<String>> {
     let stats = crate::sys::recent(crate::sys::RECENT);
     let running: Vec<&str> = stats.iter().map(|stat| stat.comm.as_str()).collect();
     resolve_terminal(file.as_deref(), &running)
+}
+
+/// Whether `switchboard attach` reaches a host over mosh rather than ssh.
+pub fn resolve_attach_mosh(file: Option<&str>) -> io::Result<bool> {
+    let lines = parse_lines(file.unwrap_or_default())?;
+    Ok(lines.attach.as_deref() == Some("mosh"))
+}
+
+pub fn attach_mosh() -> io::Result<bool> {
+    let file = match std::fs::read_to_string(config_path()) {
+        Ok(text) => Some(text),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
+    resolve_attach_mosh(file.as_deref())
 }
 
 pub fn resolve_plan(file: Option<&str>) -> io::Result<Option<PathBuf>> {

@@ -15,14 +15,14 @@ const FIRST_REPORT: Duration = Duration::from_millis(500);
 const REPORT_AGAIN: Duration = Duration::from_secs(30);
 const REPORT_RETRY: Duration = Duration::from_secs(5);
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TmuxPane {
     pub socket: String,
     pub server: i32,
     pub pane: String,
 }
 
-fn var<'a>(environ: &'a [u8], name: &str) -> Option<&'a str> {
+pub(crate) fn var<'a>(environ: &'a [u8], name: &str) -> Option<&'a str> {
     environ.split(|b| *b == 0).find_map(|entry| {
         let value = entry.strip_prefix(name.as_bytes())?.strip_prefix(b"=")?;
         std::str::from_utf8(value).ok()
@@ -79,12 +79,16 @@ pub fn parse_tail(tail: &str) -> Option<ProcessKey> {
     })
 }
 
+/// The tmux pane a live process runs in.
+pub fn pane_of(key: ProcessKey) -> Option<TmuxPane> {
+    if crate::process::key_for_pid(key.pid) != Some(key) {
+        return None;
+    }
+    tmux_pane(&crate::sys::environ(key.pid)?)
+}
+
 pub fn reattachable(key: ProcessKey) -> bool {
-    crate::process::key_for_pid(key.pid) == Some(key)
-        && crate::sys::environ(key.pid)
-            .as_deref()
-            .and_then(tmux_pane)
-            .is_some()
+    pane_of(key).is_some()
 }
 
 pub fn ssh_args(key: &RemoteKey) -> Vec<String> {
@@ -95,6 +99,19 @@ pub fn ssh_args(key: &RemoteKey) -> Vec<String> {
         format!("~/.local/bin/{}", crate::config::NAME),
         "attach".into(),
         key.tail(),
+    ]
+}
+
+/// mosh starts a program without a shell, so `sh` finds the home directory. mosh also drops
+/// the exit status, so a failure waits for Enter on the host, where its message is.
+pub fn mosh_args(key: &RemoteKey) -> Vec<String> {
+    let attach = format!("~/.local/bin/{} attach {}", crate::config::NAME, key.tail());
+    vec![
+        "--".into(),
+        key.host.clone(),
+        "sh".into(),
+        "-c".into(),
+        format!("{attach} || {{ printf 'press Enter to close'; read -r _; }}"),
     ]
 }
 
@@ -139,7 +156,7 @@ pub fn spawn_args(
     Some((program.clone(), args))
 }
 
-fn find_tmux(server: i32) -> PathBuf {
+pub(crate) fn find_tmux(server: i32) -> PathBuf {
     let from_server = crate::sys::cmdline(server)
         .and_then(|argv| argv.into_iter().next())
         .map(PathBuf::from)
@@ -189,6 +206,25 @@ async fn keep_reporting(key: RemoteKey, mut told: bool) {
     }
 }
 
+// Whether mosh ran and ended well. ssh takes its place otherwise.
+async fn over_mosh(key: &RemoteKey) -> bool {
+    match crate::config::attach_mosh() {
+        Ok(true) => {}
+        Ok(false) => return false,
+        Err(error) => {
+            eprintln!("switchboard: {error}; using ssh");
+            return false;
+        }
+    }
+    let mut mosh = tokio::process::Command::new("mosh");
+    match mosh.args(mosh_args(key)).status().await {
+        Ok(status) if status.success() => return true,
+        Ok(_) => eprintln!("switchboard: mosh failed; using ssh"),
+        Err(error) => eprintln!("switchboard: mosh: {error}; using ssh"),
+    }
+    false
+}
+
 async fn attach_remote(selector: &str) -> io::Result<()> {
     let key = RemoteKey::from_selector(selector)
         .ok_or_else(|| io::Error::other("attach: malformed selector"))?;
@@ -201,6 +237,10 @@ async fn attach_remote(selector: &str) -> io::Result<()> {
         let mut out = io::stdout();
         let _ = out.write_all(&bytes);
         let _ = out.flush();
+    }
+    if over_mosh(&key).await {
+        reports.abort();
+        return Ok(());
     }
     let status = tokio::process::Command::new("ssh")
         .args(ssh_args(&key))

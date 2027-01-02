@@ -91,9 +91,16 @@ The remote host needs no update for this.
 Another program can report the same with `switchboard tty-bind SELECTOR PID`, where PID is a
 local process that shows the session on its own tty. It reports one row for each process.
 
-A session you start with plain `ssh` has no `attach`. Only WezTerm can bind it: the remote
-daemon sets the user variable `SWITCHBOARD_SESSION`, and `switchboard.lua` passes it on with
-`pane-bind`. In other terminals the row stays unbound.
+A window you open yourself, with `mosh HOST -- tmux ...` or `ssh -t HOST tmux ...`, is found
+by its connection, also in every terminal. The host's stream names the connections that show
+each session, and the hub looks for the same ones among its own mosh and ssh clients. The
+host must run Linux and a Switchboard that sends the connections. The binding follows the
+pane selected in tmux within a few seconds. Limits are in
+[the design note](design/federation.md#connections-that-show-a-row).
+
+In WezTerm a plain `ssh` window is bound without that: the remote daemon sets the user
+variable `SWITCHBOARD_SESSION`, and `switchboard.lua` passes it on with `pane-bind`. mosh
+drops the variable.
 
 When several windows show one session, `focus` raises the one bound last.
 
@@ -117,6 +124,16 @@ terminal that is running: WezTerm first, then foot, kitty or Alacritty.
 
 ```
 terminal wezterm start --
+```
+
+`attach mosh` in the config file reaches the host over mosh instead of ssh, so the
+window survives sleep and a change of network. Both machines need mosh, and the host's
+firewall must let its UDP ports through (60000 to 61000 by default). If mosh is missing
+or exits with an error, ssh is used. If the UDP ports are blocked, mosh keeps trying
+instead: press `Ctrl-^ .` to leave it.
+
+```
+attach mosh
 ```
 
 ## Live socket

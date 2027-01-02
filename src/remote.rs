@@ -4,6 +4,7 @@ use crate::federation::{
     self, Bindings, Hosts, Line, PaneId, Read, RemoteKey, RemoteView, Screen, Viewer, render,
 };
 use crate::{
+    connection,
     process::{self, ProcessKey},
     stream::MAX_LINE,
 };
@@ -119,7 +120,11 @@ pub fn start(hosts: Vec<String>) -> (Link, Vec<tokio::task::AbortHandle>) {
             .abort_handle(),
         );
     }
-    (Link { hub, view }, handles)
+    let link = Link { hub, view };
+    if ticking {
+        handles.push(tokio::spawn(connection::track(link.clone())).abort_handle());
+    }
+    (link, handles)
 }
 
 fn now() -> i64 {
