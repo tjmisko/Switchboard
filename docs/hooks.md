@@ -30,6 +30,7 @@ report column is the `event` field on `events.sock` (see `docs/reports.md`).
 - `ApprovalDenied`, `ToolEnd` and `ToolFailed` close the call's request like `AttentionClear`.
 - These three and `RunInterrupted` are kept for reporters and later use, though the board treats them like `AttentionClear` and `RunEnd` today.
 - A Claude Code `ToolEnd` that starts a background task declares it.
+- A Claude Code `RunEnd` also raises attention when the turn ended on a call that auto mode blocked and Claude Code now asks "Run anyway?". The installed hooks do not report that prompt, so the hook reads the end of the transcript.
 - `ToolStart` for a question tool (`AskUserQuestion`, `ExitPlanMode`, `request_user_input`) raises attention.
 - A Claude Code `ToolFailed` with `is_interrupt` also ends the run.
 - Claude Code fires no hook for most interrupts. The transcript scan reads its interrupt mark and ends the run.

@@ -1,6 +1,7 @@
 //! Background tasks from Claude hook payloads.
 
 use crate::{
+    claude::blocked::pending_call,
     hook::parse,
     model::agents::AgentKey,
     model::events::{Action, Event, EventKind, TaskDeclared},
@@ -10,6 +11,7 @@ use crate::{
     wire,
 };
 use serde_json::Value;
+use std::path::Path;
 
 fn in_flight(task: &Value) -> bool {
     let Some(task) = task.as_object() else {
@@ -56,6 +58,7 @@ pub fn parse_all(payload: &Value, event: &str, key: Option<ProcessKey>, at: i64)
         )),
         _ => None,
     });
+    let process = key;
     let Some((key, session, run_end)) = declared else {
         return events;
     };
@@ -92,7 +95,21 @@ pub fn parse_all(payload: &Value, event: &str, key: Option<ProcessKey>, at: i64)
             },
         });
     }
+    if run_end {
+        events.extend(block_prompt(payload, process, at));
+    }
     events
+}
+
+fn block_prompt(payload: &Value, key: Option<ProcessKey>, at: i64) -> Option<Event> {
+    let transcript = payload.get("transcript_path")?.as_str()?;
+    let call = pending_call(Path::new(transcript))?;
+    // A raise at the same millisecond as the turn end would be dropped.
+    let mut raise = parse(payload, "AttentionRaise", key, at + 1)?;
+    if let EventKind::Hook(hook) = &mut raise.kind {
+        hook.correlation = Some(call);
+    }
+    Some(raise)
 }
 
 fn started(payload: &Value, key: Option<AgentKey>, session: &str, at: i64) -> Option<TaskDeclared> {
