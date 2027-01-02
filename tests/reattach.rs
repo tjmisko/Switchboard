@@ -191,6 +191,13 @@ fn should_name_the_alias_and_session_when_building_the_bind_value() {
 }
 
 #[test]
+fn should_name_the_row_and_the_process_when_reporting_to_the_daemon() {
+    let command = reattach::report_command(&key(), 9);
+    assert_eq!(command, format!("tty-bind {} 9", key().selector()));
+    assert!(switchboard::nav::commands::parse(&command).is_ok());
+}
+
+#[test]
 fn should_append_the_attach_command_when_building_the_terminal_command() {
     let terminal: Vec<String> = ["wezterm", "cli", "spawn", "--new-window", "--"]
         .map(String::from)
@@ -306,8 +313,8 @@ async fn should_succeed_when_the_terminal_keeps_running() {
     assert!(started.elapsed() < Duration::from_secs(4));
 }
 
-#[test]
-fn should_refuse_with_session_ended_when_the_process_is_gone() {
+#[tokio::test]
+async fn should_refuse_with_session_ended_when_the_process_is_gone() {
     let mut child = Command::new("true").spawn().unwrap();
     let pid = child.id();
     child.wait().unwrap();
@@ -315,13 +322,14 @@ fn should_refuse_with_session_ended_when_the_process_is_gone() {
         "boot:{:032x}:pid:{pid}:start:1",
         switchboard::process::boot_id()
     );
-    let error = reattach::cli(&tail).unwrap_err().to_string();
+    let error = reattach::cli(&tail).await.unwrap_err().to_string();
     assert!(error.ends_with(": session ended"), "{error}");
 }
 
-#[test]
-fn should_refuse_a_malformed_selector_when_attaching_from_the_local_side() {
+#[tokio::test]
+async fn should_refuse_a_malformed_selector_when_attaching_from_the_local_side() {
     let error = reattach::cli("host:macbook:boot:x")
+        .await
         .unwrap_err()
         .to_string();
     assert_eq!(error, "attach: malformed selector");

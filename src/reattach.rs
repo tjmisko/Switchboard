@@ -1,7 +1,7 @@
 //! `switchboard attach`: reattaches a remote tmux pane in a new local terminal. Opens a
 //! terminal on a local background session too.
 
-use crate::{announce, federation::RemoteKey, harness::Harness, process::ProcessKey};
+use crate::{announce, federation::RemoteKey, harness::Harness, nav, process::ProcessKey};
 use std::{
     io::{self, Write},
     path::{Path, PathBuf},
@@ -10,6 +10,10 @@ use std::{
 
 const TMUX_DIRS: &[&str] = &["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"];
 pub const SPAWN_GRACE: Duration = Duration::from_secs(2);
+const FIRST_REPORT: Duration = Duration::from_millis(500);
+// Reports repeat, so a daemon that restarts or a host that comes back learns of the window again.
+const REPORT_AGAIN: Duration = Duration::from_secs(30);
+const REPORT_RETRY: Duration = Duration::from_secs(5);
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct TmuxPane {
@@ -166,17 +170,44 @@ fn attach_here(tail: &str) -> io::Result<()> {
     Err(io::Error::other(format!("{host}: tmux: {error}")))
 }
 
-fn attach_remote(selector: &str) -> io::Result<()> {
+/// The command that tells the daemon this process shows `key` on its own tty.
+pub fn report_command(key: &RemoteKey, pid: u32) -> String {
+    format!("tty-bind {} {pid}", key.selector())
+}
+
+async fn report(key: &RemoteKey) -> bool {
+    let command = report_command(key, std::process::id());
+    nav::client(&crate::config::commands_socket(), &command)
+        .await
+        .is_ok_and(|answer| !answer.starts_with("error:"))
+}
+
+async fn keep_reporting(key: RemoteKey, mut told: bool) {
+    loop {
+        tokio::time::sleep(if told { REPORT_AGAIN } else { REPORT_RETRY }).await;
+        told = report(&key).await;
+    }
+}
+
+async fn attach_remote(selector: &str) -> io::Result<()> {
     let key = RemoteKey::from_selector(selector)
         .ok_or_else(|| io::Error::other("attach: malformed selector"))?;
+    // The daemon hears of the tty before the WezTerm integration names the pane, so the pane counts.
+    let told = tokio::time::timeout(FIRST_REPORT, report(&key))
+        .await
+        .unwrap_or(false);
+    let reports = tokio::spawn(keep_reporting(key.clone(), told));
     if let Some(bytes) = announce::user_var(&bind_value(&key)) {
         let mut out = io::stdout();
         let _ = out.write_all(&bytes);
         let _ = out.flush();
     }
-    let status = std::process::Command::new("ssh")
+    let status = tokio::process::Command::new("ssh")
         .args(ssh_args(&key))
-        .status()?;
+        .status()
+        .await;
+    reports.abort();
+    let status = status?;
     if status.success() {
         return Ok(());
     }
@@ -189,9 +220,9 @@ fn attach_remote(selector: &str) -> io::Result<()> {
     Err(io::Error::other(format!("attach to {} failed", key.host)))
 }
 
-pub fn cli(target: &str) -> io::Result<()> {
+pub async fn cli(target: &str) -> io::Result<()> {
     match target.starts_with("host:") {
-        true => attach_remote(target),
+        true => attach_remote(target).await,
         false => attach_here(target),
     }
 }

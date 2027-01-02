@@ -15,6 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 use switchboard::{
+    federation::{self, Hosts, RemoteKey, RemoteRow, RemoteView, Spot, Viewer},
     harness::Harness,
     model::events::EventKind,
     model::live::{LiveView, Target},
@@ -38,7 +39,7 @@ static LOCK: Mutex<()> = Mutex::new(());
 // previous test's panes.
 static NEXT_GUI: AtomicU32 = AtomicU32::new(4242);
 
-const VARS: [&str; 7] = [
+const VARS: [&str; 8] = [
     "PATH",
     "XDG_RUNTIME_DIR",
     "HYPRLAND_INSTANCE_SIGNATURE",
@@ -46,6 +47,7 @@ const VARS: [&str; 7] = [
     "I3SOCK",
     "NIRI_SOCKET",
     "DISPLAY",
+    "SWITCHBOARD_CONFIG",
 ];
 
 const PTY_CHILD: &str = "import os, pty, fcntl, termios, time
@@ -961,5 +963,304 @@ fn should_pass_over_a_session_with_no_window_when_asking_for_attention_or_next()
         session.log("focus.log"),
         ["0x1", "0x2", "0x1", "0x2", "0x1"]
     );
+    rt.shutdown_background();
+}
+
+const REMOTE_BOOT: &str = "00000000000000000000000000000001";
+
+// Stands in for foot: holds one pty and runs a command on it until the command ends.
+const FOOT: &str = "import os, pty, signal, sys
+signal.alarm(60)
+pid, fd = pty.fork()
+if pid == 0:
+    os.execv(sys.argv[2], sys.argv[2:])
+with open(sys.argv[1] + '.new', 'w') as out:
+    out.write(str(os.getpid()))
+os.rename(sys.argv[1] + '.new', sys.argv[1])
+while True:
+    try:
+        if not os.read(fd, 4096): break
+    except OSError: break
+os.waitpid(pid, 0)
+";
+
+fn remote_key() -> RemoteKey {
+    RemoteKey {
+        host: "alpha".into(),
+        boot: REMOTE_BOOT.into(),
+        pid: 42,
+        starttime: 100,
+    }
+}
+
+// A hub that knows one remote session, which waits for permission inside tmux.
+fn remote_link(rt: &tokio::runtime::Runtime) -> Link {
+    let line = serde_json::json!({"v": 2, "version": 1, "hostname": "box", "publisher_pid": 9,
+        "publisher_started": 50, "publisher_boot": REMOTE_BOOT, "forced": true,
+        "targets": [{"pid": 42, "starttime": 100, "boot": REMOTE_BOOT, "status": 3, "reattach": true}]});
+    let line = federation::parse_line(line.to_string().as_bytes()).unwrap();
+    let (hub, inbox) = mpsc::channel(64);
+    let (out, view) = watch::channel(Arc::default());
+    hub.try_send(Msg::Line {
+        host: "alpha".into(),
+        line,
+    })
+    .unwrap();
+    rt.spawn(remote::run(Hosts::new(&["alpha".into()]), true, inbox, out));
+    Link { hub, view }
+}
+
+async fn wait_for_row(link: &Link, what: &str, ok: impl Fn(&RemoteRow) -> bool) -> RemoteRow {
+    let mut view = link.view.clone();
+    let found = view.wait_for(|view| view.rows.first().is_some_and(&ok));
+    let view = tokio::time::timeout(Duration::from_secs(10), found).await;
+    view.unwrap_or_else(|_| panic!("the row never was {what}"))
+        .unwrap()
+        .rows[0]
+        .clone()
+}
+
+fn navigable(row: &RemoteRow) -> bool {
+    row.json["navigable"] == true
+}
+
+fn foot_window(pid: u32) -> String {
+    serde_json::json!([{
+        "address": "0xf", "pid": pid, "mapped": true, "class": "foot", "title": "t",
+        "workspace": {"id": 3}, "at": [0, 0], "focusHistoryID": 5,
+    }])
+    .to_string()
+}
+
+// Makes the daemon open `FOOT` as its terminal. The window runs the real `attach`, whose ssh
+// runs until the file `ssh-done` exists. Each opened window adds a line to `opened.log`.
+fn foot_terminal(session: &Session) {
+    let dir = session.dir.display();
+    std::fs::write(session.dir.join("foot.py"), FOOT).unwrap();
+    session.script(
+        "ssh",
+        &format!("while [ ! -e {dir}/ssh-done ]; do sleep 0.05; done"),
+    );
+    // The daemon here is the test binary, so the real program takes the place of its path.
+    session.script(
+        "terminal",
+        &format!(
+            "echo \"$*\" >> {dir}/opened.log\nshift\nexport PATH={dir}:$PATH SWITCHBOARD_RUNTIME_DIR={dir}\nexec python3 {dir}/foot.py {dir}/foot.pid {} \"$@\"",
+            env!("CARGO_BIN_EXE_switchboard")
+        ),
+    );
+    std::os::unix::fs::symlink("nav.sock", session.dir.join("commands.sock")).unwrap();
+    std::fs::write(
+        session.dir.join("config"),
+        format!("terminal {dir}/terminal\n"),
+    )
+    .unwrap();
+    // Safe: LOCK serializes every test in this binary.
+    unsafe { std::env::set_var("SWITCHBOARD_CONFIG", session.dir.join("config")) };
+}
+
+async fn opened_foot(session: &Session) -> u32 {
+    let path = session.dir.join("foot.pid");
+    let end = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < end {
+        if let Ok(pid) = std::fs::read_to_string(&path) {
+            std::fs::remove_file(&path).unwrap();
+            return pid.parse().unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("no terminal was opened");
+}
+
+#[test]
+fn should_raise_the_same_window_when_a_remote_row_was_opened_in_foot() {
+    let session = Session::new("foot-attach");
+    foot_terminal(&session);
+    let rt = runtime();
+    let compositor = compositor(&rt, &session, "[]".into());
+    let link = remote_link(&rt);
+    let daemon = daemon_with_link(&rt, &session, &[], link.clone());
+    let focus = format!("focus {}", remote_key().selector());
+    rt.block_on(async {
+        wait_for_row(&link, "known", |row| !navigable(row)).await;
+        wait_for_routes(&daemon.socket, 0).await;
+        let send = |command: &str| {
+            let (socket, command) = (daemon.socket.clone(), command.to_owned());
+            async move { nav::client(&socket, &command).await.unwrap() }
+        };
+        // A double click opens one window.
+        let (first, second) = tokio::join!(send(&focus), send(&focus));
+        assert_eq!((first.as_str(), second.as_str()), ("ok\n", "ok\n"));
+        let foot = opened_foot(&session).await;
+        compositor.set_clients(foot_window(foot));
+        let row = wait_for_row(&link, "navigable", navigable).await;
+        assert!(matches!(row.spot, Some(Spot::Viewer(_))), "{:?}", row.spot);
+        assert_eq!(row.json["workspace"], 3);
+
+        for command in [focus.as_str(), "next", "prev"] {
+            assert_eq!(send(command).await, "ok\n", "{command}");
+        }
+        assert_eq!(session.log("focus.log"), ["0xf", "0xf", "0xf"]);
+        assert_eq!(session.log("opened.log").len(), 1);
+
+        // Attention passes over the row selected now, so first let go of it.
+        compositor
+            .events
+            .send("activewindowv2>>0\n".into())
+            .unwrap();
+        let end = Instant::now() + Duration::from_secs(5);
+        while send("attention").await != "ok\n" {
+            assert!(Instant::now() < end, "attention never reached the row");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(session.log("focus.log").len(), 4);
+
+        // Close the window: its process ends and the tty hangs up.
+        assert!(
+            Command::new("/bin/kill")
+                .arg(foot.to_string())
+                .status()
+                .unwrap()
+                .success()
+        );
+        compositor.set_clients("[]".into());
+        wait_for_row(&link, "unbound", |row| {
+            row.spot.is_none() && !navigable(row)
+        })
+        .await;
+        assert_eq!(send(&focus).await, "ok\n");
+        let again = opened_foot(&session).await;
+        assert_eq!(session.log("opened.log").len(), 2);
+
+        // The attach ends but the window stays listed.
+        compositor.set_clients(foot_window(again));
+        wait_for_row(&link, "navigable again", navigable).await;
+        std::fs::write(session.dir.join("ssh-done"), "").unwrap();
+        wait_for_row(&link, "unbound again", |row| row.spot.is_none()).await;
+    });
+    rt.shutdown_background();
+}
+
+#[test]
+fn should_open_a_window_instead_of_raising_one_when_the_tty_went_to_another_terminal() {
+    let mut session = Session::new("foot-reuse");
+    let agent = session.agent();
+    session.script(
+        "terminal",
+        &format!("echo \"$*\" >> {}/opened.log", session.dir.display()),
+    );
+    let config = format!("terminal {}/terminal\n", session.dir.display());
+    std::fs::write(session.dir.join("config"), config).unwrap();
+    // Safe: LOCK serializes every test in this binary.
+    unsafe { std::env::set_var("SWITCHBOARD_CONFIG", session.dir.join("config")) };
+    let rt = runtime();
+    let _compositor = compositor(&rt, &session, foot_window(session.children[0].id()));
+    let mut row = {
+        let link = remote_link(&rt);
+        rt.block_on(wait_for_row(&link, "known", |_| true))
+    };
+    let now = Viewer::of(agent.key.pid).unwrap();
+    assert!(now.holds());
+    // What the hub still says just after the tty was used again.
+    let mut before = now;
+    before.process.starttime -= 1;
+    assert!(!before.holds());
+    row.spot = Some(Spot::Viewer(before));
+    let of = |row: &RemoteRow| {
+        Arc::new(RemoteView {
+            rows: vec![row.clone()],
+            ..Default::default()
+        })
+    };
+    let (view_tx, view) = watch::channel(of(&row));
+    let hub = mpsc::channel(64).0;
+    let daemon = daemon_with_link(&rt, &session, &[], Link { hub, view });
+    let focus = format!("focus {}", remote_key().selector());
+    rt.block_on(async {
+        wait_for_routes(&daemon.socket, 1).await;
+        assert_eq!(nav::client(&daemon.socket, &focus).await.unwrap(), "ok\n");
+        assert_eq!(session.log("opened.log").len(), 1);
+        assert!(session.log("focus.log").is_empty());
+
+        row.spot = Some(Spot::Viewer(now));
+        view_tx.send_replace(of(&row));
+        assert_eq!(nav::client(&daemon.socket, &focus).await.unwrap(), "ok\n");
+        assert_eq!(session.log("opened.log").len(), 1);
+        assert_eq!(session.log("focus.log"), ["0xf"]);
+    });
+    rt.shutdown_background();
+}
+
+#[test]
+fn should_bind_through_the_wezterm_pane_and_unbind_when_the_viewer_in_it_ends() {
+    let mut session = Session::new("wezterm-bind");
+    let (shell, attached) = (session.agent(), session.agent());
+    desktop(&session, &[&shell, &attached], "0");
+    let rt = runtime();
+    let _compositor = compositor(&rt, &session, clients(&[&shell, &attached]));
+    let link = remote_link(&rt);
+    let daemon = daemon_with_link(&rt, &session, &[], link.clone());
+    let selector = remote_key().selector();
+    let value = selector.strip_prefix("host:").unwrap();
+    rt.block_on(async {
+        wait_for_routes(&daemon.socket, 2).await;
+        let send = |command: String| {
+            let socket = daemon.socket.clone();
+            async move { nav::client(&socket, &command).await.unwrap() }
+        };
+        // What the integration alone does for a plain ssh.
+        let gui = session.gui;
+        assert_eq!(send(format!("pane-bind {value} {gui} 0 10")).await, "ok\n");
+        let row = wait_for_row(&link, "navigable", navigable).await;
+        assert_eq!(row.spot, Some(Spot::Pane((gui.into(), 0, 10))));
+        assert_eq!(send(format!("focus {selector}")).await, "ok\n");
+
+        // What `attach` does in the second pane: the tty first, then the integration.
+        let bind = format!("tty-bind {selector} {}", attached.key.pid);
+        assert_eq!(send(bind).await, "ok\n");
+        assert_eq!(send(format!("focus {selector}")).await, "ok\n");
+        assert_eq!(send(format!("pane-bind {value} {gui} 1 11")).await, "ok\n");
+        assert_eq!(send(format!("focus {selector}")).await, "ok\n");
+        let panes: Vec<_> = session
+            .log("activate.log")
+            .iter()
+            .map(|line| line.rsplit(' ').next().unwrap().to_owned())
+            .collect();
+        assert_eq!(panes, ["10", "11", "11"]);
+
+        let pid = attached.key.pid.to_string();
+        assert!(
+            Command::new("/bin/kill")
+                .arg(pid)
+                .status()
+                .unwrap()
+                .success()
+        );
+        wait_for_row(&link, "unbound", |row| row.spot.is_none()).await;
+    });
+    rt.shutdown_background();
+}
+
+#[test]
+fn should_unbind_the_row_when_the_hub_is_told_to_hide_the_viewer() {
+    let mut session = Session::new("hide");
+    let agent = session.agent();
+    let rt = runtime();
+    let _compositor = compositor(&rt, &session, foot_window(session.children[0].id()));
+    let link = remote_link(&rt);
+    let daemon = daemon_with_link(&rt, &session, &[], link.clone());
+    rt.block_on(async {
+        wait_for_routes(&daemon.socket, 1).await;
+        let viewer = Viewer::of(agent.key.pid).unwrap();
+        for _ in 0..2 {
+            link.show(remote_key(), viewer).await.unwrap();
+            wait_for_row(&link, "navigable", navigable).await;
+            link.hide(viewer.process).await;
+            wait_for_row(&link, "hidden", |row| row.spot.is_none()).await;
+        }
+        let error = format!("tty-bind {} {}", remote_key().selector(), i32::MAX);
+        let reply = nav::client(&daemon.socket, &error).await.unwrap();
+        assert_eq!(reply, "error: process has no terminal\n");
+    });
     rt.shutdown_background();
 }
